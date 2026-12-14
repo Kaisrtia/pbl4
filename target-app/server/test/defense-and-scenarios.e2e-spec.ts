@@ -428,4 +428,86 @@ describe('Target System E2E: Defense Engine & Lab Scenarios', () => {
       ]),
     );
   });
+
+  it('28. Manual L7 IP Blocklist API blocks attacker IP with 403 while keeping control-plane open (Task F3-T3)', async () => {
+    const attackerIp = '192.168.50.66';
+
+    // 1. Block IP thủ công tại tầng L7
+    const blockRes = await request(app.getHttpServer())
+      .post('/api/defense/blocklist/block')
+      .send({ ip: attackerIp, reason: 'Manual E2E block' })
+      .expect(200);
+    expect(blockRes.body.entry.ip).toBe(attackerIp);
+    expect(blockRes.body.entry.mode).toBe('MANUAL');
+
+    // 2. Request từ IP bị chặn vào API nghiệp vụ phải bị trả về 403 L3_IP_BLOCKLIST_ACTIVE
+    const blockedReq = await request(app.getHttpServer())
+      .get('/api/products')
+      .set('x-forwarded-for', attackerIp)
+      .expect(403);
+    expect(blockedReq.body.shield).toBe('L3_IP_BLOCKLIST_ACTIVE');
+    expect(blockedReq.body.block_mode).toBe('MANUAL');
+
+    // 3. Control-plane (/api/defense/blocklist, /api/system/health) vẫn luôn truy cập được
+    const listRes = await request(app.getHttpServer())
+      .get('/api/defense/blocklist')
+      .set('x-forwarded-for', attackerIp)
+      .expect(200);
+    expect(listRes.body.total_blocked).toBe(1);
+
+    // 4. Unblock IP -> truy cập lại bình thường 200 OK
+    await request(app.getHttpServer())
+      .post('/api/defense/blocklist/unblock')
+      .send({ ip: attackerIp })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .get('/api/products')
+      .set('x-forwarded-for', attackerIp)
+      .expect(200);
+  });
+
+  it('29. L7 Auto-Block automatically bans attacker IP after threshold violations and clears on 1-touch reset (Task F3-T3)', async () => {
+    const attackerIp = '192.168.50.77';
+
+    // Bật độc lập auto_block (giả lập lớp mạng L1 & các cờ L3 khác đang TẮT / bị lọt qua)
+    await request(app.getHttpServer())
+      .post('/api/defense/set')
+      .send({
+        l3_master: false,
+        anti_sqli: false,
+        rate_limit: false,
+        input_sanitization: false,
+        auto_block: true,
+      })
+      .expect(200);
+
+    // 3 lần vi phạm luật L7 liên tiếp từ attackerIp (ngưỡng mặc định = 3)
+    for (let i = 0; i < 3; i++) {
+      await request(app.getHttpServer())
+        .post('/api/auth/login')
+        .set('x-forwarded-for', attackerIp)
+        .send({ username: "admin' --", password: 'x' });
+    }
+
+    // Request thứ 4 từ attackerIp phải bị chặn đứng 403 bởi L7 Auto-Block
+    const blocked = await request(app.getHttpServer())
+      .get('/api/products')
+      .set('x-forwarded-for', attackerIp)
+      .expect(403);
+    expect(blocked.body.shield).toBe('L3_IP_BLOCKLIST_ACTIVE');
+    expect(blocked.body.block_mode).toBe('AUTO');
+
+    // Reset 1-chạm phải dọn sạch L7 IP Blocklist
+    const resetRes = await request(app.getHttpServer())
+      .post('/api/system/reset')
+      .expect(200);
+    expect(resetRes.body.reset_summary.l7_blocklist_cleared).toBe(true);
+
+    // Sau khi reset, attackerIp được gỡ ban và gọi /api/products thành công
+    await request(app.getHttpServer())
+      .get('/api/products')
+      .set('x-forwarded-for', attackerIp)
+      .expect(200);
+  });
 });
