@@ -80,10 +80,16 @@ describe('SystemController', () => {
   });
 
   describe('health', () => {
-    it('should return online status and defense status', () => {
+    it('should return online status, defense status, and LAN network metadata', () => {
       const res = controller.health();
       expect(res.status).toBe('online');
       expect(res.defense_status).toBeDefined();
+      expect(res.network).toBeDefined();
+      expect(res.network.host).toBeDefined();
+      expect(typeof res.network.port).toBe('number');
+      expect(Array.isArray(res.network.lan_ips)).toBe(true);
+      expect(res.network.telemetry).toBeDefined();
+      expect(typeof res.network.telemetry.target_url).toBe('string');
     });
   });
 
