@@ -43,3 +43,19 @@ test('demo only exposes simulated state and accepts the SIEM stop-all contract',
   assert.equal(state.running, false);
   assert.equal(state.execution_mode, 'simulated');
 });
+
+test('a separate Monitor can start playback only from the demo origin', async t => {
+  const server = demoServer('127.0.0.2', '127.0.0.1');
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.2', resolve));
+  t.after(() => server.close());
+  const base = 'http://127.0.0.2:' + (server.address() as AddressInfo).port;
+  const post = (action: string, origin: string) =>
+    fetch(base + '/demo/' + action, { method: 'POST', headers: { origin } });
+  assert.equal((await post('start', 'http://example.invalid')).status, 403);
+  const start = await post('start', base);
+  assert.equal(start.status, 200);
+  const state = await start.json();
+  assert.equal(state.local_control, false);
+  assert.equal(state.running, true);
+  for (const action of ['pause', 'reset', '4']) assert.equal((await post(action, base)).status, 403);
+});
