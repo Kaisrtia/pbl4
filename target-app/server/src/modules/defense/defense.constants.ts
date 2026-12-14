@@ -3,6 +3,7 @@ export interface DefenseFlags {
   anti_sqli: boolean;
   rate_limit: boolean;
   input_sanitization: boolean;
+  auto_block?: boolean;
 }
 
 export interface IDefenseService {
@@ -14,6 +15,7 @@ export interface IDefenseService {
   isAntiSqliEnabled(): boolean;
   isRateLimitEnabled(): boolean;
   isSanitizationEnabled(): boolean;
+  isAutoBlockEnabled(): boolean;
 }
 
 export const DEFENSE_SERVICE_TOKEN = 'IDefenseService';
