@@ -16,6 +16,7 @@ export type AttackType =
   | 'BRUTE_FORCE'
   | 'PATH_TRAVERSAL'
   | 'COMMAND_INJECTION'
+  | 'DATA_EXFILTRATION'
   | 'REVERSE_SHELL'
   | 'FD_EXHAUSTION'
   | 'FORK_BOMB'
@@ -25,6 +26,31 @@ export type AttackType =
   | 'RST_INJECTION'
   | 'ARP_SPOOF'
   | (string & {});
+
+/**
+ * Kết quả khớp luật phát hiện tầng ứng dụng L7 (Task F2-T3)
+ */
+export interface L7RuleMatch {
+  rule_id: string;
+  rule_name: string;
+  layer: 'L7_APPLICATION';
+  category:
+    | 'SQL_INJECTION'
+    | 'COMMAND_INJECTION'
+    | 'PATH_TRAVERSAL'
+    | 'DATA_EXFILTRATION'
+    | 'HEAVY_DOS'
+    | 'BRUTE_FORCE';
+  severity: 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  client_ip: string;
+  endpoint: string;
+  matched_patterns: string[];
+  offending_payload: string;
+  threshold?: string;
+  observed_value?: number;
+  rate_rps?: number;
+  attempts_count?: number;
+}
 
 /**
  * Hành động xử lý của các lớp phòng thủ (L1/L2/L3)
@@ -125,6 +151,12 @@ export interface TelemetryLog {
 
   /** Hành động phòng thủ đã áp dụng đối với request này */
   defense_action?: DefenseAction;
+
+  /** Mã luật phát hiện L7 bị vi phạm (ví dụ: L7-SQLI-001, L7-CMDI-001) */
+  rule_id?: string;
+
+  /** Chi tiết kết quả khớp luật L7 (Rule ID, patterns, offending payload, rate_rps) */
+  rule_match?: L7RuleMatch;
 
   /** Dữ liệu tùy biến mở rộng khác */
   metadata?: Record<string, unknown>;
@@ -249,6 +281,7 @@ export interface L7SecurityAlert {
     | 'BRUTE_FORCE'
     | 'COMMAND_INJECTION'
     | 'PATH_TRAVERSAL'
+    | 'DATA_EXFILTRATION'
     | 'HEAVY_DOS';
   severity: 'HIGH' | 'CRITICAL';
   client_ip: string;
@@ -258,6 +291,10 @@ export interface L7SecurityAlert {
   blocked: boolean;
   attempts_count?: number;
   rate_rps?: number;
+  rule_id?: string;
+  rule_name?: string;
+  matched_patterns?: string[];
+  threshold?: string;
 }
 
 /**
