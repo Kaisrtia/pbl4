@@ -11,6 +11,29 @@
 <body><main>
   <header><div><div class="eyebrow">PBL4 / MÁY THỰC NGHIỆM</div><h1>Attacker Lab</h1><p class="muted">Điều khiển kịch bản tấn công mạng &amp; hệ điều hành S1–S6</p></div><span class="badge" id="connection">Chưa kết nối</span></header>
   <section class="panel"><div class="controls"><label>API token (chỉ giữ trong bộ nhớ trang)<input id="token" type="password" autocomplete="off" placeholder="Token cấu hình trên controller"></label><button id="connect">Kết nối</button><button id="preflight">Kiểm tra kết nối Target</button></div><p id="notice" role="status" aria-live="polite"></p><p class="muted" id="target">Đang chờ cấu hình…</p></section>
+  <section class="panel" id="loop-panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+      <h2 style="margin:0">Continuous Attack Loop (Chạy nền Demo Hội đồng · F3-T2)</h2>
+      <span class="badge" id="loop-state">IDLE</span>
+    </div>
+    <div class="controls" style="margin-bottom:12px">
+      <label style="flex:0 0 auto"><input type="checkbox" class="loop-sc" value="S1" checked style="width:auto;margin-right:6px">S1 SSH</label>
+      <label style="flex:0 0 auto"><input type="checkbox" class="loop-sc" value="S2" checked style="width:auto;margin-right:6px">S2 SYN Flood</label>
+      <label style="flex:0 0 auto"><input type="checkbox" class="loop-sc" value="S3" checked style="width:auto;margin-right:6px">S3 FD Exhaust</label>
+      <label style="flex:0 0 auto"><input type="checkbox" class="loop-sc" value="S4" checked style="width:auto;margin-right:6px">S4 Exfil</label>
+      <label style="flex:0 0 auto"><input type="checkbox" class="loop-sc" value="S5" checked style="width:auto;margin-right:6px">S5 ARP MitM</label>
+      <label style="flex:0 0 auto"><input type="checkbox" class="loop-sc" value="S6" checked style="width:auto;margin-right:6px">S6 TCP RST</label>
+      <label style="flex:0 0 auto"><input type="checkbox" id="loop-include-l7" style="width:auto;margin-right:6px">+ L7 ElectroShop</label>
+    </div>
+    <div class="controls">
+      <label style="max-width:220px">Độ trễ giữa các đòn (giây)<input id="loop-delay-sec" type="number" min="1" max="30" step="1" value="3"></label>
+      <button class="primary" id="loop-start" disabled>Start Loop</button>
+      <button id="loop-pause" disabled>Pause</button>
+      <button id="loop-resume" disabled>Resume</button>
+      <button class="danger" id="loop-stop" disabled>Stop Loop</button>
+    </div>
+    <p class="muted" id="loop-summary">Vòng lặp chưa khởi chạy. Khi bật, Attacker sẽ bắn luân phiên các kịch bản sang Máy 1 để màn hình God-View ở giữa cập nhật real-time.</p>
+  </section>
   <div class="grid"><section class="panel"><h2>Chạy thực nghiệm</h2>
     <label>Kịch bản<select id="scenario"><option>Kết nối để chọn kịch bản</option></select></label>
     <p id="description" class="muted"></p><div id="parameters" class="controls"></div>
