@@ -11,24 +11,15 @@ export function integer(value: unknown, name: string, min: number, max: number):
   return value;
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
-  const port = (names: string[], fallback: number) => {
-    const raw = names.map(name => env[name]).find(v => v !== undefined && v !== '');
-    return integer(Number(raw ?? fallback), names[0]!, 1, 65535);
-  };
-  const ip = (names: string[], fallback: string) => {
-    const raw = names.map(name => env[name]).find(v => v !== undefined && v !== '');
-    const value = raw || fallback;
-    if (isIP(value) !== 4) throw new Error(`${names[0]} must be an IPv4 address`);
+  const port = (name: string, fallback: number) => integer(Number(env[name] ?? fallback), name, 1, 65535);
+  const ip = (name: string, fallback: string) => {
+    const value = env[name] || fallback;
+    if (isIP(value) !== 4) throw new Error(`${name} must be an IPv4 address`);
     return value;
   };
-  const targetIp = ip(['SERVER_IP', 'TARGET_IP'], '172.20.0.20');
-  const receiverIp = ip(['HACKER_IP', 'ATTACKER_IP'], '172.20.0.66');
-  const monitorIp = env.MONITOR_IP || env.GODVIEW_IP || '172.20.0.99';
-  const monitorPort = env.GODVIEW_PORT || env.GODVIEW_BACKEND_PORT || '4000';
-  const telemetryUrl =
-    env.GODVIEW_TELEMETRY_URL ||
-    (env.GODVIEW_URL ? `${env.GODVIEW_URL.replace(/\/+$/, '')}/api/events/attack` : '') ||
-    `http://${monitorIp}:${monitorPort}/api/events/attack`;
+  const targetIp = ip('SERVER_IP', '172.20.0.20');
+  const receiverIp = ip('HACKER_IP', '172.20.0.66');
+  const telemetryUrl = env.GODVIEW_TELEMETRY_URL || `http://${env.GODVIEW_IP || '172.20.0.99'}:${env.GODVIEW_BACKEND_PORT || '8080'}/api/events/attack`;
   const url = new URL(telemetryUrl);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Telemetry requires http(s)');
   const sandbox = env.LAB_SANDBOX || '/home/lab/pbl4-lab';
@@ -36,17 +27,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('LAB_SANDBOX must be an absolute dedicated lab directory');
   return {
     host: env.ATTACKER_BIND || '127.0.0.1',
-    port: port(['HACKER_API_PORT', 'ATTACKER_PORT'], 9000),
-    receiverPort: port(['EXFIL_RECEIVER_PORT'], 9001),
+    port: port('HACKER_API_PORT', 9000),
+    receiverPort: port('EXFIL_RECEIVER_PORT', 9001),
     receiverBind: env.RECEIVER_BIND || '0.0.0.0',
-    receiverIp, targetIp, monitorIp,
-    httpPort: port(['SERVER_PORT', 'TARGET_PORT'], 8000), sshPort: port(['TARGET_SSH_PORT'], 22),
+    receiverIp, targetIp,
+    httpPort: port('SERVER_PORT', 8000), sshPort: port('TARGET_SSH_PORT', 22),
     telemetryUrl,
     apiToken: env.ATTACKER_API_TOKEN || '',
-    allowGodviewReset: env.ALLOW_GODVIEW_RESET !== '0',
     python: env.PYTHON_BIN || 'python3',
     scriptsDir: resolve(attackerRoot, 'scripts'),
-    l7ScriptPath: resolve(env.L7_ATTACK_SCRIPT || resolve(attackerRoot, '../scripts/attack-l7.mjs')),
     dataDir: resolve(env.ATTACKER_DATA_DIR || resolve(attackerRoot, '.data')),
     ssh: {
       username: env.LAB_SSH_USER || 'lab',

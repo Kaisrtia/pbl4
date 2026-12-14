@@ -11,11 +11,11 @@
    Target Server (Linux)       Monitor / God-View SIEM (Win)         Attacker Engine (Linux)
    Phụ trách: Hoàng Trung       Phụ trách: Hạnh Nguyên               Phụ trách: Minh Trí
    ───────────────────────      ─────────────────────────────        ───────────────────────
-   • ElectroShop (:18000)       • God-View SIEM (:4000)              • Attacker UI (:19090)
-   • SQLite WAL + L3 Shield     • Thanh LAN Heartbeat 3 máy          • Continuous Loop S1–S6
-   • host_agent.py (/proc)      • Topology + Kill Chain 5 bước       • Continuous L7 Runner
-   • defense_agent.py (:18080)  • Live Packet Inspector + Rules      • Exfil Receiver (:9001)
-   • packet_sniffer.py (pcap)   • Auto-Mitigation & IP Blocklist
+   • ElectroShop (:18000)       • God-View SIEM (:4000)              • Attacker Demo UI (:19090)
+   • SQLite WAL + L3 Shield     • Thanh LAN Heartbeat 3 máy          • Demo Loop S1–S6 (demo.ts)
+   • lan_agent.py (/proc)       • Topology + Kill Chain 5 bước       • Continuous L7 Runner
+   • lan_defense.py (:18080)    • Live Packet Inspector + Rules      • Exfil Receiver (:9001)
+   • lan_packets.py (pcap)      • Auto-Mitigation & IP Blocklist
    • Wireshark (bắt gói thật)
 ```
 
@@ -38,13 +38,13 @@
 
 ### Câu 1: *"Tại sao Máy 3 (Monitor) không nằm giữa đường dây mạng mà vẫn quan sát được Máy 1 và Máy 2?"*
 > **Trả lời chuẩn:** Máy 3 đóng vai trò **SIEM Center (God-View Hub)** theo mô hình **Agent-based Monitoring** giống trung tâm SOC thực tế (Wazuh/ELK/Splunk):
-> - Trên **Máy 1 (Target Server)** cài 3 nguồn thu thập: `packet_sniffer.py` (bắt gói tin thật trên card mạng LAN bằng Scapy/libpcap), `host_agent.py` (đọc trực tiếp nhân Linux `/proc/net/tcp`, `/proc/net/arp`, `/proc/[pid]/fd`, `cgroups v2`) và `TelemetryInterceptor` trong ứng dụng ElectroShop (bóc tách log HTTP L7).
+> - Trên **Máy 1 (Target Server)** cài 3 nguồn thu thập: `integration/lan_packets.py` (bắt metadata gói tin thật trên card mạng LAN bằng `libpcap`/`pcapy`), `integration/lan_agent.py` + `host_agent.py` (đọc trực tiếp nhân Linux `/proc/net/tcp`, `/proc/net/arp`, `/proc/[pid]/fd`, `cgroups v2`) và `TelemetryInterceptor` trong ứng dụng ElectroShop (bóc tách log HTTP L7).
 > - Các Agent đẩy telemetry qua HTTP/JSON Schema v2 về Máy 3 (`:4000`). Máy 3 phân tích bằng **Detection Rules Engine**, trực quan hóa real-time và gửi lệnh điều khiển ngược về Máy 1 (`:18080` & `:18000`) khi cần chặn.
 
 ### Câu 2: *"Hệ thống các em là giả lập qua API hay bắt gói tin thật? Khác gì giữa chặn để đọc và chặn để loại bỏ?"*
 > **Trả lời chuẩn:** Hệ thống bắt và xử lý **gói tin thật chạy qua mạng LAN vật lý**, đối chiếu trực tiếp bằng **Wireshark**:
 > - Quy trình gồm 3 bước tách bạch trên tab `PACKETS & RULES`:
->   1. **Đọc / Intercept (`OBSERVED`):** `packet_sniffer.py` bắt gói tin trên card mạng để đọc header/payload và ghi log (lưu lượng vẫn đi qua bình thường, không làm gián đoạn người dùng hợp lệ).
+>   1. **Đọc / Intercept (`OBSERVED`):** `integration/lan_packets.py` bắt gói tin trên card mạng để đọc header/metadata và ghi log (lưu lượng vẫn đi qua bình thường, không làm gián đoạn người dùng hợp lệ).
 >   2. **Phân tích (`FLAGGED`):** `DetectionRulesEngine` đối chiếu gói tin/chỉ số OS với **12 tập luật** để phân biệt lưu lượng hợp lệ và tấn công.
 >   3. **Đánh chặn / Block (`DROPPED`):** Chỉ khi vượt ngưỡng luật (Auto-Mitigation) hoặc quản trị viên ra lệnh (Manual Block), hệ thống mới thực thi loại bỏ bằng `iptables DROP` (L1), giới hạn nhân Linux (L2) hoặc trả HTTP `400/401/403/429` (L3).
 
@@ -66,5 +66,5 @@
 - [ ] Chạy tự động kiểm chứng liên thông trước: `node scripts/verify-f4-all-integration.mjs` (**6/6 PASS**).
 - [ ] Cả 3 laptop cùng kết nối 1 Wi-Fi/Hotspot ổn định (dự phòng sẵn 4G Hotspot điện thoại nếu Wi-Fi trường chặn giao tiếp client-to-client / AP Isolation!).
 - [ ] Máy 3 (Windows): Đã mở Inbound TCP Port `4000` trong Windows Defender Firewall và kiểm tra mở `http://<MONITOR_IP>:4000` từ trình duyệt Máy 1/Máy 2 được.
-- [ ] Máy 1 (Linux): Chạy `./scripts/check-lan-3machines.sh <TARGET_IP> <ATTACKER_IP> <MONITOR_IP>` đạt **ALL PASS**; Wireshark đã chọn đúng card mạng LAN/Wi-Fi.
+- [ ] Máy 1 (Linux): Làm theo [f4-t2-lan-runbook.md](file:///d:/Dev/SEM4/pbl4/docs/defense/f4-t2-lan-runbook.md) & chạy `python3 integration/lan_agent.py --godview-ip <MONITOR_IP> --check` đạt **PASS**; Wireshark đã chọn đúng card mạng LAN/Wi-Fi.
 - [ ] Bấm thử **`RESET LAB`** 1 lần xác nhận đồng bộ 3 máy `< 3s` trước khi bắt đầu trình bày.

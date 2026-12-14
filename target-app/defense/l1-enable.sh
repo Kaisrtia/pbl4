@@ -3,11 +3,8 @@ set -euo pipefail
 
 TARGET_PORT="${SERVER_PORT:-8000}"
 CLIENT_IP="${CLIENT_IP:-172.20.0.10}"
+CLIENT_MAC="${CLIENT_MAC:?Set CLIENT_MAC to the trusted Docker client MAC}"
 NET_IFACE="${NET_IFACE:-eth0}"
-CLIENT_MAC="${CLIENT_MAC:-}"
-if [[ -z "$CLIENT_MAC" ]] && command -v ip >/dev/null 2>&1; then
-  CLIENT_MAC="$(ip neigh show "$CLIENT_IP" dev "$NET_IFACE" 2>/dev/null | awk '/lladdr/ {print $5; exit}')"
-fi
 SYN_RATE_LIMIT="${SYN_RATE_LIMIT:-50/s}"
 SYN_RATE_BURST="${SYN_RATE_BURST:-100}"
 CHAIN_NAME="SYN_FLOOD_LIMIT"
@@ -27,11 +24,7 @@ bind_static_arp() {
   fi
 }
 
-if [[ -n "$CLIENT_MAC" ]]; then
-  bind_static_arp "$CLIENT_IP" "$CLIENT_MAC"
-else
-  echo "[L1 SHIELD] Warn: CLIENT_MAC chua co trong ARP cache; bo qua Static ARP cho $CLIENT_IP, van bat iptables SYN Filter."
-fi
+bind_static_arp "$CLIENT_IP" "$CLIENT_MAC"
 if [[ -n "${SERVER_IP:-}" && -n "${SERVER_MAC:-}" ]]; then
   bind_static_arp "$SERVER_IP" "$SERVER_MAC"
 fi

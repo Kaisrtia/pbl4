@@ -6,7 +6,6 @@ import { createConnection } from 'node:net';
 import { attackerRoot, InputError, type Config } from './config.js';
 import { executionMode, scenarios } from './attacks/catalog.js';
 import { ConflictError, Runs } from './services/runs.js';
-import { ContinuousAttackLoop } from './services/loop.js';
 import { Telemetry } from './services/telemetry.js';
 import { Receiver } from './services/receiver.js';
 
@@ -33,7 +32,6 @@ export async function startServer(config: Config) {
   const telemetry = new Telemetry(config);
   const receiver = new Receiver(config);
   const runs = new Runs(config, telemetry, receiver);
-  const loop = new ContinuousAttackLoop(config, runs);
   try { await receiver.start(); } catch (e) { telemetry.close(); throw e; }
   const server = createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
@@ -49,31 +47,7 @@ export async function startServer(config: Config) {
       if (url.pathname === '/app.js' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); res.end(readFileSync(join(attackerRoot, 'public/app.js'))); return;
       }
-      if (url.pathname === '/health' && req.method === 'GET') {
-        send(200, { status: 'ok', service: 'attacker', loop_state: loop.status().state });
-        return;
-      }
-      // F4-T1/F3-T2: God-View 1-Touch Reset endpoint (stops active loop + any active run)
-      if ((url.pathname === '/api/runs/stop-all' || url.pathname === '/api/v1/runs/stop-all') && req.method === 'POST') {
-        const suppliedReset = String(req.headers.authorization || '').replace(/^Bearer /, '');
-        const tokenValid = !config.apiToken || (
-          Buffer.byteLength(suppliedReset) === Buffer.byteLength(config.apiToken) &&
-          timingSafeEqual(Buffer.from(suppliedReset), Buffer.from(config.apiToken))
-        );
-        if (!tokenValid && !config.allowGodviewReset) {
-          send(401, { error: 'Invalid API token' }); return;
-        }
-        const loopStatus = loop.stop();
-        const stoppedIds: string[] = [];
-        for (const r of runs.list()) {
-          if (['STARTING', 'RUNNING'].includes(r.state)) {
-            runs.stop(r.run_id, 'Stopped by God-View 1-Touch Lab Reset');
-            stoppedIds.push(r.run_id);
-          }
-        }
-        send(200, { success: true, stopped_runs: stoppedIds, loop: loopStatus });
-        return;
-      }
+      if (url.pathname === '/health' && req.method === 'GET') { send(200, { status: 'ok', service: 'attacker' }); return; }
       const supplied = String(req.headers.authorization || '').replace(/^Bearer /, '');
       if (config.apiToken && (Buffer.byteLength(supplied) !== Buffer.byteLength(config.apiToken) ||
           !timingSafeEqual(Buffer.from(supplied), Buffer.from(config.apiToken)))) { send(401, { error: 'Invalid API token' }); return; }
@@ -96,12 +70,6 @@ export async function startServer(config: Config) {
       if (url.pathname === '/api/v1/events' && req.method === 'GET') { send(200, telemetry.events(url.searchParams.get('run_id') || undefined)); return; }
       if (url.pathname === '/api/v1/runs' && req.method === 'GET') { send(200, runs.list()); return; }
       if (url.pathname === '/api/v1/runs' && req.method === 'POST') { send(202, runs.start(await jsonBody(req))); return; }
-      // F3-T2: Continuous Attack Loop controls
-      if (url.pathname === '/api/v1/loop' && req.method === 'GET') { send(200, loop.status()); return; }
-      if (url.pathname === '/api/v1/loop/start' && req.method === 'POST') { send(200, loop.start(await jsonBody(req))); return; }
-      if (url.pathname === '/api/v1/loop/pause' && req.method === 'POST') { send(200, loop.pause()); return; }
-      if (url.pathname === '/api/v1/loop/resume' && req.method === 'POST') { send(200, loop.resume()); return; }
-      if (url.pathname === '/api/v1/loop/stop' && req.method === 'POST') { send(200, loop.stop()); return; }
       const match = url.pathname.match(/^\/api\/v1\/runs\/([0-9a-f-]{36})(\/stop)?$/);
       if (match && ((req.method === 'GET' && !match[2]) || (req.method === 'POST' && match[2]))) {
         const run = match[2] ? runs.stop(match[1]!) : runs.get(match[1]!);
@@ -117,7 +85,7 @@ export async function startServer(config: Config) {
   try {
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
   } catch (e) { await receiver.close(); telemetry.close(); throw e; }
-  return { server, runs, loop, telemetry, receiver, async close() {
-    loop.stop(); server.close(); await runs.close(); await receiver.close(); telemetry.close(); server.closeAllConnections();
+  return { server, runs, telemetry, receiver, async close() {
+    server.close(); await runs.close(); await receiver.close(); telemetry.close(); server.closeAllConnections();
   } };
 }
