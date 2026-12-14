@@ -72,6 +72,26 @@ class HostAgent(unittest.TestCase):
         _, cpu = self.sample()
         self.assertIsNone(cpu)
 
+    def test_native_metrics_only_include_app_and_configured_peer(self):
+        app_dir = self.proc.parent / "server"
+        for pid, cwd in [(1, self.proc.parent), (4, app_dir)]:
+            directory = self.proc / str(pid)
+            (directory / "cwd").symlink_to(cwd)
+            status = directory / "status"
+            status.write_text(status.read_text().replace("Name:\tapp", "Name:\tnode-MainThread"))
+        (self.proc / "stat").write_text("cpu  110 0 40 250 0 0 0 0 20 0\n")
+        (self.proc / "meminfo").write_text("MemTotal: 8192 kB\nMemAvailable: 2048 kB\n")
+        with (self.proc / "net/arp").open("a") as table:
+            table.write("192.0.2.30 0x1 0x2 02:00:00:00:00:30 * eth0\n")
+        sample, cpu = host_agent.collect("target-server", "192.0.2.10", "192.0.2.20", None,
+                                         (300, 180), self.proc, application_dir=app_dir)
+        self.assertEqual(cpu, (400, 250))
+        self.assertEqual(sample["metrics"]["cpu_percent"], 30)
+        self.assertEqual(sample["metrics"]["ram_used_mb"], 6)
+        self.assertEqual(sample["metrics"]["visible_fds_total"], 3)
+        self.assertEqual([p["pid"] for p in sample["pstree"]], [4])
+        self.assertEqual([r["ip"] for r in sample["arp_neighbors"]], ["192.0.2.10"])
+
     def test_publish_contract_and_hub_failure(self):
         sample, _ = self.sample()
         with patch("host_agent.http.client.HTTPConnection") as connect:

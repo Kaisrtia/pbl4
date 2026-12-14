@@ -1,4 +1,4 @@
-"""W2-T2 telemetry collector for the Client and Target containers."""
+"""Host telemetry shared by the Docker collectors and the native LAN agent."""
 import argparse
 from datetime import datetime, timezone
 import http.client
@@ -39,17 +39,22 @@ def neighbors(proc, roles, timestamp):
     return entries
 
 
-def process_metrics(proc):
+def process_metrics(proc, application_dir=None):
     nodes = {}
     parents = {}
     busiest = None
     visible_fds = 0
     for directory in sorted(proc.glob("[0-9]*")):
         try:
+            # On a shared Linux host, only export processes of this checkout's app.
+            if application_dir is not None and (directory / "cwd").readlink() != application_dir:
+                continue
             fields = dict(line.split(":", 1) for line in
                           (directory / "status").read_text(errors="replace").splitlines() if ":" in line)
             pid = int(directory.name)
             name = fields["Name"].strip()
+            if application_dir is not None and name not in ("node", "node-MainThread"):
+                continue
             nodes[pid] = {"pid": pid, "name": name, "cmd": name,
                           "user": fields["Uid"].split()[0], "children": []}
             parents[pid] = int(fields["PPid"])
@@ -96,15 +101,41 @@ def resource_metrics(cgroup, now, previous):
     return metrics, (now, usage)
 
 
+def linux_resources(proc, previous):
+    """Read system-wide counters on native Linux, where the root cgroup lacks memory.current."""
+    memory = {}
+    for line in (proc / "meminfo").read_text().splitlines():
+        key, value = line.split(":", 1)
+        if key in ("MemTotal", "MemAvailable"):
+            memory[key] = int(value.split()[0])
+    metrics = {}
+    if len(memory) == 2:
+        metrics["ram_used_mb"] = round((memory["MemTotal"] - memory["MemAvailable"]) / 1024, 2)
+    # guest and guest_nice are already accounted for by user and nice.
+    with (proc / "stat").open() as stat:
+        ticks = [int(value) for value in stat.readline().split()[1:9]]
+    total, idle = sum(ticks), sum(ticks[3:5])
+    if previous:
+        elapsed, waiting = total - previous[0], idle - previous[1]
+        if elapsed > 0 and 0 <= waiting <= elapsed:
+            metrics["cpu_percent"] = round(100 * (elapsed - waiting) / elapsed, 2)
+    return metrics, (total, idle)
+
+
 def collect(node, client_ip, target_ip, peer_mac, previous, proc=Path("/proc"),
-            cgroup=Path("/sys/fs/cgroup")):
+            cgroup=Path("/sys/fs/cgroup"), *, application_dir=None):
     timestamp = datetime.now(timezone.utc).isoformat()
-    metrics, tree = process_metrics(proc)
+    metrics, tree = process_metrics(proc, application_dir)
     metrics.update(tcp_counts(proc))
-    resources, previous = resource_metrics(cgroup, time.monotonic(), previous)
+    if application_dir is None:
+        resources, previous = resource_metrics(cgroup, time.monotonic(), previous)
+    else:
+        resources, previous = linux_resources(proc, previous)
     metrics.update(resources)
     target = node == "target-server"
     rows = neighbors(proc, {client_ip: "CLIENT", target_ip: "TARGET_SERVER"}, timestamp)
+    if application_dir is not None:
+        rows = [row for row in rows if row["ip"] == client_ip]
     sample = {"node": node, "ip": target_ip if target else client_ip, "timestamp": timestamp,
               "metrics": metrics, "pstree": tree, "arp_neighbors": rows}
     # The hub treats every arp_table row as a verdict. Raw observations have no verdict.
@@ -116,8 +147,8 @@ def collect(node, client_ip, target_ip, peer_mac, previous, proc=Path("/proc"),
     return sample, previous
 
 
-def publish(sample):
-    connection = http.client.HTTPConnection("godview", 4000, timeout=3)
+def publish(sample, host="godview", port=4000):
+    connection = http.client.HTTPConnection(host, port, timeout=3)
     try:
         connection.request("POST", "/api/telemetry/host", json.dumps(sample),
                            {"Content-Type": "application/json"})
