@@ -78,7 +78,7 @@ def reset_lan(target, peer):
                          and state.get("progress") == 0 and state.get("round") == 1)
             else:
                 clean = (status.get("scope") == "target-tv2" and state.get("success") is True
-                         and all(state.get(k) is False for k in ("blocked", "syn_filter", "managed_arp")))
+                         and all(state.get(k) is False for k in ("blocked", "syn_filter", "managed_arp", "managed_l2")))
             result[name] = status.get("success") is True and clean
         except (OSError, ValueError, http.client.HTTPException) as error:
             print(f"{name}: {error}", file=sys.stderr)

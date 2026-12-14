@@ -10,6 +10,7 @@ import time
 
 from lan_agent import MONITOR_ERRORS
 from lan_scope import arguments, from_args
+from lan_limits import TargetLimits
 
 ERRORS = MONITOR_ERRORS + (subprocess.SubprocessError,)
 
@@ -22,6 +23,7 @@ def command(*args, check=True):
 class Firewall:
     def __init__(self, scope, iface, monitor_mac=None):
         self.scope, self.iface = scope, iface
+        self.limits = TargetLimits()
         match = ("-i", iface, "-s", scope.peer, "-d", scope.target, "-p", "tcp")
         self.rules = {
             "ban": (*match, "-m", "multiport", "--dports", "22,18000",
@@ -78,6 +80,24 @@ class Firewall:
             raise RuntimeError("Chưa xác nhận được trạng thái ARP sau thay đổi")
         self.pinned = permanent
 
+    def network_shield(self, enabled):
+        if enabled and not self.mac:
+            raise RuntimeError("Cần --monitor-mac để đồng bộ cả ARP và lọc SYN")
+        previous = self.installed("syn")
+        was_pinned = self.pinned
+        try:
+            self.change("syn", enabled)
+            if self.mac and (enabled or self.pinned):
+                self.binding(enabled)
+        except ERRORS:
+            try:
+                if self.pinned != was_pinned:
+                    self.binding(was_pinned)
+            finally:
+                self.change("syn", previous)
+            raise
+        return {"syn_filter": enabled, "managed_arp": self.pinned}
+
     def reset(self):
         start = time.monotonic()
         failed = []
@@ -91,6 +111,10 @@ class Firewall:
                 self.binding(False)
             except ERRORS:
                 failed.append("arp")
+        try:
+            self.limits.apply(False)
+        except ERRORS:
+            failed.append("l2")
         elapsed = time.monotonic() - start
         return {"success": not failed and elapsed < 3, "failed": failed,
                 "duration_ms": round(elapsed * 1000, 2), "scope": "target-tv2"}
@@ -98,7 +122,19 @@ class Firewall:
     def dispatch(self, method, path, body):
         if method == "GET" and path == "/health":
             return 200, {"success": True, "status": "ok", "scope": "target-tv2", "blocked": self.installed("ban"),
-                         "syn_filter": self.installed("syn"), "managed_arp": self.pinned}
+                         "syn_filter": self.installed("syn"), "managed_arp": self.pinned,
+                         "managed_l2": self.limits.saved is not None}
+        if method == "POST" and path in ("/api/defense/l1", "/api/defense/l2"):
+            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                return 400, {"success": False}
+            enabled = body["enabled"]
+            if enabled:
+                self.scope.check_monitor()
+                if self.scope.interface() != self.iface:
+                    raise RuntimeError("Interface đã đổi")
+            layer = path.rsplit("/", 1)[1]
+            state = self.network_shield(enabled) if layer == "l1" else self.limits.apply(enabled)
+            return 200, {"success": True, "layer": layer, "enabled": enabled, **state}
         if method == "POST" and path == "/api/reset":
             if body != {"source": "god-view-1-touch-reset"}:
                 return 400, {"success": False}

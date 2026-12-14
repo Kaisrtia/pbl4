@@ -70,6 +70,48 @@ class Defense(unittest.TestCase):
         self.body = dict(schema_version="2.0", action="BLOCK", source="AUTO_RULE",
                          enforcement="BOTH", ip=LAB.peer)
 
+    def test_shields_reject_invalid_body(self):
+        for name in ("l1", "l2"):
+            for body in ({}, {"enabled": 1}, {"enabled": "false"}, {"enabled": True, "pid": 1}):
+                status, _ = self.fw.dispatch("POST", "/api/defense/" + name, body)
+                self.assertEqual(status, 400)
+
+    def test_syn_filter_rolled_back_if_binding_fails(self):
+        with patch.object(self.fw, "installed", return_value=False), patch.object(self.fw, "change") as change, \
+                patch.object(self.fw, "binding", side_effect=RuntimeError("wrong MAC")):
+            with self.assertRaises(RuntimeError):
+                self.fw.network_shield(True)
+        self.assertEqual([call.args for call in change.call_args_list], [("syn", True), ("syn", False)])
+
+    def test_no_full_l1_claim_without_mac(self):
+        with self.assertRaises(RuntimeError):
+            Firewall(LAB, "lab0").network_shield(True)
+
+    @patch("lan_limits.resource.prlimit")
+    @patch("lan_limits.start_time", return_value="new")
+    def test_reset_does_not_write_to_reused_pid(self, start, prlimit):
+        self.fw.limits.saved = ((42, "old"), (4096, 4096), (1024, 4096))
+        self.fw.limits.apply(False)
+        prlimit.assert_not_called()
+        self.assertIsNone(self.fw.limits.saved)
+
+    @patch("lan_limits.target", return_value=(42, "same"))
+    @patch("lan_limits.start_time", return_value="same")
+    @patch("lan_limits.resource.prlimit", return_value=(512, 4096))
+    def test_reset_preserves_admin_limit_changes(self, prlimit, start, target):
+        self.fw.limits.saved = ((42, "same"), (4096, 4096), (1024, 4096))
+        with self.assertRaises(RuntimeError):
+            self.fw.limits.apply(False)
+        self.assertEqual(len(prlimit.call_args.args), 2)
+
+    @patch("lan_limits.target", return_value=(42, "same"))
+    @patch("lan_limits.resource.prlimit", return_value=(512, 4096))
+    @patch("lan_limits.Path.read_text", return_value="1")
+    def test_never_relax_a_stricter_limit(self, read, prlimit, target):
+        result = self.fw.limits.apply(True)
+        self.assertEqual(result["soft_nofile"], 512)
+        self.assertTrue(all(len(call.args) == 2 for call in prlimit.call_args_list))
+
     def test_rejects_non_lan_addresses_and_collisions(self):
         for peer in ("127.0.0.1", LAB.target, LAB.monitor, "8.8.8.8", "192.168.9.20/24"):
             with self.assertRaises(ValueError):

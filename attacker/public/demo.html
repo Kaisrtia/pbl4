@@ -40,7 +40,7 @@ async function refresh(action) {
   const current = ++version;
   try {
     const res = await fetch(action ? '/demo/'+action : '/demo', {method:action ? 'POST' : 'GET'});
-    if (!res.ok) throw new Error(res.status===403 ? 'Chỉ Máy 2 được điều khiển vòng lặp.' : 'Lỗi kết nối');
+    if (!res.ok) throw new Error(res.status===403 ? 'Máy 3 chỉ được bắt đầu hoặc tiếp tục mô phỏng.' : 'Lỗi kết nối');
     const data = await res.json();
     if(current!==version) return;
     if(!el('li')) for(const title of data.titles) {
@@ -56,7 +56,9 @@ async function refresh(action) {
     el('#check').textContent = check;
     el('progress').value = data.progress;
     el('#start').disabled = data.running;
-    el('#pause').disabled = !data.running;
+    el('#pause').disabled = !data.local_control || !data.running;
+    el('#reset').disabled = !data.local_control;
+    el('select').disabled = !data.local_control;
     if(document.activeElement!==el('select') || action) el('select').value = data.speed;
     el('aside').textContent = '';
   } catch(error) { el('aside').textContent = error.message; }

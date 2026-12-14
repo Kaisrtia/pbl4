@@ -1,6 +1,6 @@
 # Vận hành phần mạng và hệ điều hành TV2 trên ba máy
 
-> **Chọn một chế độ cho mỗi phiên.** Tài liệu này dành cho mô phỏng S1–S6 và giám sát giới hạn theo IP. Nếu nhóm dùng [bộ dịch vụ LAN của PR #34](../runbooks/demo-three-machines-lan.md), hãy dừng bộ mô phỏng trước khi chuyển. Hai bộ cùng sử dụng cổng 18080 trên Máy 1 và 19090 trên Máy 2. Mỗi phiên chỉ chạy một bộ thu telemetry để tránh đếm trùng. Tùy chọn `--lan` dùng từ Máy 3 cho bộ mô phỏng. Tùy chọn `--native-lan` của #34 vẫn giữ nguyên phạm vi trên Máy 1.
+> Máy 2 chạy giao diện mô phỏng S1–S6. Máy 1 chạy một bộ agent TV2. Máy 3 điều khiển qua God-View và dùng `--lan` khi chỉ cần đặt lại phần TV2. PR #37 đã gỡ các dịch vụ trùng của #34.
 
 Dùng LAN lab riêng có ba IPv4 cùng subnet. Ví dụ dưới đây dùng Máy 1 `192.168.88.10`, Máy 2 `192.168.88.20`, Máy 3 `192.168.88.30`. Thay cả ba địa chỉ theo LAN được cấp. Chạy lệnh từ thư mục gốc dự án. Không dùng mạng công cộng. API TV1 hiện không ký lệnh. Agent chỉ nhận kết nối từ IP Máy 3, giới hạn IP có thể chặn ở Máy 2 và kiểm tra whitelist trước khi chặn. Giới hạn IP không xác thực được danh tính người điều khiển God-View.
 
@@ -15,10 +15,10 @@ for app in god-view/backend target-app/server attacker; do
   npm --prefix "$app" ci
   npm --prefix "$app" run build
 done
-PYTHON="$PWD/.venv/bin/python" integration/check_lan_isolated.sh
+VERIFY_F4_ALL=1 PYTHON="$PWD/.venv/bin/python" integration/check_lan_isolated.sh
 ```
 
-Script tạo ba network namespace tạm, dùng SQLite tạm, gọi endpoint sức khỏe và kiểm tra số gói DROP. Một sự kiện RST **giả lập** được đưa vào God-View tạm để thử luật tự chặn. Bài thử kiểm tra rule có sẵn còn nguyên, MAC không đổi, ARP trở về động và vòng mô phỏng dừng sau reset. Dòng cuối phải là `PASS · LAN cô lập`. Khi lỗi, xem thư mục log tạm được in ra. Nếu hệ điều hành chặn unshare, dừng phép thử. Không chạy từng đoạn lệnh mạng của script trên host.
+Script tạo ba network namespace tạm, dùng SQLite tạm, gọi endpoint sức khỏe và kiểm tra số gói DROP. Một sự kiện RST **giả lập** được đưa vào God-View tạm để thử luật tự chặn. Bài thử kiểm tra rule có sẵn còn nguyên, MAC không đổi, ARP trở về động và vòng mô phỏng dừng sau reset. Phải thấy `PASS · LAN cô lập`. Với `VERIFY_F4_ALL=1`, script còn chạy bài kiểm tra của nhóm trong chính các namespace đó, kết quả mong đợi là `6/6 CHECKS`. Bài TV2 kiểm tra riêng `agent_synced`, ARP, rule SYN và giới hạn file thực của Node. Khi lỗi, xem thư mục log tạm được in ra. Nếu hệ điều hành chặn unshare, dừng phép thử. Không chạy từng đoạn lệnh mạng của script trên host.
 
 ## Mở ba máy
 
@@ -34,7 +34,7 @@ Script tạo ba network namespace tạm, dùng SQLite tạm, gọi endpoint sứ
    DEMO_IP=192.168.88.20 GODVIEW_IP=192.168.88.30 node attacker/dist/demo.js
    ```
 
-   Mở `http://192.168.88.20:19090` trên Máy 2. Bấm **Bắt đầu**, chọn **Tốc độ**, **Tạm dừng** rồi tiếp tục. Mỗi cảnh kéo dài 6 giây ở 1×. Có thể đóng tab và mở lại. Máy 3 xem được trạng thái và đặt lại qua God-View. Vòng này chỉ minh họa S1–S6, không gọi worker hoặc tạo sự kiện SIEM. Vì thế Attack Event Stream có thể là UNKNOWN.
+   Mở `http://192.168.88.20:19090` trên Máy 2. Bấm **Bắt đầu**, chọn **Tốc độ**, **Tạm dừng** rồi tiếp tục. Mỗi cảnh kéo dài 6 giây ở 1×. Có thể đóng tab và mở lại. Máy 3 có thể mở cùng URL để xem và bấm **Bắt đầu** hoặc tiếp tục. Chỉ Máy 2 được tạm dừng, đổi tốc độ và đặt lại từ giao diện demo. Lệnh reset từ God-View vẫn dừng được vòng lặp. Vòng này chỉ minh họa S1–S6, không gọi worker hoặc tạo sự kiện SIEM. Vì thế Attack Event Stream có thể là UNKNOWN.
 
 3. **Máy 1** build ElectroShop theo hướng dẫn TV3. Với Linux có systemd user session, chạy Target đã build bằng lệnh dưới đây. Launcher dùng cổng Monitor 4000 và giới hạn riêng cho tiến trình ứng dụng.
 
@@ -56,7 +56,7 @@ Script tạo ba network namespace tạm, dùng SQLite tạm, gọi endpoint sứ
    python3 integration/lan_agent.py --godview-ip 192.168.88.30
    ```
 
-   **Terminal B** bật Defense Agent. Gán `MONITOR_MAC` bằng MAC tin cậy. Agent chỉ ghim mục ARP động đang khớp. Nếu thiếu MAC, có thể bỏ tùy chọn `--monitor-mac` và ghi nhận chưa kiểm chứng ARP tĩnh.
+   **Terminal B** bật Defense Agent. Gán `MONITOR_MAC` bằng MAC tin cậy. Agent chỉ ghim mục ARP động đang khớp. Nếu thiếu `--monitor-mac`, agent vẫn xử lý chặn IP nhưng từ chối xác nhận bật đầy đủ L1.
 
    ```bash
    python3 integration/lan_defense.py "${lab[@]}" --syn-filter --monitor-mac "${MONITOR_MAC:?Cần MAC Máy 3}"
@@ -67,6 +67,14 @@ Script tạo ba network namespace tạm, dùng SQLite tạm, gọi endpoint sứ
    ```bash
    .venv/bin/python integration/lan_packets.py "${lab[@]}"
    ```
+
+## Xác minh hai nút phòng thủ
+
+Trong God-View, bật rồi tắt từng lớp riêng biệt. Kiểm tra trường `agent_synced` trong phản hồi HTTP của `/api/defense/toggle`. Nếu dùng Socket.IO, đối chiếu trực tiếp trên Máy 1. Trạng thái hiển thị của God-View có thể đổi khi agent từ chối lệnh.
+
+- **L1** quản lý rule SYN và ghim MAC tin cậy của Máy 3. Tắt L1 giữ nguyên danh sách chặn IP thủ công và các mục ARP tĩnh đã có từ trước.
+- **L2** yêu cầu `tcp_syncookies=1`, đúng một tiến trình Node chạy `dist/main.js` trong thư mục server cùng namespace và quyền đọc/điều chỉnh giới hạn của tiến trình này. Khi bật, agent áp giới hạn mềm `nofile` tối đa 1024. Khi tắt, reset hoặc dừng bình thường, agent trả lại giới hạn ban đầu nếu tiến trình và giới hạn chưa bị thay đổi bên ngoài. Nếu launcher đã đặt 1024 hoặc thấp hơn, số liệu có thể giữ nguyên.
+- **Cấu hình nền** gồm giới hạn cứng, cgroup, shell nologin và sysctl do quản trị viên cấu hình. Agent không thay đổi các mục này. Dùng `--os-only` để xác minh toàn bộ cấu hình. Việc bật thành công giới hạn mềm chưa chứng minh toàn bộ cấu hình nền đạt yêu cầu.
 
 ## Đối chiếu từ Máy 1
 
@@ -100,4 +108,4 @@ python integration/reset_network_os.py --lan --target-ip 192.168.88.10 --peer-ip
 
 Kiểm tra `demo`, `defense`, `success` cùng đúng và `duration_ms < 3000`. Đối chiếu thêm `--expect clean` và bảng ARP thực trên Máy 1. Reset riêng giữ nguyên lịch sử God-View, L3 và tiến trình Node. Vòng mô phỏng không tạo worker con. Agent chỉ gỡ rule TV2 và trả mục ARP do chính nó ghim về động. Mục tĩnh có sẵn vẫn được giữ và cần đối chiếu với baseline. Sau khi reset, khởi động lại Defense Agent để bật lại SYN filter và ghim ARP.
 
-Dừng các terminal bằng Ctrl+C, dừng Monitor cuối cùng. Nếu Defense Agent bị mất điện hoặc SIGKILL, trạng thái sở hữu ARP trong bộ nhớ bị mất. Kiểm tra bảng láng giềng và rule có nhãn TV2 với quản trị viên trước khi chạy lại. Không xóa toàn bộ firewall hoặc bảng ARP.
+Dừng các terminal bằng Ctrl+C, dừng Monitor cuối cùng. Nếu Defense Agent bị mất điện hoặc SIGKILL, bản ghi ARP và giới hạn file ban đầu trong bộ nhớ bị mất. Kiểm tra bảng láng giềng và rule có nhãn TV2 với quản trị viên trước khi chạy lại. Không xóa toàn bộ firewall hoặc bảng ARP.

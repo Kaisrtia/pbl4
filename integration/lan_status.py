@@ -2,42 +2,11 @@
 import argparse
 import json
 from pathlib import Path
-import pwd
 import sys
 
-from lan_agent import APP_DIR
 from lan_defense import ERRORS, Firewall
 from lan_scope import arguments, from_args
-
-
-def applications(proc=Path("/proc"), cgroup=Path("/sys/fs/cgroup")):
-    apps = []
-    for pid in proc.glob("[0-9]*"):
-        try:
-            if (pid / "cwd").readlink() != APP_DIR or (pid / "comm").read_text().strip() not in ("node", "node-MainThread"):
-                continue
-            if b"dist/main.js" not in (pid / "cmdline").read_bytes().split(b"\0"):
-                continue
-            uid = int(next(line for line in (pid / "status").read_text().splitlines()
-                           if line.startswith("Uid:")).split()[2])
-            limits = next(line for line in (pid / "limits").read_text().splitlines()
-                          if line.startswith("Max open files")).split()[3:5]
-            groups = [line[3:] for line in (pid / "cgroup").read_text().splitlines() if line.startswith("0::")]
-            values = {}
-            if groups:
-                folder = (cgroup / groups[0].lstrip("/")).resolve()
-                if folder.is_relative_to(cgroup):
-                    for name in ("cpu.max", "memory.max", "pids.max"):
-                        if (folder / name).is_file():
-                            values[name] = (folder / name).read_text().strip()
-            try:
-                nologin = uid != 0 and Path(pwd.getpwuid(uid).pw_shell).name == "nologin"
-            except KeyError:
-                nologin = False
-            apps.append(dict(pid=int(pid.name), effective_uid=uid, nologin=nologin, nofile=limits, cgroup=values))
-        except (FileNotFoundError, ProcessLookupError, PermissionError, StopIteration):
-            continue
-    return apps
+from lan_limits import applications
 
 
 def os_checks(apps, cookies):

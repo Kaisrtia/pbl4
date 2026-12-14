@@ -64,6 +64,7 @@ env HOST="$m" MONITOR_IP="$m" PORT=4000 TARGET_IP="$t" ATTACKER_IP="$a" CLIENT_I
 "${target[@]}" env HOST="$t" PORT=18000 TARGET_LAN_IP="$t" DATABASE_PATH="$work/target.sqlite" \
   PUBLIC_FILES_DIR="$work/public" GODVIEW_TELEMETRY_URL="$monitor/api/telemetry" JWT_SECRET="$(openssl rand -hex 32)" \
   bash -ec 'cd target-app/server; exec node dist/main.js' >"$work/target.log" 2>&1 &
+target_pid=$!
 "${peer[@]}" env DEMO_IP="$a" GODVIEW_IP="$m" node attacker/dist/demo.js >"$work/demo.log" 2>&1 &
 wait_ready "$monitor/api/lan/config"
 wait_ready "http://$t:18000/api/system/health"
@@ -88,6 +89,29 @@ import json, sys
 state = json.load(sys.stdin)
 assert state["syn_filter"] and state["managed_arp"] and not state["blocked"]'
 "${target[@]}" "$python" integration/lan_agent.py --godview-ip "$m" --check
+# Assert both the Monitor acknowledgement and independently observed kernel state.
+function toggle_shield {
+  post "$monitor/api/defense/toggle" "{\"layer\":\"$1\",\"enabled\":$2}" |
+    "$python" -c 'import json,sys
+d=json.load(sys.stdin)
+assert d.get("agent_synced") is True and d["layer"] == sys.argv[1], d' "$1"
+}
+function read_limits { awk '/Max open files/{print $4, $5}' "/proc/$target_pid/limits"; }
+baseline=$(read_limits)
+for enabled in false true true false true; do
+  toggle_shield l1 "$enabled"
+  toggle_shield l2 "$enabled"
+  if [[ "$enabled" == true ]]; then
+    "${target[@]}" iptables -S INPUT | grep -q pbl4-tv2-syn
+    "${target[@]}" ip neigh show "$m" | grep -q PERMANENT
+    [[ "$(read_limits)" == "1024 ${baseline#* }" ]]
+  else
+    if "${target[@]}" iptables -S INPUT | grep -q pbl4-tv2-syn; then exit 1; fi
+    if "${target[@]}" ip neigh show "$m" | grep -q PERMANENT; then exit 1; fi
+    [[ "$(read_limits)" == "$baseline" ]]
+  fi
+done
+echo "PASS L1/L2 · ARP, SYN, nofile ($baseline → $(read_limits))"
 function visit { "${peer[@]}" curl -sf --max-time 1 "http://$t:18000/api/system/health" >/dev/null; }
 visit
 sleep .6
@@ -109,7 +133,10 @@ if visit; then echo "Missing drop";exit 1;fi
 change unblock
 visit
 change block
-"${peer[@]}" curl -sf -H "Origin: http://$a:19090" -X POST "http://$a:19090/demo/start" >/dev/null
+# Monitor may start the simulated sequence, but cannot change speed or pause.
+[[ $(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$a:19090/demo/start") == 403 ]]
+[[ $(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://$a:19090" -X POST "http://$a:19090/demo/pause") == 403 ]]
+getjson -H "Origin: http://$a:19090" -X POST "http://$a:19090/demo/start" >/dev/null
 getjson http://$a:19090/demo | "$python" -c 'import sys,json; assert json.load(sys.stdin)["running"]'
 "${target[@]}" ip neigh show "$m" |grep PERMANENT
 post "$monitor/api/lab/reset" '{}' | "$python" -c '
@@ -118,6 +145,8 @@ summary = json.load(sys.stdin)["reset_summary"]
 print("God-View reset (ms)", summary["elapsed_ms"])
 assert summary["elapsed_ms"] < 3000 and summary["target_app_reset"]'
 getjson http://$a:19090/demo | "$python" -c 'import sys,json; assert not json.load(sys.stdin)["running"]'
+[[ "$(read_limits)" == "$baseline" ]]
+echo "PASS Monitor demo/start + reset · restored nofile $baseline"
 "${target[@]}" iptables -S INPUT >"$work/rules"
 "${target[@]}" iptables -C INPUT -p tcp --dport 65530 -j DROP
 if grep -q pbl4 "$work/rules"; then exit 1; fi
@@ -137,3 +166,7 @@ change block
 "$python" integration/reset_network_os.py --lan --target-ip "$t" --peer-ip "$a"
 visit
 echo "PASS · LAN cô lập"
+if [[ "${VERIFY_F4_ALL:-0}" == 1 ]]; then
+  node scripts/verify-f4-all-integration.mjs --live --monitor "$monitor" --target "http://$t:18000" \
+    --agent "http://$t:18080" --attacker "http://$a:19090"
+fi

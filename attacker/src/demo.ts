@@ -71,12 +71,14 @@ export function demoServer(host: string, monitor: string) {
         'X-Frame-Options': 'DENY' });
       return res.end(html);
     }
-    if (req.method === 'GET' && path === '/demo') return reply(200, replay.state());
+    if (req.method === 'GET' && path === '/demo') return reply(200, { ...replay.state(), local_control: local });
     const action = /^\/demo\/([^/]+)$/.exec(path || '')?.[1];
     if (action && req.method === 'POST') {
-      if (!local || req.headers.origin !== `http://${host}:${req.socket.localPort}`)
+      // The F4 verifier runs on the pinned Monitor. Only start is delegated.
+      const allowed = local || (hub && action === 'start');
+      if (!allowed || req.headers.origin !== `http://${host}:${req.socket.localPort}`)
         return reply(403, { success: false });
-      if (replay.control(action)) return reply(200, replay.state());
+      if (replay.control(action)) return reply(200, { ...replay.state(), local_control: local });
     }
     reply(404, { success: false });
   });
