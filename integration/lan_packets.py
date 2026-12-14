@@ -1,0 +1,133 @@
+"""F2-T2: metadata phòng thủ cho lưu lượng Máy 2 đến dịch vụ Máy 1."""
+from datetime import datetime, timezone
+import http.client
+import json
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+from lan_agent import MONITOR_ERRORS
+from lan_scope import arguments, from_args
+
+# Ethernet + IPv4 + TCP through flags only. Never request the application bytes.
+SNAPLEN = 48
+
+
+def capture_filter(scope):
+    return (f"(arp and arp src host {scope.peer} and arp dst host {scope.target}) or "
+            f"(ip and src host {scope.peer} and dst host {scope.target} and "
+            "(tcp dst port 22 or tcp dst port 18000) and (ip[0] & 15 = 5) and "
+            "(ip[6:2] & 0x3fff = 0) and (tcp[13] & 7 != 0 or ip[2:2] > 20 + ((tcp[12] & 240) >> 2)))")
+
+
+def event(scope, iface, header, frame):
+    if len(frame) < 42:
+        return None
+    fields = {}
+    if frame[12:14] == b'\x08\x06':
+        if (frame[14:20] != b'\x00\x01\x08\x00\x06\x04' or frame[20:22] not in (b'\0\1', b'\0\2')
+                or socket.inet_ntoa(frame[28:32]) != scope.peer or socket.inet_ntoa(frame[38:42]) != scope.target):
+            return None
+        protocol, layer = "ARP", 2
+        fields.update(arp_opcode="REQUEST" if frame[21] == 1 else "REPLY",
+                      src_mac=frame[22:28].hex(":"), dst_mac=frame[:6].hex(":"))
+        display = (f"arp.src.proto_ipv4 == {scope.peer} && arp.dst.proto_ipv4 == {scope.target}"
+                   f" && arp.opcode == {frame[21]}")
+    elif (len(frame) >= SNAPLEN and frame[12:15] == b'\x08\x00\x45' and frame[23] == 6
+          and socket.inet_ntoa(frame[26:30]) == scope.peer and socket.inet_ntoa(frame[30:34]) == scope.target):
+        src, dst = struct.unpack_from("!HH", frame, 34)
+        if dst not in (22, 18000):
+            return None
+        flags = [name for bit, name in ((2, "SYN"), (4, "RST"), (1, "FIN"), (16, "ACK")) if frame[47] & bit]
+        fields.update(src_port=src, dst_port=dst, tcp_flags=flags)
+        display = f"ip.src == {scope.peer} && ip.dst == {scope.target} && tcp.dstport == {dst}"
+        if "SYN" in flags or "RST" in flags or "FIN" in flags:
+            protocol, layer = "TCP", 4
+            flag = next(f for f in flags if f in ("SYN", "RST", "FIN"))
+            display += f" && tcp.flags.{flag.lower() if flag != 'RST' else 'reset'} == 1"
+        else:
+            tcp_size = (frame[46] >> 4) * 4
+            if tcp_size < 20 or int.from_bytes(frame[16:18], "big") <= 20 + tcp_size:
+                return None
+            protocol, layer = ("HTTP", 7) if dst == 18000 else ("SSH", 4)
+            fields["metadata"] = {"classification": "destination_port_only"}
+            display += " && tcp.len > 0"
+    else:
+        return None
+    seconds, micros = header.getts()
+    return dict(schema_version="2.0", packet_id=str(uuid.uuid4()),
+                timestamp=datetime.fromtimestamp(seconds + micros / 1e6, timezone.utc).isoformat(),
+                capture_node="target-server", iface=iface, osi_layer=layer, protocol=protocol,
+                src_ip=scope.peer, dst_ip=scope.target, length_bytes=header.getlen(),
+                verdict="OBSERVED", wireshark_filter=display, **fields)
+
+
+def publish(scope, packets):
+    connection = http.client.HTTPConnection(scope.monitor, scope.port, timeout=1)
+    try:
+        connection.request("POST", "/api/telemetry/packets", json.dumps({"packets": packets}),
+                           {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"/api/telemetry/packets HTTP {response.status}")
+        body = json.loads(response.read(512 * 1024))
+        if not isinstance(body, dict) or body.get("success") is not True or body.get("ingested_count") != len(packets):
+            raise RuntimeError("God-View chưa xác nhận đủ số gói")
+    finally:
+        connection.close()
+
+
+def run(scope, stop):
+    import pcapy
+    iface = scope.interface()
+    scope.check_monitor()
+    with pcapy.open_live(iface, SNAPLEN, 0, 80) as reader:
+        if reader.datalink() != pcapy.DLT_EN10MB:
+            raise ValueError("Cần interface Ethernet, không hỗ trợ raw Wi-Fi/VLAN")
+        reader.setfilter(capture_filter(scope))
+        reader.setnonblock(1)
+        print(f"{iface} · {scope.peer} → {scope.target} · chỉ metadata", flush=True)
+        sent = lost = 0
+        next_check = time.monotonic() + 5
+        while not stop.wait(0.1):
+            if time.monotonic() >= next_check:
+                scope.check_monitor()
+                if scope.interface() != iface:
+                    raise ValueError("Interface đã đổi")
+                next_check = time.monotonic() + 5
+            batch = []
+            for _ in range(100):
+                header, frame = reader.next()
+                if header is None:
+                    break
+                packet = event(scope, iface, header, frame)
+                if packet:
+                    batch.append(packet)
+            if batch:
+                try:
+                    publish(scope, batch)
+                    sent += len(batch)
+                except MONITOR_ERRORS as exc:
+                    lost += len(batch)
+                    print(f"Không xác nhận được batch: {exc}", file=sys.stderr)
+                print(f"God-View xác nhận {sent} · chưa xác nhận {lost} · kernel drop {reader.stats()[1]}", flush=True)
+
+
+if __name__ == "__main__":
+    args = arguments(__doc__).parse_args()
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    try:
+        import pcapy
+    except ImportError:
+        sys.exit("Thiếu pcapy-ng, xem integration/requirements-packets.txt")
+    try:
+        run(from_args(args), stop)
+    except MONITOR_ERRORS + (pcapy.PcapError, subprocess.SubprocessError) as error:
+        sys.exit(f"Không thể giám sát Target: {error}")

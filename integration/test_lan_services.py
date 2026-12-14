@@ -1,0 +1,143 @@
+import json
+import socket
+import struct
+import subprocess
+import unittest
+from unittest.mock import Mock, patch
+
+from lan_defense import Firewall
+from lan_packets import event, publish, SNAPLEN
+from lan_scope import Scope
+from lan_status import os_checks
+from reset_network_os import reset_lan
+
+LAB = Scope("192.168.9.10", "192.168.9.20", "192.168.9.30")
+HEADER = Mock()
+HEADER.getlen.return_value = 72
+HEADER.getts.return_value = (1760000000, 750000)
+
+
+def tcp(flags, port=18000, length=52):
+    frame = bytearray(SNAPLEN)
+    frame[12:15] = b"\x08\x00\x45"
+    frame[16:18] = length.to_bytes(2, "big")
+    frame[23] = 6
+    frame[26:34] = socket.inet_aton(LAB.peer) + socket.inet_aton(LAB.target)
+    frame[34:38] = struct.pack("!HH", 43210, port)
+    frame[46:48] = bytes([80, flags])
+    return frame
+
+
+class Packets(unittest.TestCase):
+    def test_minimal_header_never_exports_data(self):
+        for flags, port, protocol in ((2, 18000, "TCP"), (20, 22, "TCP"), (16, 22, "SSH"), (24, 18000, "HTTP")):
+            row = event(LAB, "lab0", HEADER, tcp(flags, port) + b"TEST_PRIVATE_DATA")
+            self.assertEqual(row["protocol"], protocol)
+            self.assertEqual(row["verdict"], "OBSERVED")
+            self.assertNotIn("TEST_PRIVATE_DATA", json.dumps(row))
+            self.assertTrue(set(row).isdisjoint({"payload_preview", "http_path", "http_method"}))
+            self.assertIn(LAB.target, row["wireshark_filter"])
+        self.assertEqual(event(LAB, "lab0", HEADER, tcp(20))["tcp_flags"], ["RST", "ACK"])
+
+    def test_other_services_peers_ack_only_and_truncation(self):
+        other = tcp(2)
+        other[26:30] = socket.inet_aton(LAB.monitor)
+        for packet in (other, tcp(2, 4000), tcp(16, length=40), tcp(2)[:47], b""):
+            self.assertIsNone(event(LAB, "lab0", HEADER, packet))
+
+    def test_arp_must_be_directed_to_target(self):
+        packet = bytearray(42)
+        packet[12:22] = bytes.fromhex("0806 0001 0800 0604 0002")
+        packet[28:32] = socket.inet_aton(LAB.peer)
+        packet[38:42] = socket.inet_aton(LAB.target)
+        self.assertEqual(event(LAB, "eth0", HEADER, packet)["arp_opcode"], "REPLY")
+        packet[38:42] = socket.inet_aton(LAB.monitor)
+        self.assertIsNone(event(LAB, "eth0", HEADER, packet))
+
+    @patch("lan_packets.http.client.HTTPConnection")
+    def test_server_accepting_only_part_is_not_success(self, connection):
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"success":true,"ingested_count":1}'
+        with self.assertRaises(RuntimeError):
+            publish(LAB, [{}, {}])
+        connection.return_value.close.assert_called_once()
+
+
+class Defense(unittest.TestCase):
+    def setUp(self):
+        self.fw = Firewall(LAB, "lab0", "02:00:00:00:00:30")
+        self.body = dict(schema_version="2.0", action="BLOCK", source="AUTO_RULE",
+                         enforcement="BOTH", ip=LAB.peer)
+
+    def test_rejects_non_lan_addresses_and_collisions(self):
+        for peer in ("127.0.0.1", LAB.target, LAB.monitor, "8.8.8.8", "192.168.9.20/24"):
+            with self.assertRaises(ValueError):
+                Scope(LAB.target, peer, LAB.monitor)
+
+    @patch("lan_scope.monitor_request")
+    def test_whitelist_protected_even_after_config_change(self, request):
+        request.return_value = LAB.target, {"endpoints": dict(target_ip=LAB.target, attacker_ip=LAB.peer,
+                                                              monitor_ip=LAB.monitor, whitelist_ips=[LAB.monitor, LAB.peer])}
+        with self.assertRaises(ValueError):
+            self.fw.dispatch("POST", "/api/blocklist/block", self.body)
+
+    @patch("lan_defense.command")
+    def test_closed_api_rejects_wrong_role_or_action(self, command):
+        for patch_body in ({"ip": LAB.monitor}, {"ip": LAB.target}, {"ip": "192.168.9.100"},
+                           {"action": "UNBLOCK"}, {"source": "OTHER"}, {"enforcement": "L3_APP_BAN"}):
+            code, result = self.fw.dispatch("POST", "/api/blocklist/block", {**self.body, **patch_body})
+            self.assertIn(code, (400, 403))
+            self.assertFalse(result["success"])
+        command.assert_not_called()
+
+    @patch("lan_defense.command")
+    def test_idempotent_and_no_blind_success(self, command):
+        with patch.object(self.fw, "installed", return_value=True):
+            self.assertTrue(self.fw.change("ban", True))
+            command.assert_not_called()
+            with self.assertRaises(RuntimeError):
+                self.fw.change("ban", False)
+            self.assertEqual(command.call_args.args[:3], ("iptables", "-D", "INPUT"))
+            self.assertIn("pbl4-tv2-ban", command.call_args.args)
+
+    @patch("lan_defense.command")
+    def test_preexisting_arp_not_owned_and_wrong_mac_untouched(self, command):
+        with patch.object(self.fw, "neighbor", return_value={"lladdr": self.fw.mac, "state": ["PERMANENT"]}):
+            self.fw.binding(True)
+            self.assertFalse(self.fw.pinned)
+        with patch.object(self.fw, "neighbor", return_value={"lladdr": "00:00:00:00:00:01"}):
+            with self.assertRaises(RuntimeError):
+                self.fw.binding(True)
+        command.assert_not_called()
+
+    def test_reset_checks_every_resource_on_partial_failure(self):
+        with patch.object(self.fw, "change", side_effect=[subprocess.TimeoutExpired("test", 1), False]) as change:
+            result = self.fw.reset()
+        self.assertFalse(result["success"])
+        self.assertEqual(result["failed"], ["ban"])
+        self.assertEqual(change.call_count, 2)
+
+    def test_l2_does_not_assume_docker_profile(self):
+        app = dict(nologin=True, nofile=["1024", "1024"],
+                   cgroup={"cpu.max": "100000 100000", "pids.max": "128", "memory.max": "536870912"})
+        self.assertTrue(all(os_checks([app], 1).values()))
+        self.assertFalse(os_checks([], 1)["cgroup"])
+        self.assertFalse(os_checks([dict(app, nologin=False)], 1)["nologin"])
+
+    @patch("reset_network_os.lan_request")
+    def test_reset_requires_verified_agents(self, request):
+        request.side_effect = [dict(execution_mode="simulated"), {"success": True},
+                               dict(execution_mode="simulated", running=False, progress=0, round=1),
+                               {"scope": "target-tv2"},
+                               {"success": True, "scope": "target-tv2"},
+                               dict(success=True, blocked=False, syn_filter=False, managed_arp=True)]
+        result = reset_lan(LAB.target, LAB.peer)
+        self.assertTrue(result["demo"])
+        self.assertFalse(result["success"])
+
+    @patch("reset_network_os.lan_request", return_value={"status": "ok"})
+    @patch("reset_network_os.print")
+    def test_unknown_services_get_no_reset_command(self, output, request):
+        self.assertFalse(reset_lan(LAB.target, LAB.peer)["success"])
+        self.assertEqual([call.args[2] for call in request.call_args_list], ["/health", "/health"])

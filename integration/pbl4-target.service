@@ -1,0 +1,21 @@
+[Unit]
+Description=PBL4 ElectroShop LAN Target (L2)
+After=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=pbl4-target
+WorkingDirectory=/opt/pbl4/target-app/server
+StateDirectory=pbl4-target
+Environment=PORT=18000 DATABASE_PATH=/var/lib/pbl4-target/devsec.sqlite PUBLIC_FILES_DIR=/var/lib/pbl4-target/public TARGET_CLIENT_DIR=../client
+EnvironmentFile=/etc/pbl4/target.env
+ExecStart=/usr/bin/node dist/main.js
+LimitNOFILE=1024:1024
+CPUQuota=100%
+MemoryMax=512M
+TasksMax=128
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes

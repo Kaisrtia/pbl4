@@ -1,5 +1,7 @@
-"""Recreate the two lab endpoints (Docker) or restore Native Linux LAN baseline in < 3s."""
+"""Reset Docker endpoints, the native Target (--native-lan) or the isolated demo (--lan)."""
 import argparse
+import http.client
+import ipaddress
 import json
 from pathlib import Path
 import shutil
@@ -85,7 +87,70 @@ def reset_result(elapsed, caches):
     return int(elapsed > 3)
 
 
+def lan_request(host, port, path, deadline, method="POST"):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("LAN reset exceeded 3s")
+    connection = http.client.HTTPConnection(host, port, timeout=min(remaining, 1.2))
+    try:
+        body = json.dumps({"source": "god-view-1-touch-reset"}) if method == "POST" else None
+        connection.request(method, path, body, {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f"{host}:{port}{path} HTTP {response.status}")
+        data = json.loads(response.read(16384))
+        if not isinstance(data, dict):
+            raise ValueError("Unexpected LAN response")
+        return data
+    finally:
+        connection.close()
+
+
+def reset_lan(target, peer):
+    start = time.monotonic()
+    deadline = start + 3
+    result = {}
+    for name, host, port, action, check in (
+        ("demo", peer, 19090, "/api/runs/stop-all", "/demo"),
+        ("defense", target, 18080, "/api/reset", "/health"),
+    ):
+        try:
+            before = lan_request(host, port, "/health", deadline, "GET")
+            if (name == "demo" and before.get("execution_mode") != "simulated"
+                    or name == "defense" and before.get("scope") != "target-tv2"):
+                raise ValueError("Unexpected service, skipping reset")
+            status = lan_request(host, port, action, deadline)
+            state = lan_request(host, port, check, deadline, "GET")
+            if name == "demo":
+                clean = (state.get("execution_mode") == "simulated" and state.get("running") is False
+                         and state.get("progress") == 0 and state.get("round") == 1)
+            else:
+                clean = (status.get("scope") == "target-tv2" and state.get("success") is True
+                         and all(state.get(k) is False for k in ("blocked", "syn_filter", "managed_arp")))
+            result[name] = status.get("success") is True and clean
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            print(f"{name}: {error}", file=sys.stderr)
+            result[name] = False
+    elapsed = time.monotonic() - start
+    return {**result, "duration_ms": round(elapsed * 1000, 2), "success": all(result.values()) and elapsed < 3}
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--lan"]:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--target-ip", type=ipaddress.IPv4Address, required=True)
+        parser.add_argument("--peer-ip", type=ipaddress.IPv4Address, required=True)
+        args = parser.parse_args(sys.argv[2:])
+        from lan_scope import private_ip
+        try:
+            if args.target_ip == args.peer_ip:
+                parser.error("Target and demo IPs must differ")
+            result = reset_lan(private_ip(args.target_ip), private_ip(args.peer_ip))
+        except ValueError as error:
+            parser.error(str(error))
+        print(json.dumps(result))
+        sys.exit(0 if result["success"] else 1)
+
     if "--native-lan" in sys.argv[1:]:
         parser = argparse.ArgumentParser(description="F4-T2 Native Linux LAN Network/OS Reset (<3s)")
         parser.add_argument("--native-lan", action="store_true")
