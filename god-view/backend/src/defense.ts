@@ -390,13 +390,13 @@ export class TargetDefense {
     let blockedIp: string | null = null;
     let entry: IpBlockEntry | null = null;
 
-    // 1) Tự động bật lớp khiên tương ứng nếu Auto-Enable Shield đang bật
+    // 1) Tự động bật lớp khiên tương ứng nếu Auto-Enable Shield đang bật (đồng bộ thật tới Máy 1)
     if (this.autoEnableShieldEnabled) {
       if (hit.defense_layer === 'L1_NETWORK' && !this.l1Network) {
-        this.setLayer('l1', true);
+        await this.setLayerAndSync('l1', true);
         shieldEnabled = 'l1';
       } else if (hit.defense_layer === 'L2_OS' && !this.l2Os) {
-        this.setLayer('l2', true);
+        await this.setLayerAndSync('l2', true);
         shieldEnabled = 'l2';
       } else if (hit.defense_layer === 'L3_APP' && this.state !== true) {
         try {
@@ -465,6 +465,31 @@ export class TargetDefense {
     }
     this.l2Os = typeof enabled === 'boolean' ? enabled : !this.l2Os;
     return this.l2Os;
+  }
+
+  /**
+   * F4-ALL: Đồng bộ thật lệnh bật/tắt Khiên L1/L2 xuống Máy 1 Defense Control Agent (:18080)
+   * (thực thi l1-enable/disable.sh & l2-enable/disable.sh trên Linux Host thật).
+   */
+  async setLayerAndSync(
+    layer: 'l1' | 'l2',
+    enabled?: boolean,
+  ): Promise<{ active: boolean; agent_synced: boolean }> {
+    const active = this.setLayer(layer, enabled);
+    if (!this.targetAgentUrl) {
+      return { active, agent_synced: false };
+    }
+    try {
+      const res = await fetch(`${this.targetAgentUrl}/api/defense/${layer}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: active }),
+        signal: AbortSignal.timeout(1500),
+      });
+      return { active, agent_synced: res.ok };
+    } catch {
+      return { active, agent_synced: false };
+    }
   }
 
   /**

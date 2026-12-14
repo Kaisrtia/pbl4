@@ -8,6 +8,8 @@ test('F3-T1 & F4-T1: Auto-Mitigation, Manual IP Blocklist (L1+L3 sync + Whitelis
   const l3Blocked: string[] = [];
   const l1Blocked: string[] = [];
   let agentResetCalled = false;
+  let agentL1Enabled = false;
+  let agentL2Enabled = false;
   let attackerStopAllCalled = false;
   let targetResetCalled = false;
 
@@ -79,8 +81,20 @@ test('F3-T1 & F4-T1: Auto-Mitigation, Manual IP Blocklist (L1+L3 sync + Whitelis
       res.end(JSON.stringify({ success: true }));
       return;
     }
+    if (req.url === '/api/defense/l1') {
+      agentL1Enabled = Boolean(body.enabled);
+      res.end(JSON.stringify({ success: true, layer: 'l1', enabled: agentL1Enabled }));
+      return;
+    }
+    if (req.url === '/api/defense/l2') {
+      agentL2Enabled = Boolean(body.enabled);
+      res.end(JSON.stringify({ success: true, layer: 'l2', enabled: agentL2Enabled }));
+      return;
+    }
     if (req.url === '/api/reset') {
       agentResetCalled = true;
+      agentL1Enabled = false;
+      agentL2Enabled = false;
       l1Blocked.length = 0;
       res.end(JSON.stringify({ success: true }));
       return;
@@ -209,8 +223,19 @@ test('F3-T1 & F4-T1: Auto-Mitigation, Manual IP Blocklist (L1+L3 sync + Whitelis
   assert.ok(autoEntry);
   assert.equal(autoEntry.source, 'AUTO_RULE');
   assert.equal(autoEntry.rule_id, 'L1-RST-001');
+  assert.equal(agentL1Enabled, true);
   assert.equal(l1Blocked.includes('192.168.77.99'), true);
   assert.equal(l3Blocked.includes('192.168.77.99'), true);
+
+  // 4b) F4-ALL: Direct L2 toggle syncs to Defense Agent (:18080)
+  const l2Res = await fetch(`${base}/api/defense/toggle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ layer: 'l2', enabled: true }),
+  });
+  assert.equal(l2Res.status, 200);
+  assert.equal(((await l2Res.json()) as { agent_synced: boolean }).agent_synced, true);
+  assert.equal(agentL2Enabled, true);
 
   // 5) F4-T1: 3-Machine 1-Touch Lab Reset clears blocklist, packets, rule hits & calls all 3 machines
   const resetRes = await fetch(`${base}/api/lab/reset`, { method: 'POST' });
