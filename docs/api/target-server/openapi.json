@@ -31,6 +31,22 @@
         ]
       }
     },
+    "/api/defense/rules": {
+      "get": {
+        "description": "Trả về toàn bộ danh sách Rule ID, ngưỡng phát hiện, mức độ nghiêm trọng và khiên tương ứng của L7RuleMatcher.",
+        "operationId": "DefenseController_getRules",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Lấy danh mục luật L7 thành công"
+          }
+        },
+        "summary": "Lấy danh mục tập luật phát hiện tầng ứng dụng L7 (Task F2-T3)",
+        "tags": [
+          "Defense"
+        ]
+      }
+    },
     "/api/defense/toggle": {
       "post": {
         "description": "Gửi body rỗng `{}` để đảo toàn bộ Master L3 (bật/tắt cả 3 khiên con), hoặc gửi `{ \"flag\": \"anti_sqli\" }` để đảo riêng 1 khiên con.",
@@ -48,7 +64,8 @@
                     "enum": [
                       "anti_sqli",
                       "rate_limit",
-                      "input_sanitization"
+                      "input_sanitization",
+                      "auto_block"
                     ],
                     "description": "Cờ con muốn toggle riêng (bỏ trống để toggle Master L3)"
                   }
@@ -78,6 +95,92 @@
           }
         },
         "summary": "Gán trạng thái cụ thể cho các cờ phòng thủ",
+        "tags": [
+          "Defense"
+        ]
+      }
+    },
+    "/api/defense/blocklist": {
+      "get": {
+        "operationId": "DefenseController_getBlocklist",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Lấy danh sách IP bị chặn thành công"
+          }
+        },
+        "summary": "Lấy danh sách IP đang bị chặn tại tầng ứng dụng L7 (Task F3-T3)",
+        "tags": [
+          "Defense"
+        ]
+      },
+      "delete": {
+        "operationId": "DefenseController_clearBlocklist",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Xóa toàn bộ danh sách IP bị chặn tại tầng ứng dụng L7",
+        "tags": [
+          "Defense"
+        ]
+      }
+    },
+    "/api/defense/blocklist/block": {
+      "post": {
+        "operationId": "DefenseController_blockIp",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ip"
+                ],
+                "properties": {
+                  "ip": {
+                    "type": "string",
+                    "example": "192.168.1.66"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "example": "Manual block from God-View Monitor"
+                  },
+                  "duration_ms": {
+                    "type": "number",
+                    "nullable": true,
+                    "example": 60000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Chặn thủ công một địa chỉ IP tại tầng ứng dụng L7 (Manual IP Ban)",
+        "tags": [
+          "Defense"
+        ]
+      }
+    },
+    "/api/defense/blocklist/unblock": {
+      "post": {
+        "operationId": "DefenseController_unblockIp",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Gỡ chặn một địa chỉ IP tại tầng ứng dụng L7",
         "tags": [
           "Defense"
         ]
