@@ -2008,3 +2008,414 @@ body[data-active-workspace="telemetry"] .pe-primary-stage {
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #C3D2EC; border-radius: 3px; }
+
+/* ==============================================================================
+   F1-T1: 3-MACHINE REAL LAN HEARTBEAT STRIP & DYNAMIC CONFIG MODAL
+   ============================================================================== */
+.lan-heartbeat-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 7px 18px;
+  background: var(--pe-panel-subtle);
+  border-bottom: 1px solid var(--pe-line-mid);
+  font-family: var(--font-mono);
+}
+
+.lan-hb-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lan-hb-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: var(--pe-ink);
+}
+
+.lan-mode-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--cobalt-bg);
+  color: var(--cobalt-deep);
+  border: 1px solid var(--cobalt-border);
+}
+
+.lan-hb-machines {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+}
+
+.lan-machine-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--pe-panel);
+  border: 1px solid var(--pe-line-ctrl);
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-mono);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.lan-machine-pill:hover {
+  border-color: var(--cobalt-primary);
+  background: var(--pe-panel-hover);
+}
+
+.lan-machine-pill.is-monitor {
+  border-color: var(--cobalt-border);
+  background: #F6F9FF;
+}
+
+.lan-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--pe-ink-muted);
+}
+
+.lan-led.online {
+  background: var(--safe-pe-dot);
+  box-shadow: 0 0 0 3px rgba(10, 168, 107, 0.18);
+}
+
+.lan-led.degraded {
+  background: var(--warn-pe);
+  box-shadow: 0 0 0 3px rgba(242, 172, 10, 0.22);
+}
+
+.lan-led.offline {
+  background: var(--danger-crimson);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.18);
+}
+
+.lan-machine-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.lan-machine-name {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--pe-ink-soft);
+  letter-spacing: 0.04em;
+}
+
+.lan-machine-ip {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--pe-ink-navy);
+}
+
+.lan-machine-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.2;
+  padding-left: 6px;
+  border-left: 1px solid var(--pe-line-soft);
+}
+
+.lan-stat-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 2px;
+  letter-spacing: 0.04em;
+}
+
+.lan-stat-badge.online {
+  background: var(--safe-badge-bg);
+  color: var(--safe-badge-text);
+  border: 1px solid var(--safe-badge-border);
+}
+
+.lan-stat-badge.degraded {
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
+  border: 1px solid var(--warn-badge-border);
+}
+
+.lan-stat-badge.offline {
+  background: var(--danger-badge-bg);
+  color: var(--danger-badge-text);
+  border: 1px solid var(--danger-badge-border);
+}
+
+.lan-stat-badge.unknown {
+  background: var(--pe-panel-subtle);
+  color: var(--pe-ink-soft);
+  border: 1px solid var(--pe-line-mid);
+}
+
+.lan-rtt-text {
+  font-size: 10px;
+  color: var(--pe-ink-muted);
+  margin-top: 2px;
+}
+
+.lan-hb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-lan-cfg,
+.btn-lan-save {
+  background: var(--cobalt-primary) !important;
+  color: #FFFFFF !important;
+  border-color: var(--cobalt-deep) !important;
+}
+
+.btn-lan-cfg:hover,
+.btn-lan-save:hover {
+  background: var(--cobalt-deep) !important;
+}
+
+/* LAN Config Modal */
+.lan-modal-content {
+  width: 820px;
+  max-width: 94vw;
+  max-height: 90vh;
+}
+
+.lan-modal-sub {
+  font-size: 11px;
+  color: var(--pe-ink-soft);
+  margin-top: 2px;
+}
+
+.lan-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lan-section {
+  background: var(--pe-panel);
+  border: 1px solid var(--pe-line-mid);
+  border-radius: 3px;
+  padding: 12px 14px;
+}
+
+.lan-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--pe-line-soft);
+}
+
+.lan-section-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--pe-ink);
+}
+
+.lan-meta-time {
+  font-size: 10.5px;
+  color: var(--pe-ink-muted);
+}
+
+.lan-health-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 780px) {
+  .lan-health-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lan-health-card {
+  border: 1px solid var(--pe-line-mid);
+  border-radius: 3px;
+  padding: 10px;
+  background: var(--pe-panel-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lan-health-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.lan-health-card-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--pe-ink-navy);
+}
+
+.lan-health-card-ep {
+  font-size: 10.5px;
+  color: var(--cobalt-deep);
+  word-break: break-all;
+}
+
+.lan-subservice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.lan-subservice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  padding: 3px 6px;
+  background: var(--pe-panel);
+  border: 1px solid var(--pe-line-soft);
+  border-radius: 2px;
+}
+
+.lan-subservice-name {
+  color: var(--pe-ink-navy);
+  font-weight: 600;
+}
+
+.lan-subservice-detail {
+  font-size: 9.5px;
+  color: var(--pe-ink-muted);
+  word-break: break-word;
+}
+
+.lan-detected-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  color: var(--pe-ink-soft);
+}
+
+.lan-ip-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lan-ip-chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--cobalt-border);
+  background: var(--cobalt-bg);
+  color: var(--cobalt-deep);
+  cursor: pointer;
+}
+
+.lan-ip-chip:hover {
+  background: var(--cobalt-primary);
+  color: #FFFFFF;
+}
+
+.lan-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+@media (max-width: 680px) {
+  .lan-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lan-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--pe-ink-label);
+}
+
+.lan-field input,
+.lan-field select {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--pe-line-ctrl);
+  border-radius: 2px;
+  background: var(--pe-bg);
+  color: var(--pe-ink-navy);
+}
+
+.lan-field input:focus,
+.lan-field select:focus {
+  outline: none;
+  border-color: var(--cobalt-primary);
+  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.14);
+}
+
+.lan-whitelist-note {
+  margin-top: 10px;
+  padding: 7px 10px;
+  background: var(--pe-panel-subtle);
+  border: 1px dashed var(--cobalt-border);
+  border-radius: 2px;
+  font-size: 11px;
+  color: var(--pe-ink-soft);
+}
+
+.lan-config-feedback {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.lan-config-feedback.hidden {
+  display: none;
+}
+
+.lan-config-feedback.is-success {
+  background: var(--safe-badge-bg);
+  color: var(--safe-badge-text);
+  border: 1px solid var(--safe-badge-border);
+}
+
+.lan-config-feedback.is-error {
+  background: var(--danger-badge-bg);
+  color: var(--danger-badge-text);
+  border: 1px solid var(--danger-badge-border);
+}
+
+.lan-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}

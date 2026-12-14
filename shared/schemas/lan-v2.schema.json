@@ -1,0 +1,119 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://pbl4.local/schemas/lan-v2.schema.json",
+  "title": "PBL4 CyberSec Visualize JSON Event Schema v2 (3-Machine LAN)",
+  "description": "Chuẩn dữ liệu v2 cho Packet Capture, Detection Rule Hit, Auto-Mitigation, Manual IP Blocklist và LAN Heartbeat giữa 3 máy thật (Target, Attacker, Monitor).",
+  "definitions": {
+    "CapturedPacketEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "packet_id",
+        "timestamp",
+        "capture_node",
+        "iface",
+        "osi_layer",
+        "protocol",
+        "src_ip",
+        "dst_ip",
+        "length_bytes",
+        "verdict"
+      ],
+      "properties": {
+        "schema_version": { "const": "2.0" },
+        "packet_id": { "type": "string", "minLength": 1 },
+        "timestamp": { "type": "string", "minLength": 1 },
+        "capture_node": { "type": "string", "minLength": 1 },
+        "iface": { "type": "string", "minLength": 1 },
+        "osi_layer": { "type": "integer", "enum": [2, 3, 4, 7] },
+        "protocol": { "type": "string", "minLength": 1 },
+        "src_ip": { "type": "string", "minLength": 1 },
+        "src_port": { "type": ["integer", "null"], "minimum": 0, "maximum": 65535 },
+        "src_mac": { "type": ["string", "null"] },
+        "dst_ip": { "type": "string", "minLength": 1 },
+        "dst_port": { "type": ["integer", "null"], "minimum": 0, "maximum": 65535 },
+        "dst_mac": { "type": ["string", "null"] },
+        "length_bytes": { "type": "integer", "minimum": 0 },
+        "tcp_flags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "arp_opcode": { "type": ["string", "null"], "enum": ["REQUEST", "REPLY", null] },
+        "http_method": { "type": ["string", "null"] },
+        "http_path": { "type": ["string", "null"] },
+        "payload_preview": { "type": "string" },
+        "verdict": { "type": "string", "enum": ["OBSERVED", "FLAGGED", "DROPPED"] },
+        "matched_rule_id": { "type": ["string", "null"] },
+        "blocked_by_layer": { "type": ["string", "null"], "enum": ["L1_NETWORK", "L2_OS", "L3_APP", null] },
+        "wireshark_filter": { "type": "string" },
+        "metadata": { "type": "object" }
+      }
+    },
+    "DetectionRuleHitEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "hit_id",
+        "timestamp",
+        "rule_id",
+        "rule_name",
+        "attack_category",
+        "defense_layer",
+        "osi_layer",
+        "severity",
+        "src_ip",
+        "dst_ip",
+        "observed_value",
+        "threshold_value",
+        "mitigation_applied"
+      ],
+      "properties": {
+        "schema_version": { "const": "2.0" },
+        "hit_id": { "type": "string", "minLength": 1 },
+        "timestamp": { "type": "string", "minLength": 1 },
+        "rule_id": { "type": "string", "minLength": 1 },
+        "rule_name": { "type": "string", "minLength": 1 },
+        "attack_category": { "type": "string", "minLength": 1 },
+        "defense_layer": { "type": "string", "enum": ["L1_NETWORK", "L2_OS", "L3_APP"] },
+        "osi_layer": { "enum": [2, 3, 4, 7, "OS"] },
+        "severity": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "src_ip": { "type": "string", "minLength": 1 },
+        "dst_ip": { "type": "string", "minLength": 1 },
+        "observed_value": { "type": ["number", "string"] },
+        "threshold_value": { "type": ["number", "string"] },
+        "payload_preview": { "type": "string" },
+        "packet_id": { "type": ["string", "null"] },
+        "mitigation_applied": {
+          "type": "string",
+          "enum": ["NONE", "AUTO_BLOCKED", "MANUAL_BLOCKED", "SHIELD_BLOCKED"]
+        },
+        "metadata": { "type": "object" }
+      }
+    },
+    "IpBlockCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "action",
+        "ip",
+        "source",
+        "enforcement",
+        "reason",
+        "requested_at"
+      ],
+      "properties": {
+        "schema_version": { "const": "2.0" },
+        "action": { "type": "string", "enum": ["BLOCK", "UNBLOCK"] },
+        "ip": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "enum": ["AUTO_RULE", "MANUAL_ADMIN"] },
+        "enforcement": { "type": "string", "enum": ["L1_IPTABLES", "L3_APP_BAN", "BOTH"] },
+        "reason": { "type": "string", "minLength": 1 },
+        "rule_id": { "type": ["string", "null"] },
+        "requested_at": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

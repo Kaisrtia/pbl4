@@ -3,8 +3,10 @@ import http from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import cors from 'cors';
 import path from 'path';
-import { config } from './config';
+import { config, lanConfigManager } from './config';
 import { RingBuffer } from './ring-buffer';
+import { LanHeartbeatService } from './lan-heartbeat';
+import type { LanConfigPatch } from './lan-config';
 import type {
   TelemetryLog,
   ArpCacheEntry,
@@ -42,8 +44,15 @@ app.use(express.urlencoded({ extended: true }));
 // Khởi tạo Ring Buffer tối đa 300 phần tử trong RAM
 const telemetryBuffer = new RingBuffer<TelemetryLog>(config.maxBufferSize);
 
-// Trạng thái hệ thống và sockets giả lập thời gian thực
+// Trạng thái hệ thống và sockets thời gian thực
 const defense = new TargetDefense(config.targetAppUrl);
+const lanHeartbeat = new LanHeartbeatService(
+  lanConfigManager,
+  () => io.engine.clientsCount,
+  (snapshot) => {
+    io.emit('LAN_HEARTBEAT_UPDATE', snapshot);
+  },
+);
 const attackEvents = new Map<string, AttackEvent>();
 const validateAttack = new Ajv({ strict: false }).compile<AttackEvent>(JSON.parse(readFileSync(config.attackSchema, 'utf8')));
 const socketMetrics = {
@@ -754,6 +763,9 @@ app.post('/api/telemetry', (req: Request, res: Response) => {
     log.timestamp = new Date().toISOString();
   }
 
+  // Ghi nhận Máy 1 Target App vừa gửi Telemetry L7 qua LAN
+  lanHeartbeat.recordSighting('target_app_l7');
+
   // 1. Lưu vào Ring Buffer (FIFO, max 300)
   telemetryBuffer.push(log);
 
@@ -1038,7 +1050,10 @@ app.post('/api/telemetry/host', (req: Request, res: Response) => {
     recordSynHistory(socketMetrics.syn_recv);
   }
   if (typeof metrics.tcp_time_wait === 'number') socketMetrics.time_wait = metrics.tcp_time_wait;
+  socketMetrics.source = 'host_agent';
   socketMetrics.last_updated = new Date().toISOString();
+  const hostNode = typeof req.body?.node === 'string' ? req.body.node : 'target-server';
+  lanHeartbeat.recordSighting(hostNode === 'client' ? 'client_host_agent' : 'target_host_agent');
 
   if (Array.isArray(arp_table)) {
     networkState.arp_table = arp_table;
@@ -1355,6 +1370,7 @@ app.post('/api/events/attack', (req: Request, res: Response) => {
   }
   attackEvents.set(event.event_id, event);
   if (attackEvents.size > config.maxBufferSize) attackEvents.delete(attackEvents.keys().next().value!);
+  lanHeartbeat.recordSighting('attacker_events');
 
   const p = (event.payload || {}) as Record<string, unknown>;
   const resultObj = typeof p.result === 'object' && p.result !== null
@@ -1462,8 +1478,106 @@ app.get('/api/events/attack', (req: Request, res: Response) => {
   res.json({ count: events.length, capacity: config.maxBufferSize, events });
 });
 
+// Đồng bộ động toàn bộ trạng thái khi cấu hình IP LAN 3 máy thay đổi lúc runtime (F1-T1)
+function syncLanConfigToRuntimeState() {
+  const cfg = lanConfigManager.getConfig();
+  const targetChanged = defense.setTargetUrl(cfg.endpoints.target_app_url);
+
+  // Đồng bộ IP trong bảng ARP mẫu nếu chưa bị đầu độc & đồng bộ IP RST/Reverse Shell
+  if (!networkState.mitm_active) {
+    networkState.arp_table = networkState.arp_table.map((entry) => {
+      if (entry.role === 'CLIENT') return { ...entry, ip: cfg.endpoints.client_ip };
+      if (entry.role === 'TARGET_SERVER') return { ...entry, ip: cfg.endpoints.target_ip };
+      if (entry.role === 'HACKER') return { ...entry, ip: cfg.endpoints.attacker_ip };
+      return entry;
+    });
+  }
+  networkState.rst_injection.victim_ip = cfg.endpoints.client_ip;
+  networkState.rst_injection.target_ip = cfg.endpoints.target_ip;
+  osL7State.reverse_shell.server_ip = cfg.endpoints.target_ip;
+  osL7State.reverse_shell.hacker_ip = cfg.endpoints.attacker_ip;
+
+  io.emit('LAN_CONFIG_UPDATE', {
+    lan_config: cfg,
+    nodes: config.nodes,
+    detected_monitor_ips: lanConfigManager.getDetectedMonitorIps(),
+  });
+  io.emit('NETWORK_STATE_UPDATE', {
+    network_state: networkState,
+    metrics: socketMetrics,
+  });
+
+  if (targetChanged) {
+    void defense.read().then(broadcastDefense).catch(broadcastDefense);
+  }
+}
+
+lanConfigManager.onChange(() => {
+  syncLanConfigToRuntimeState();
+});
+
 app.get('/api/config', (_req: Request, res: Response) => {
-  res.json({ nodes: config.nodes, metrics_source: 'simulated' });
+  res.json({
+    nodes: config.nodes,
+    metrics_source: socketMetrics.source,
+    lan_config: lanConfigManager.getConfig(),
+    detected_monitor_ips: lanConfigManager.getDetectedMonitorIps(),
+  });
+});
+
+/**
+ * F1-T1: GET /api/lan/config — Lấy cấu hình động 3 máy thật trên mạng LAN
+ */
+app.get('/api/lan/config', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    lan_config: lanConfigManager.getConfig(),
+    nodes: config.nodes,
+    detected_monitor_ips: lanConfigManager.getDetectedMonitorIps(),
+  });
+});
+
+/**
+ * F1-T1: PUT /api/lan/config — Cập nhật động IP/Endpoint Target & Attacker không cần restart server
+ */
+app.put('/api/lan/config', (req: Request, res: Response) => {
+  const patch = (req.body || {}) as LanConfigPatch;
+  try {
+    const updated = lanConfigManager.update(patch);
+    res.status(200).json({
+      success: true,
+      message: 'Đã cập nhật cấu hình mạng LAN 3 máy và đồng bộ tới God-View.',
+      lan_config: updated,
+      nodes: config.nodes,
+      detected_monitor_ips: lanConfigManager.getDetectedMonitorIps(),
+    });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Cấu hình LAN không hợp lệ.',
+    });
+  }
+});
+
+/**
+ * F1-T1: GET /api/lan/status — Trạng thái sức khỏe kết nối thực tế 3 máy LAN (LAN Heartbeat)
+ */
+app.get('/api/lan/status', (_req: Request, res: Response) => {
+  res.status(200).json({
+    success: true,
+    heartbeat: lanHeartbeat.getSnapshot(),
+  });
+});
+
+/**
+ * F1-T1: POST /api/lan/probe — Chủ động kiểm tra kết nối (ping/HTTP probe) tới Máy 1 & Máy 2 ngay lập tức
+ */
+app.post('/api/lan/probe', async (_req: Request, res: Response) => {
+  const snapshot = await lanHeartbeat.probeAll();
+  res.status(200).json({
+    success: true,
+    heartbeat: snapshot,
+  });
 });
 
 /**
@@ -1474,6 +1588,8 @@ app.get('/api/health', (req: Request, res: Response) => {
     status: 'ONLINE',
     service: 'God-View Ingestion & WebSocket Hub',
     port: config.port,
+    deployment_mode: lanConfigManager.getConfig().deployment_mode,
+    monitor_ip: config.nodes.monitor,
     buffer_items: telemetryBuffer.size(),
     capacity: telemetryBuffer.getCapacity(),
     connected_clients: io.engine.clientsCount,
@@ -1505,6 +1621,9 @@ io.on('connection', (socket) => {
     history: telemetryBuffer.getAll(),
     attack_events: [...attackEvents.values()],
     nodes: config.nodes,
+    lan_config: lanConfigManager.getConfig(),
+    lan_heartbeat: lanHeartbeat.getSnapshot(),
+    detected_monitor_ips: lanConfigManager.getDetectedMonitorIps(),
     metrics: socketMetrics,
     network_state: networkState,
     os_l7_state: osL7State,
@@ -1551,14 +1670,21 @@ io.on('connection', (socket) => {
   });
 });
 
+server.on('close', () => {
+  lanHeartbeat.stop();
+});
+
 // Khởi động HTTP & WebSocket server
 server.listen(config.port, config.host, () => {
+  const lanCfg = lanConfigManager.getConfig();
+  lanHeartbeat.start();
   console.log('====================================================');
-  console.log(`[God-View Hub] Server đang chạy tại: http://${config.host}:${config.port}`);
-  console.log(`[God-View Hub] Mở giao diện Dashboard tại: http://localhost:${config.port}`);
-  console.log(`[God-View Hub] Target App URL: ${config.targetAppUrl}`);
-  console.log(`[God-View Hub] Ring Buffer Capacity: ${config.maxBufferSize} bản tin`);
+  console.log(`[God-View Hub] Máy 3 (Monitor) chạy tại: http://${config.host}:${config.port}`);
+  console.log(`[God-View Hub] Dashboard LAN URL: http://${lanCfg.endpoints.monitor_ip}:${config.port}`);
+  console.log(`[God-View Hub] Máy 1 (Target App): ${lanCfg.endpoints.target_app_url}`);
+  console.log(`[God-View Hub] Máy 2 (Attacker):   ${lanCfg.endpoints.attacker_url}`);
+  console.log(`[God-View Hub] Mode: ${lanCfg.deployment_mode} (${lanCfg.config_source}) | Buffer: ${config.maxBufferSize}`);
   console.log('====================================================');
 });
 
-export { app, server, io };
+export { app, server, io, lanConfigManager, lanHeartbeat };

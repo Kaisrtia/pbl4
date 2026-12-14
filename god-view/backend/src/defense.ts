@@ -35,8 +35,25 @@ export class TargetDefense {
   l1Network: boolean = false;
   l2Os: boolean = false;
 
-  constructor(private readonly targetUrl: string) {}
+  private targetUrl: string;
   private pending: Promise<unknown> = Promise.resolve();
+
+  constructor(targetUrl: string) {
+    this.targetUrl = targetUrl;
+  }
+
+  getTargetUrl(): string {
+    return this.targetUrl;
+  }
+
+  setTargetUrl(nextUrl: string): boolean {
+    const normalized = nextUrl.trim().replace(/\/+$/, '');
+    if (!normalized || normalized === this.targetUrl) return false;
+    this.targetUrl = normalized;
+    this.state = null;
+    this.currentState = null;
+    return true;
+  }
 
   getLayersState(): ThreeLayerDefenseState {
     return {
