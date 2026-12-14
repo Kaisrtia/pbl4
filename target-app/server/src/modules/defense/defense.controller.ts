@@ -2,10 +2,12 @@ import {
   Controller,
   Get,
   Post,
+  Delete,
   Body,
   Inject,
   HttpCode,
   HttpStatus,
+  BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
 import {
@@ -14,6 +16,7 @@ import {
   DefenseFlags,
 } from './defense.constants';
 import { getL7RuleCatalog } from '../../common/rules/l7-rule-matcher';
+import { IpBlocklistService } from './ip-blocklist.service';
 
 @ApiTags('Defense')
 @Controller('defense')
@@ -21,6 +24,7 @@ export class DefenseController {
   constructor(
     @Inject(DEFENSE_SERVICE_TOKEN)
     private readonly defenseService: IDefenseService,
+    private readonly ipBlocklistService: IpBlocklistService,
   ) {}
 
   @Get('status')
@@ -70,7 +74,7 @@ export class DefenseController {
       properties: {
         flag: {
           type: 'string',
-          enum: ['anti_sqli', 'rate_limit', 'input_sanitization'],
+          enum: ['anti_sqli', 'rate_limit', 'input_sanitization', 'auto_block'],
           description:
             'Cờ con muốn toggle riêng (bỏ trống để toggle Master L3)',
         },
@@ -109,6 +113,91 @@ export class DefenseController {
     return {
       status: 'success',
       current_state: updated,
+    };
+  }
+
+  @Get('blocklist')
+  @ApiOperation({
+    summary: 'Lấy danh sách IP đang bị chặn tại tầng ứng dụng L7 (Task F3-T3)',
+  })
+  @ApiResponse({ status: 200, description: 'Lấy danh sách IP bị chặn thành công' })
+  getBlocklist() {
+    const blocked = this.ipBlocklistService.listBlocked();
+    return {
+      status: 'success',
+      layer: 'L7_APPLICATION',
+      auto_block_enabled: this.defenseService.isAutoBlockEnabled(),
+      config: this.ipBlocklistService.getConfig(),
+      total_blocked: blocked.length,
+      blocked_ips: blocked,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('blocklist/block')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Chặn thủ công một địa chỉ IP tại tầng ứng dụng L7 (Manual IP Ban)',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['ip'],
+      properties: {
+        ip: { type: 'string', example: '192.168.1.66' },
+        reason: { type: 'string', example: 'Manual block from God-View Monitor' },
+        duration_ms: { type: 'number', nullable: true, example: 60000 },
+      },
+    },
+  })
+  blockIp(
+    @Body() body: { ip?: string; reason?: string; duration_ms?: number | null },
+  ) {
+    if (!body?.ip || !String(body.ip).trim()) {
+      throw new BadRequestException('Vui lòng cung cấp địa chỉ IP cần chặn');
+    }
+    const entry = this.ipBlocklistService.blockIp(body.ip, {
+      mode: 'MANUAL',
+      reason: body.reason || 'Manual IP ban via Defense API',
+      durationMs: body.duration_ms ?? null,
+    });
+    return {
+      status: 'success',
+      message: `Đã chặn IP ${entry.ip} tại tầng ứng dụng L7`,
+      entry,
+      total_blocked: this.ipBlocklistService.listBlocked().length,
+    };
+  }
+
+  @Post('blocklist/unblock')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Gỡ chặn một địa chỉ IP tại tầng ứng dụng L7',
+  })
+  unblockIp(@Body() body: { ip?: string }) {
+    if (!body?.ip || !String(body.ip).trim()) {
+      throw new BadRequestException('Vui lòng cung cấp địa chỉ IP cần gỡ chặn');
+    }
+    const removed = this.ipBlocklistService.unblockIp(body.ip);
+    return {
+      status: 'success',
+      removed,
+      ip: body.ip,
+      total_blocked: this.ipBlocklistService.listBlocked().length,
+    };
+  }
+
+  @Delete('blocklist')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Xóa toàn bộ danh sách IP bị chặn tại tầng ứng dụng L7',
+  })
+  clearBlocklist() {
+    const result = this.ipBlocklistService.reset();
+    return {
+      status: 'success',
+      ...result,
+      timestamp: new Date().toISOString(),
     };
   }
 }

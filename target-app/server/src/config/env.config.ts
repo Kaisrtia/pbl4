@@ -46,6 +46,7 @@ export const envConfig = {
     antiSqli: process.env.DEFENSE_ANTI_SQLI === 'true',
     rateLimit: process.env.DEFENSE_RATE_LIMIT === 'true',
     inputSanitization: process.env.DEFENSE_INPUT_SANITIZATION === 'true',
+    autoBlock: process.env.DEFENSE_AUTO_BLOCK === 'true',
   },
 
   // 5. Ngưỡng Rate Limiting
@@ -54,7 +55,20 @@ export const envConfig = {
     maxRequests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '10', 10),
   },
 
-  // 6. God-View Telemetry Hub (Máy 3 qua mạng LAN)
+  // 6. Ngưỡng L7 Auto-Block / Dynamic IP Ban (Task F3-T3)
+  autoBlock: {
+    violationThreshold: parseInt(
+      process.env.L7_AUTOBLOCK_THRESHOLD || '3',
+      10,
+    ),
+    windowMs: parseInt(process.env.L7_AUTOBLOCK_WINDOW_MS || '30000', 10),
+    banDurationMs: parseInt(
+      process.env.L7_AUTOBLOCK_BAN_MS || '60000',
+      10,
+    ),
+  },
+
+  // 7. God-View Telemetry Hub (Máy 3 qua mạng LAN)
   godviewTelemetryUrl:
     process.env.GODVIEW_TELEMETRY_URL || 'http://localhost:4000/api/telemetry',
   godviewTimeoutMs: parseInt(process.env.GODVIEW_TIMEOUT_MS || '1500', 10),

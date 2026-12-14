@@ -4,6 +4,7 @@ import {
   ExecutionContext,
   CallHandler,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -11,6 +12,7 @@ import http from 'http';
 import https from 'https';
 import { envConfig } from '../../config/env.config';
 import { evaluateL7Rules } from '../rules/l7-rule-matcher';
+import { IpBlocklistService } from '../../modules/defense/ip-blocklist.service';
 
 export interface TelemetryDeliveryStats {
   target_url: string;
@@ -49,9 +51,80 @@ export function extractClientIp(req: any): string {
   return cleaned === '::1' ? '127.0.0.1' : cleaned;
 }
 
+export function sendTelemetryPayload(payload: Record<string, unknown>): void {
+  const targetUrl =
+    process.env.GODVIEW_TELEMETRY_URL || envConfig.godviewTelemetryUrl;
+  deliveryStats.target_url = targetUrl;
+
+  try {
+    const url = new URL(targetUrl);
+    const isHttps = url.protocol === 'https:';
+    const transport = isHttps ? https : http;
+    const data = JSON.stringify(payload);
+
+    const options: http.RequestOptions = {
+      hostname: url.hostname,
+      port: url.port || (isHttps ? 443 : 80),
+      path: `${url.pathname}${url.search}`,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(data),
+        'X-Target-Node-IP': String(payload.server_ip || envConfig.targetLanIp),
+      },
+      timeout: envConfig.godviewTimeoutMs,
+    };
+
+    let settled = false;
+    const recordError = (msg: string) => {
+      if (settled) return;
+      settled = true;
+      deliveryStats.error_count += 1;
+      deliveryStats.last_error = msg;
+      deliveryStats.last_error_at = new Date().toISOString();
+    };
+
+    const req = transport.request(options, (res) => {
+      res.resume();
+      if (!settled) {
+        settled = true;
+        if ((res.statusCode || 500) >= 200 && (res.statusCode || 500) < 300) {
+          deliveryStats.sent_count += 1;
+          deliveryStats.last_sent_at = new Date().toISOString();
+        } else {
+          deliveryStats.error_count += 1;
+          deliveryStats.last_error = `HTTP ${res.statusCode}`;
+          deliveryStats.last_error_at = new Date().toISOString();
+        }
+      }
+    });
+
+    req.on('timeout', () => {
+      recordError(`Timeout after ${envConfig.godviewTimeoutMs}ms`);
+      req.destroy();
+    });
+
+    req.on('error', (err) => {
+      recordError(err?.message || 'Connection error');
+    });
+
+    req.write(data);
+    req.end();
+  } catch (err: any) {
+    deliveryStats.error_count += 1;
+    deliveryStats.last_error = err?.message || 'Invalid GODVIEW_TELEMETRY_URL';
+    deliveryStats.last_error_at = new Date().toISOString();
+  }
+}
+
 @Injectable()
 export class TelemetryInterceptor implements NestInterceptor {
   private readonly logger = new Logger(TelemetryInterceptor.name);
+
+  constructor(
+    @Optional()
+    private readonly ipBlocklistService?: IpBlocklistService,
+  ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const startTime = Date.now();
@@ -124,13 +197,26 @@ export class TelemetryInterceptor implements NestInterceptor {
 
     const ruleMatch = evaluation.rule_match;
 
-    // Gắn header nhận diện Rule ID (nếu response chưa gửi headers)
+    // Ghi nhận vi phạm L7 vào IpBlocklistService (tự động ban IP nếu auto_block đang BẬT và đạt ngưỡng)
+    const violationResult =
+      ruleMatch && this.ipBlocklistService
+        ? this.ipBlocklistService.recordViolation(
+            clientIp,
+            ruleMatch.rule_id,
+            ruleMatch.rule_name,
+          )
+        : null;
+
+    // Gắn header nhận diện Rule ID & Auto-Block (nếu response chưa gửi headers)
     if (
       ruleMatch &&
       typeof res?.setHeader === 'function' &&
       !res.headersSent
     ) {
       res.setHeader('X-L7-Rule-Id', ruleMatch.rule_id);
+      if (violationResult?.auto_blocked) {
+        res.setHeader('X-L7-Blocked-By', 'L7_IP_BAN_AUTO');
+      }
     }
 
     const payload = {
@@ -157,7 +243,9 @@ export class TelemetryInterceptor implements NestInterceptor {
       },
       is_suspicious: evaluation.is_suspicious,
       attack_tag: evaluation.attack_tag,
-      defense_action: evaluation.defense_action,
+      defense_action: violationResult?.auto_blocked
+        ? 'blocked'
+        : evaluation.defense_action,
       ...(ruleMatch
         ? {
             rule_id: ruleMatch.rule_id,
@@ -169,80 +257,19 @@ export class TelemetryInterceptor implements NestInterceptor {
               severity: ruleMatch.severity,
               threshold: ruleMatch.threshold,
               observed_value: ruleMatch.observed_value,
+              ...(violationResult
+                ? {
+                    l7_violation_count: violationResult.violation_count,
+                    l7_auto_blocked: violationResult.auto_blocked,
+                    l7_block_entry: violationResult.entry,
+                  }
+                : {}),
             },
           }
         : {}),
     };
 
     // Bắn telemetry về trạm trung chuyển God-View không chặn request
-    this.sendToGodView(payload);
-  }
-
-  private sendToGodView(payload: any) {
-    const targetUrl =
-      process.env.GODVIEW_TELEMETRY_URL || envConfig.godviewTelemetryUrl;
-    deliveryStats.target_url = targetUrl;
-
-    try {
-      const url = new URL(targetUrl);
-      const isHttps = url.protocol === 'https:';
-      const transport = isHttps ? https : http;
-      const data = JSON.stringify(payload);
-
-      const options: http.RequestOptions = {
-        hostname: url.hostname,
-        port: url.port || (isHttps ? 443 : 80),
-        path: `${url.pathname}${url.search}`,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(data),
-          'X-Target-Node-IP': payload.server_ip || envConfig.targetLanIp,
-        },
-        timeout: envConfig.godviewTimeoutMs,
-      };
-
-      let settled = false;
-      const recordError = (msg: string) => {
-        if (settled) return;
-        settled = true;
-        deliveryStats.error_count += 1;
-        deliveryStats.last_error = msg;
-        deliveryStats.last_error_at = new Date().toISOString();
-      };
-
-      const req = transport.request(options, (res) => {
-        // Đọc hết response stream để giải phóng socket trong keep-alive pool
-        res.resume();
-        if (!settled) {
-          settled = true;
-          if ((res.statusCode || 500) >= 200 && (res.statusCode || 500) < 300) {
-            deliveryStats.sent_count += 1;
-            deliveryStats.last_sent_at = new Date().toISOString();
-          } else {
-            deliveryStats.error_count += 1;
-            deliveryStats.last_error = `HTTP ${res.statusCode}`;
-            deliveryStats.last_error_at = new Date().toISOString();
-          }
-        }
-      });
-
-      req.on('timeout', () => {
-        recordError(`Timeout after ${envConfig.godviewTimeoutMs}ms`);
-        req.destroy();
-      });
-
-      req.on('error', (err) => {
-        // God-View chưa chạy hoặc mất mạng LAN -> ghi nhận thống kê lỗi, không làm chậm Target Server
-        recordError(err?.message || 'Connection error');
-      });
-
-      req.write(data);
-      req.end();
-    } catch (err: any) {
-      deliveryStats.error_count += 1;
-      deliveryStats.last_error = err?.message || 'Invalid GODVIEW_TELEMETRY_URL';
-      deliveryStats.last_error_at = new Date().toISOString();
-    }
+    sendTelemetryPayload(payload);
   }
 }

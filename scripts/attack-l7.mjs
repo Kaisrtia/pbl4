@@ -16,6 +16,13 @@
  * Hỗ trợ chế độ so sánh trước/sau khi bật Khiên L3 (Defense Toggle Verification).
  */
 
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const DEFAULT_TARGET = process.env.TARGET_APP_URL || 'http://localhost:18000';
 
 // Màu sắc ANSI terminal
@@ -62,16 +69,29 @@ ${C.bold}CÁC ĐÒN TẤN CÔNG ĐỘC LẬP:${C.reset}
   --dos                5. Heavy API DoS (Vắt kiệt CPU qua băm SHA-256)
   --brute              6. Low-rate Brute Force 1 req/s lách Firewall mạng
 
-${C.bold}KIỂM SOÁT PHÒNG THỦ KHIÊN L3:${C.reset}
+${C.bold}CHẾ ĐỘ TẤN CÔNG LIÊN TỤC (CONTINUOUS DEMO — TASK F3-T3):${C.reset}
+  --continuous         Chạy vòng lặp tấn công L7 liên tục xen kẽ traffic hợp lệ (Ctrl+C để dừng)
+  --rounds <N>         Số vòng lặp tối đa trong chế độ --continuous (0 = vô hạn)
+  --interval <ms>      Khoảng nghỉ giữa các đòn tấn công (mặc định: 1500ms)
+  --speed <mode>       Tốc độ vòng lặp nhanh: slow (2500ms) | normal (1500ms) | fast (500ms)
+  --scenarios <csv>    Chọn kịch bản chạy (mặc định: sqli,cmd,traversal,exfil,dos,brute)
+  --no-client-bot      Tắt tiến trình traffic hợp lệ ClientBot chạy nền
+
+${C.bold}KIỂM SOÁT PHÒNG THỦ KHIÊN L3 & L7 IP BLOCKLIST:${C.reset}
   --status             Xem trạng thái hiện tại của Khiên L3 trên Target Server
   --enable             BẬT toàn bộ Khiên L3 (SECURED)
   --disable            TẮT toàn bộ Khiên L3 (VULNERABLE)
-  --toggle [flag]      Đảo trạng thái Master L3 hoặc cờ con (anti_sqli, rate_limit, input_sanitization)
+  --toggle [flag]      Đảo Master L3 hoặc cờ con (anti_sqli, rate_limit, input_sanitization, auto_block)
+  --auto-block <on|off> Bật/tắt chế độ tự động ban IP tầng ứng dụng L7
+  --blocklist          Xem danh sách IP đang bị chặn tại tầng L7
+  --block-ip <ip>      Chặn thủ công một địa chỉ IP tại tầng L7
+  --unblock-ip <ip>    Gỡ chặn một địa chỉ IP tại tầng L7
   --compare            ${C.yellow}Chạy đòn đánh so sánh 2 vòng: Khiên TẮT vs Khiên BẬT (Demo hội đồng)${C.reset}
 
 ${C.bold}VÍ DỤ:${C.reset}
   node scripts/attack-l7.mjs --all
-  node scripts/attack-l7.mjs --sqli --target http://localhost:8000
+  node scripts/attack-l7.mjs --continuous --target http://192.168.1.20:18000 --speed normal
+  node scripts/attack-l7.mjs --auto-block on --target http://192.168.1.20:18000
   node scripts/attack-l7.mjs --compare
   ./scripts/attack-l7.sh --all
 `);
@@ -160,6 +180,22 @@ function displayShieldStatus(flags) {
   console.log(`  Anti-SQLi (Prepared Stmt): ${flags.anti_sqli ? C.green + '● BẬT' : C.red + '○ TẮT'}${C.reset}`);
   console.log(`  Input Sanitization:        ${flags.input_sanitization ? C.green + '● BẬT' : C.red + '○ TẮT'}${C.reset}`);
   console.log(`  Dynamic Rate Limiting:     ${flags.rate_limit ? C.green + '● BẬT' : C.red + '○ TẮT'}${C.reset}`);
+  if (typeof flags.auto_block === 'boolean') {
+    console.log(`  L7 Auto-Block (IP Ban):    ${flags.auto_block ? C.green + '● BẬT' : C.red + '○ TẮT'}${C.reset}`);
+  }
+}
+
+function isL7IpBanResponse(res) {
+  return res.status === 403 && res.body?.shield === 'L3_IP_BLOCKLIST_ACTIVE';
+}
+
+function logL7IpBan(res) {
+  const mode = res.body?.block_mode || 'AUTO';
+  console.log(`  ${C.bgGreen}${C.white} PHÒNG THỦ THÀNH CÔNG (L7 IP BAN - ${mode}) ${C.reset}`);
+  console.log(`  • Mã phản hồi: ${C.yellow}HTTP 403 Forbidden${C.reset} (${res.latency}ms)`);
+  console.log(`  • IP bị chặn:  ${C.cyan}${res.body?.client_ip || 'N/A'}${C.reset} | Rule: ${C.yellow}${res.body?.rule_id || 'MANUAL'}${C.reset}`);
+  console.log(`  • Lý do:       "${res.body?.reason || res.body?.message}"`);
+  return { success: true, bypassed: false, ipBanned: true, status: 403, blockMode: mode };
 }
 
 // ----------------------------------------------------------------------------
@@ -181,6 +217,9 @@ async function attackSqli(target) {
     body: JSON.stringify(payload),
   });
 
+  if (isL7IpBanResponse(res)) {
+    return logL7IpBan(res);
+  }
   if (res.status === 200 && res.body?.access_token) {
     console.log(`  ${C.bgRed}${C.white} KHAI THÁC THÀNH CÔNG (VULNERABLE) ${C.reset}`);
     console.log(`  • Mã phản hồi: ${C.green}HTTP 200 OK${C.reset} (${res.latency}ms)`);
@@ -212,6 +251,9 @@ async function attackCommandInjection(target) {
   const hostPayload = '127.0.0.1; id';
   const res = await sendRequest(target, `/api/system/network-ping?host=${encodeURIComponent(hostPayload)}`);
 
+  if (isL7IpBanResponse(res)) {
+    return logL7IpBan(res);
+  }
   if (res.status === 200 && res.body?.command_injection_bypassed) {
     console.log(`  ${C.bgRed}${C.white} KHAI THÁC THÀNH CÔNG (VULNERABLE) ${C.reset}`);
     console.log(`  • Mã phản hồi: ${C.green}HTTP 200 OK${C.reset} (${res.latency}ms)`);
@@ -244,6 +286,9 @@ async function attackPathTraversal(target) {
   const traversalPayload = '../../package.json';
   const res = await sendRequest(target, `/api/files/download?name=${encodeURIComponent(traversalPayload)}`);
 
+  if (isL7IpBanResponse(res)) {
+    return logL7IpBan(res);
+  }
   if (res.status === 200) {
     console.log(`  ${C.bgRed}${C.white} KHAI THÁC THÀNH CÔNG (VULNERABLE) ${C.reset}`);
     console.log(`  • Mã phản hồi: ${C.green}HTTP 200 OK${C.reset} (${res.latency}ms)`);
@@ -275,6 +320,9 @@ async function attackDataExfiltration(target) {
 
   const res = await sendRequest(target, '/api/documents/5/download');
 
+  if (isL7IpBanResponse(res)) {
+    return logL7IpBan(res);
+  }
   if (res.status === 200) {
     const hasFlag = res.rawText.includes('FLAG{');
     console.log(`  ${C.bgRed}${C.white} KHAI THÁC THÀNH CÔNG (VULNERABLE) ${C.reset}`);
@@ -310,6 +358,7 @@ async function attackHeavyDos(target) {
   console.log(`  Bắn chuỗi 12 request tính toán nặng liên tiếp...`);
   const results = [];
   let blockedCount = 0;
+  let ipBannedCount = 0;
   let successCount = 0;
 
   for (let i = 1; i <= 12; i++) {
@@ -317,6 +366,9 @@ async function attackHeavyDos(target) {
     if (res.status === 200) {
       successCount++;
       process.stdout.write(`${C.green}✓${C.reset}`);
+    } else if (isL7IpBanResponse(res)) {
+      ipBannedCount++;
+      process.stdout.write(`${C.magenta}✖${C.reset}`);
     } else if (res.status === 429) {
       blockedCount++;
       process.stdout.write(`${C.red}⛔${C.reset}`);
@@ -326,6 +378,11 @@ async function attackHeavyDos(target) {
     results.push(res);
   }
   console.log('');
+
+  if (ipBannedCount > 0) {
+    const bannedRes = results.find(isL7IpBanResponse);
+    return logL7IpBan(bannedRes);
+  }
 
   const firstSuccess = results.find((r) => r.status === 200);
   const firstBlocked = results.find((r) => r.status === 429);
@@ -371,6 +428,7 @@ async function attackLowRateBruteForce(target) {
 
   let cracked = false;
   let rateLimited = false;
+  let ipBannedRes = null;
 
   for (let i = 0; i < passwords.length; i++) {
     const pwd = passwords[i];
@@ -380,7 +438,11 @@ async function attackLowRateBruteForce(target) {
       body: JSON.stringify({ username: 'engineer_user', password: pwd }),
     });
 
-    if (res.status === 200 && res.body?.access_token) {
+    if (isL7IpBanResponse(res)) {
+      console.log(`  [Thử ${i + 1}/${passwords.length}] Password: "${pwd}" → ${C.magenta}BỊ BAN IP TẦNG L7 (HTTP 403)!${C.reset}`);
+      ipBannedRes = res;
+      break;
+    } else if (res.status === 200 && res.body?.access_token) {
       console.log(`  [Thử ${i + 1}/${passwords.length}] Password: "${pwd}" → ${C.green}MẬT KHẨU ĐÚNG! Đăng nhập thành công (HTTP 200)${C.reset}`);
       cracked = true;
       break;
@@ -396,13 +458,164 @@ async function attackLowRateBruteForce(target) {
     await new Promise((r) => setTimeout(r, 600));
   }
 
-  if (rateLimited) {
+  if (ipBannedRes) {
+    return logL7IpBan(ipBannedRes);
+  } else if (rateLimited) {
     console.log(`  ${C.bgGreen}${C.white} PHÒNG THỦ THÀNH CÔNG ${C.reset}`);
     console.log(`  ${C.green}→ Đòn Brute Force lách qua được tường lửa L1 nhưng bị chặn đứng bởi Khiên L3!${C.reset}`);
+    return { success: true, bypassed: false, status: 429 };
   } else if (cracked) {
     console.log(`  ${C.bgRed}${C.white} KHAI THÁC THÀNH CÔNG ${C.reset}`);
     console.log(`  ${C.red}→ Kẻ tấn công đã dò ra mật khẩu hợp lệ của người dùng qua tấn công tần suất thấp!${C.reset}`);
+    return { success: true, bypassed: true, status: 200 };
   }
+  return { success: true, bypassed: false, status: 401 };
+}
+
+// ----------------------------------------------------------------------------
+// CHẾ ĐỘ CHẠY LIÊN TỤC XEN KẼ TRAFFIC HỢP LỆ (CONTINUOUS L7 RUNNER - F3-T3)
+// ----------------------------------------------------------------------------
+async function sendLegitimateTrafficBurst(target) {
+  const normalHeaders = {
+    'User-Agent': 'ElectroShop-Customer/1.0 (Legitimate Traffic)',
+    'X-Telemetry-Visible': '1',
+  };
+  const endpoints = [
+    '/api/products',
+    '/api/products?category=vi-dieu-khien',
+    `/api/system/ping?t=${Date.now()}&echo=customer_ok`,
+  ];
+  let okCount = 0;
+  for (const ep of endpoints) {
+    const res = await sendRequest(target, ep, { headers: normalHeaders, timeout: 4000 });
+    if (res.ok) okCount++;
+  }
+  console.log(`  ${C.green}● [NORMAL TRAFFIC]${C.reset} Đã gửi ${okCount}/${endpoints.length} request mua hàng hợp lệ tới ElectroShop.`);
+  return okCount;
+}
+
+function spawnClientBotBackground(target, intervalSec = 2.0) {
+  const botScript = path.resolve(__dirname, '../target-app/agents/client_bot.py');
+  if (!fs.existsSync(botScript)) {
+    return null;
+  }
+  try {
+    const child = spawn(
+      'python3',
+      [botScript, '--target', target, '--interval', String(intervalSec), '--probe-file', ''],
+      {
+        stdio: 'ignore',
+        detached: false,
+      },
+    );
+    child.on('error', () => {
+      // Nếu máy không có python3, vẫn tiếp tục bằng normal traffic burst tích hợp sẵn
+    });
+    return child;
+  } catch {
+    return null;
+  }
+}
+
+async function runContinuousMode(target, options) {
+  const scenarioMap = {
+    sqli: () => attackSqli(target),
+    cmd: () => attackCommandInjection(target),
+    traversal: () => attackPathTraversal(target),
+    exfil: () => attackDataExfiltration(target),
+    dos: () => attackHeavyDos(target),
+    brute: () => attackLowRateBruteForce(target),
+  };
+
+  const selected = options.scenarios
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s in scenarioMap);
+
+  if (selected.length === 0) {
+    console.error(`${C.red}✖ Không có kịch bản hợp lệ trong --scenarios.${C.reset}`);
+    process.exit(1);
+  }
+
+  let stopped = false;
+  const stats = {
+    rounds: 0,
+    normalRequests: 0,
+    attacksTotal: 0,
+    exploited: 0,
+    blockedShield: 0,
+    blockedIpBan: 0,
+  };
+
+  const clientBotProc = options.withClientBot
+    ? spawnClientBotBackground(target, Math.max(1.0, options.intervalMs / 1000))
+    : null;
+
+  const handleStop = () => {
+    if (!stopped) {
+      stopped = true;
+      console.log(`\n${C.yellow}→ Nhận tín hiệu dừng. Đang kết thúc Continuous L7 Runner...${C.reset}`);
+    }
+  };
+  process.on('SIGINT', handleStop);
+  process.on('SIGTERM', handleStop);
+
+  console.log(`\n${C.magenta}${C.bold}══════════════════════════════════════════════════════════════════════${C.reset}`);
+  console.log(`${C.magenta}${C.bold}        CONTINUOUS L7 ATTACK RUNNER + CLIENT TRAFFIC (TASK F3-T3)     ${C.reset}`);
+  console.log(`${C.magenta}${C.bold}══════════════════════════════════════════════════════════════════════${C.reset}`);
+  console.log(`  • Mục tiêu:     ${C.bold}${target}${C.reset}`);
+  console.log(`  • Kịch bản:     ${C.cyan}${selected.join(' → ')}${C.reset}`);
+  console.log(`  • Số vòng:      ${options.rounds > 0 ? options.rounds : 'Vô hạn (nhấn Ctrl+C để dừng)'}`);
+  console.log(`  • Nhịp nghỉ:    ${options.intervalMs}ms`);
+  console.log(`  • ClientBot:    ${options.withClientBot ? C.green + 'BẬT (xen kẽ traffic hợp lệ)' : C.dim + 'TẮT'}${C.reset}`);
+
+  try {
+    while (!stopped) {
+      if (options.rounds > 0 && stats.rounds >= options.rounds) {
+        break;
+      }
+      stats.rounds += 1;
+      console.log(`\n${C.bgBlue}${C.white} === VÒNG TẤN CÔNG L7 #${stats.rounds} (${new Date().toLocaleTimeString('vi-VN')}) === ${C.reset}`);
+
+      for (const name of selected) {
+        if (stopped) break;
+
+        if (options.withClientBot) {
+          stats.normalRequests += await sendLegitimateTrafficBurst(target);
+        }
+
+        const result = await scenarioMap[name]();
+        stats.attacksTotal += 1;
+        if (result?.ipBanned) {
+          stats.blockedIpBan += 1;
+        } else if (result?.bypassed) {
+          stats.exploited += 1;
+        } else if (result?.success) {
+          stats.blockedShield += 1;
+        }
+
+        if (!stopped && options.intervalMs > 0) {
+          await new Promise((r) => setTimeout(r, options.intervalMs));
+        }
+      }
+    }
+  } finally {
+    process.off('SIGINT', handleStop);
+    process.off('SIGTERM', handleStop);
+    if (clientBotProc && !clientBotProc.killed) {
+      clientBotProc.kill('SIGTERM');
+    }
+  }
+
+  console.log(`\n${C.bold}══════════════════════════════════════════════════════════════════════${C.reset}`);
+  console.log(`${C.bold}                 TỔNG KẾT CONTINUOUS L7 ATTACK RUNNER                 ${C.reset}`);
+  console.log(`══════════════════════════════════════════════════════════════════════`);
+  console.log(`  • Số vòng đã chạy:          ${C.bold}${stats.rounds}${C.reset}`);
+  console.log(`  • Request người dùng thật:  ${C.green}${stats.normalRequests}${C.reset}`);
+  console.log(`  • Tổng đòn tấn công L7:     ${C.bold}${stats.attacksTotal}${C.reset}`);
+  console.log(`  • Khai thác lọt qua:        ${C.red}${stats.exploited}${C.reset}`);
+  console.log(`  • Bị chặn bởi Khiên L3:     ${C.green}${stats.blockedShield}${C.reset}`);
+  console.log(`  • Bị chặn bởi L7 IP Ban:    ${C.magenta}${stats.blockedIpBan}${C.reset}`);
+  console.log(`══════════════════════════════════════════════════════════════════════\n`);
 }
 
 // ----------------------------------------------------------------------------
@@ -527,7 +740,9 @@ async function main() {
   if (args.includes('--toggle')) {
     const flagIdx = args.indexOf('--toggle');
     const specificFlag = args[flagIdx + 1];
-    const isSpecific = specificFlag && ['anti_sqli', 'rate_limit', 'input_sanitization'].includes(specificFlag);
+    const isSpecific =
+      specificFlag &&
+      ['anti_sqli', 'rate_limit', 'input_sanitization', 'auto_block'].includes(specificFlag);
     console.log(`\n${C.yellow}→ Đang đảo trạng thái khiên [${isSpecific ? specificFlag : 'Master L3'}]...${C.reset}`);
     await sendRequest(target, '/api/defense/toggle', {
       method: 'POST',
@@ -536,6 +751,86 @@ async function main() {
     });
     const flags = await getDefenseStatus(target);
     displayShieldStatus(flags);
+    return;
+  }
+
+  if (args.includes('--auto-block')) {
+    const idx = args.indexOf('--auto-block');
+    const mode = String(args[idx + 1] || 'on').toLowerCase();
+    const enabled = mode === 'on' || mode === 'true' || mode === '1';
+    await sendRequest(target, '/api/defense/set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auto_block: enabled }),
+    });
+    const flags = await getDefenseStatus(target);
+    displayShieldStatus(flags);
+    return;
+  }
+
+  if (args.includes('--blocklist')) {
+    const res = await sendRequest(target, '/api/defense/blocklist');
+    console.log(`\n${C.bold}--- DANH SÁCH IP BỊ CHẶN TẦNG L7 ---${C.reset}`);
+    console.log(`  Auto-Block Enabled: ${res.body?.auto_block_enabled ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
+    console.log(`  Tổng số IP bị chặn: ${C.bold}${res.body?.total_blocked ?? 0}${C.reset}`);
+    for (const item of res.body?.blocked_ips || []) {
+      console.log(`  • ${C.cyan}${item.ip}${C.reset} [${item.mode}] rule=${item.rule_id || 'MANUAL'} hits=${item.hits_blocked} expires=${item.expires_at || 'never'} — ${item.reason}`);
+    }
+    return;
+  }
+
+  if (args.includes('--block-ip')) {
+    const ip = args[args.indexOf('--block-ip') + 1];
+    const res = await sendRequest(target, '/api/defense/blocklist/block', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip, reason: 'Manual block via attack-l7 CLI' }),
+    });
+    console.log(res.ok ? `${C.green}✓ ${res.body?.message}${C.reset}` : `${C.red}✖ Lỗi chặn IP: HTTP ${res.status}${C.reset}`);
+    return;
+  }
+
+  if (args.includes('--unblock-ip')) {
+    const ip = args[args.indexOf('--unblock-ip') + 1];
+    const res = await sendRequest(target, '/api/defense/blocklist/unblock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip }),
+    });
+    console.log(res.ok ? `${C.green}✓ Đã gỡ chặn IP ${ip} (removed=${res.body?.removed})${C.reset}` : `${C.red}✖ Lỗi gỡ chặn IP: HTTP ${res.status}${C.reset}`);
+    return;
+  }
+
+  // Chế độ chạy liên tục (Task F3-T3)
+  if (args.includes('--continuous') || args.includes('--loop')) {
+    const speedIdx = args.indexOf('--speed');
+    const speedPreset = speedIdx !== -1 ? String(args[speedIdx + 1] || 'normal').toLowerCase() : null;
+    let intervalMs = speedPreset === 'fast' ? 500 : speedPreset === 'slow' ? 2500 : 1500;
+    const intervalIdx = args.indexOf('--interval');
+    if (intervalIdx !== -1 && args[intervalIdx + 1]) {
+      const parsed = parseInt(args[intervalIdx + 1], 10);
+      if (!Number.isNaN(parsed) && parsed >= 0) intervalMs = parsed;
+    }
+
+    let rounds = 0;
+    const roundsIdx = args.indexOf('--rounds');
+    if (roundsIdx !== -1 && args[roundsIdx + 1]) {
+      const parsed = parseInt(args[roundsIdx + 1], 10);
+      if (!Number.isNaN(parsed) && parsed >= 0) rounds = parsed;
+    }
+
+    const scenariosIdx = args.indexOf('--scenarios');
+    const scenarios =
+      scenariosIdx !== -1 && args[scenariosIdx + 1]
+        ? args[scenariosIdx + 1].split(',')
+        : ['sqli', 'cmd', 'traversal', 'exfil', 'dos', 'brute'];
+
+    await runContinuousMode(target, {
+      rounds,
+      intervalMs,
+      scenarios,
+      withClientBot: !args.includes('--no-client-bot'),
+    });
     return;
   }
 
