@@ -344,7 +344,7 @@
             "description": "Server đang online"
           }
         },
-        "summary": "Kiểm tra trạng thái sống của máy chủ & Khiên L3",
+        "summary": "Kiểm tra trạng thái sống của máy chủ, kết nối LAN & Khiên L3",
         "tags": [
           "System"
         ]
