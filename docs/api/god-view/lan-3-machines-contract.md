@@ -40,3 +40,29 @@ Schema v2 mở rộng song song v1, phục vụ liên thông GĐ1 → GĐ4:
 2. **`DetectionRuleDefinition` & `DetectionRuleHitEvent`**: Gắn rõ `rule_id`, `defense_layer` (`L1_NETWORK | L2_OS | L3_APP`), `osi_layer` (`2 | 3 | 4 | 7 | "OS"`), `observed_value`, `threshold_value` và `mitigation_applied`.
 3. **`IpBlockEntry`, `IpBlockCommand` & `AutoMitigationState`**: Phân biệt rõ nguồn chặn `AUTO_RULE` vs. `MANUAL_ADMIN`, lớp thực thi `L1_IPTABLES | L3_APP_BAN | BOTH`, và bảo vệ `whitelist_ips`.
 4. **`LanTopologyConfig` & `LanHeartbeatSnapshot`**: Trạng thái kết nối thực tế 3 máy LAN.
+
+---
+
+## 4. API Bắt Gói Tin Thật & Tập Luật Phát Hiện (`F2-T1` / `F2-T2` / `F2-T3`)
+
+| Method & Endpoint | Mô tả |
+| :--- | :--- |
+| `POST /api/telemetry/packets` | Điểm tiếp nhận gói tin thật (đơn lẻ hoặc batch `{ packets: [...] }`) từ **Live Packet Sniffer Agent** (`Scapy`/`tcpdump`/`libpcap` của TV2 trên Máy 1). Tự đánh dấu `target_packet_sniffer` là `ONLINE`, chạy `DetectionRulesEngine` (Đọc → Phân tích → Đánh chặn) và phát `PACKET_CAPTURE_UPDATE` + `RULE_HIT_UPDATE`. |
+| `GET /api/telemetry/packets` | Lấy danh sách gói tin bắt được gần nhất (hỗ trợ lọc `?protocol=ARP\|TCP\|HTTP\|SSH`, `?verdict=OBSERVED\|FLAGGED\|DROPPED`, `?osi_layer=2\|4\|7`, `?limit=`). |
+| `GET /api/rules` | Trả về danh mục đầy đủ **12 Detection Rules** (4 luật `L1_NETWORK`, 2 luật `L2_OS`, 6 luật `L3_APP` đồng bộ 100% Rule ID với `F2-T3`), thống kê và danh sách Rule Hits gần nhất. |
+| `PATCH /api/rules/:ruleId` | Bật/tắt (`enabled`) hoặc điều chỉnh ngưỡng (`threshold_value`, `threshold_label`) của từng luật lúc runtime và broadcast `RULES_CATALOG_UPDATE`. |
+| `GET /api/rules/hits` | Trả về lịch sử cảnh báo vi phạm tập luật (hỗ trợ `?layer=L1_NETWORK\|L2_OS\|L3_APP`, `?rule_id=`, `?limit=`). |
+
+---
+
+## 5. API Auto-Mitigation, Active IP Blocklist & Reset 3 Máy (`F3-T1` / `F4-T1`)
+
+| Method & Endpoint trên God-View (Máy 3) | Mô tả |
+| :--- | :--- |
+| `GET /api/defense/auto-mitigation` | Lấy trạng thái công tắc `AUTO-MITIGATION` (`enabled`, `auto_block_ip`, `auto_enable_shield`, `whitelist_ips`, `active_blocklist`). |
+| `POST /api/defense/auto-mitigation` | Bật/tắt chế độ Tự động chặn khi vượt ngưỡng Rule và đồng bộ cờ `auto_block` sang Máy 1 Target App. |
+| `GET /api/defense/blocklist` | Lấy bảng `ACTIVE IP BLOCKLIST` (phân biệt nguồn `AUTO_RULE` vs. `MANUAL_ADMIN`). |
+| `POST /api/defense/blocklist/block` | Chặn IP thủ công (`MANUAL_ADMIN`) — tự kiểm tra chống chặn nhầm `whitelist_ips` và đẩy đồng bộ xuống **L3 Target App (`POST /api/defense/blocklist/block`)** + **L1 Defense Agent (`POST /api/blocklist/block`)**. |
+| `POST /api/defense/blocklist/unblock` | Gỡ chặn IP thủ công đồng bộ cả L1 & L3. |
+| `DELETE /api/defense/blocklist` | Xóa sạch toàn bộ IP đang bị chặn. |
+| `POST /api/lab/reset` | **Reset Lab 1-Chạm 3 Máy (`< 3s SLA`):** Xóa sạch Blocklist, Rule Alerts, Live Packet Inspector, Ring Buffer, Kill Chain và gửi song song lệnh reset tới Máy 1 Target App (`/api/system/reset`), Máy 1 Defense Agent (`/api/reset`), Máy 2 Attacker (`/api/runs/stop-all`). |

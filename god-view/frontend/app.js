@@ -36,6 +36,33 @@ const state = {
   lanConfig: null,
   lanHeartbeat: null,
   detectedMonitorIps: [],
+  // F2-T1: Detection Rules Engine & Live Packet Inspector State
+  detectionRules: [],
+  ruleHits: [],
+  ruleStats: {
+    total_hits: 0,
+    active_rules_count: 12,
+    total_rules_count: 12,
+    by_layer: { L1_NETWORK: 0, L2_OS: 0, L3_APP: 0 },
+    by_rule: {},
+  },
+  capturedPackets: [],
+  packetStats: {
+    total_packets: 0,
+    observed_count: 0,
+    flagged_count: 0,
+    dropped_count: 0,
+    pcap_agent_packets: 0,
+    l7_derived_packets: 0,
+    by_protocol: {},
+  },
+  packetFilters: {
+    protocol: 'ALL',
+    verdict: 'ALL',
+    search: '',
+    alertLayer: 'ALL',
+    catalogLayer: 'ALL',
+  },
   networkState: {
     mitm_active: false,
     arp_table: [],
@@ -113,7 +140,16 @@ const state = {
       { stage: 5, code: 'SYN_FD_IMPACT', state: 'IDLE', blocked_by: null, summary: 'SYN_RECV Flood, lsof EMFILE & TCP RST' },
     ],
   },
-  // W6-T1: rAF Event Batching & Throttling State (chống đơ trình duyệt khi bắn hàng vạn gói SYN Flood)
+  // F3-T1: Auto-Mitigation & Active IP Blocklist State
+  autoMitigation: {
+    enabled: false,
+    auto_block_ip: true,
+    auto_enable_shield: true,
+    whitelist_ips: ['127.0.0.1'],
+    active_blocklist: [],
+    updated_at: null,
+  },
+  // W6-T1 & F4-T1: rAF Event Batching & Throttling State (60 FPS dưới Continuous Attack Loop + Packet Sniffer)
   perf: {
     incomingLogQueue: [],
     pendingMetrics: null,
@@ -121,6 +157,11 @@ const state = {
     pendingOsL7State: null,
     pendingKillChain: null,
     pendingDefense: null,
+    dirtyPackets: false,
+    dirtyRules: false,
+    dirtyCatalog: false,
+    dirtyAutoMitigation: false,
+    lastDetectionDomRender: 0,
     rafScheduled: false,
     packetsThisSecond: 0,
     coalescedBursts: 0,
@@ -203,6 +244,12 @@ function initSocket() {
     if (data.kill_chain) {
       updateKillChainUI(data.kill_chain);
     }
+    if (data.detection_snapshot) {
+      applyDetectionSnapshot(data.detection_snapshot);
+    }
+    if (data.auto_mitigation) {
+      updateAutoMitigationUI(data.auto_mitigation);
+    }
   });
 
   // Nhận cập nhật cấu hình động & Heartbeat 3 máy LAN thật (F1-T1)
@@ -212,6 +259,35 @@ function initSocket() {
 
   state.socket.on('LAN_HEARTBEAT_UPDATE', (snapshot) => {
     updateLanHeartbeatUI(snapshot);
+  });
+
+  // F2-T1: Nhận luồng gói tin thật (Live Packet Inspector) & Rule Alerts thời gian thực
+  state.socket.on('PACKET_CAPTURE_UPDATE', (payload) => {
+    handlePacketCaptureUpdate(payload);
+  });
+
+  state.socket.on('RULE_HIT_UPDATE', (payload) => {
+    handleRuleHitUpdate(payload);
+  });
+
+  state.socket.on('RULES_CATALOG_UPDATE', (payload) => {
+    if (payload && Array.isArray(payload.rules)) {
+      state.detectionRules = payload.rules;
+    }
+    if (payload && payload.rule_stats) {
+      state.ruleStats = payload.rule_stats;
+    }
+    state.perf.dirtyCatalog = true;
+    schedulePerfFlush();
+  });
+
+  // F3-T1: Nhận cập nhật công tắc Auto-Mitigation & bảng Active IP Blocklist
+  state.socket.on('AUTO_MITIGATION_UPDATE', (payload) => {
+    if (payload && payload.auto_mitigation) {
+      state.autoMitigation = payload.auto_mitigation;
+      state.perf.dirtyAutoMitigation = true;
+      schedulePerfFlush();
+    }
   });
 
   // Nhận bản tin Telemetry thời gian thực từ Target App (W6-T1: Gom nhóm sự kiện rAF Throttling chống đơ trình duyệt)
@@ -295,6 +371,12 @@ function initSocket() {
     if (payload && payload.kill_chain) updateKillChainUI(payload.kill_chain);
     if (payload && payload.defense_layers) {
       updateDefenseUI(payload.defense_l3_state, payload.defense_layers);
+    }
+    if (payload && payload.detection_snapshot) {
+      applyDetectionSnapshot(payload.detection_snapshot);
+    }
+    if (payload && payload.auto_mitigation) {
+      updateAutoMitigationUI(payload.auto_mitigation);
     }
     if (payload && payload.reset_summary) {
       showResetToastBanner(payload.reset_summary, payload.message);
@@ -383,6 +465,37 @@ function flushTelemetryQueue() {
     const def = state.perf.pendingDefense;
     state.perf.pendingDefense = null;
     updateDefenseUI(def.defense_l3_state, def.defense_layers);
+  }
+  if (state.perf.dirtyAutoMitigation) {
+    state.perf.dirtyAutoMitigation = false;
+    updateAutoMitigationUI(state.autoMitigation);
+  }
+
+  // F4-T1: Throttle cập nhật DOM của Packet Inspector & Rule Alerts ở chu kỳ >= 120ms để giữ mượt 60 FPS
+  if (state.perf.dirtyPackets || state.perf.dirtyRules || state.perf.dirtyCatalog) {
+    const nowPerf = performance.now();
+    renderDetectionKpis();
+    const activeWs = document.body.getAttribute('data-active-workspace');
+    const isPacketsVisible = activeWs === 'packets' || activeWs === 'all';
+    if (isPacketsVisible && nowPerf - state.perf.lastDetectionDomRender >= 120) {
+      state.perf.lastDetectionDomRender = nowPerf;
+      if (state.perf.dirtyPackets) {
+        state.perf.dirtyPackets = false;
+        renderLivePacketInspector();
+      }
+      if (state.perf.dirtyRules) {
+        state.perf.dirtyRules = false;
+        renderRuleAlertsFeed();
+        state.perf.dirtyCatalog = true;
+      }
+      if (state.perf.dirtyCatalog) {
+        state.perf.dirtyCatalog = false;
+        renderRulesCatalogTable();
+      }
+    } else if (isPacketsVisible) {
+      // Lên lịch flush lại sau 120ms nếu vẫn còn dữ liệu đang đợi
+      setTimeout(() => schedulePerfFlush(), 125);
+    }
   }
 
   // 2. Gom nhóm (Batching) toàn bộ bản tin HTTP/Attack log đến trong cùng frame
@@ -2297,6 +2410,94 @@ function initEventListeners() {
       syncHostIntoUrlInput('lan-input-attacker-ip', 'lan-input-attacker-url', 19090);
     });
   }
+
+  // F2-T1: Bộ lọc Live Packet Inspector, Rule Alerts & Rules Catalog
+  const pktSearch = document.getElementById('pr-packet-search');
+  if (pktSearch) {
+    pktSearch.addEventListener('input', (e) => {
+      state.packetFilters.search = e.target.value.trim().toLowerCase();
+      renderLivePacketInspector();
+    });
+  }
+  const pktProto = document.getElementById('pr-filter-proto');
+  if (pktProto) {
+    pktProto.addEventListener('change', (e) => {
+      state.packetFilters.protocol = e.target.value;
+      renderLivePacketInspector();
+    });
+  }
+  const pktVerdict = document.getElementById('pr-filter-verdict');
+  if (pktVerdict) {
+    pktVerdict.addEventListener('change', (e) => {
+      state.packetFilters.verdict = e.target.value;
+      renderLivePacketInspector();
+    });
+  }
+  const alertLayer = document.getElementById('pr-filter-alert-layer');
+  if (alertLayer) {
+    alertLayer.addEventListener('change', (e) => {
+      state.packetFilters.alertLayer = e.target.value;
+      renderRuleAlertsFeed();
+    });
+  }
+  const catalogLayer = document.getElementById('pr-filter-catalog-layer');
+  if (catalogLayer) {
+    catalogLayer.addEventListener('change', (e) => {
+      state.packetFilters.catalogLayer = e.target.value;
+      renderRulesCatalogTable();
+    });
+  }
+
+  // F3-T1: Sự kiện Auto-Mitigation & Active IP Blocklist (Tự động vs Thủ công)
+  const autoMitBtn = document.getElementById('btn-toggle-auto-mit');
+  if (autoMitBtn) {
+    autoMitBtn.addEventListener('click', () => {
+      submitAutoMitigationUpdate({ enabled: !state.autoMitigation.enabled });
+    });
+  }
+  const chkAutoBlock = document.getElementById('chk-auto-block-ip');
+  if (chkAutoBlock) {
+    chkAutoBlock.addEventListener('change', (e) => {
+      submitAutoMitigationUpdate({
+        enabled: state.autoMitigation.enabled,
+        auto_block_ip: e.target.checked,
+      });
+    });
+  }
+  const chkAutoShield = document.getElementById('chk-auto-enable-shield');
+  if (chkAutoShield) {
+    chkAutoShield.addEventListener('change', (e) => {
+      submitAutoMitigationUpdate({
+        enabled: state.autoMitigation.enabled,
+        auto_enable_shield: e.target.checked,
+      });
+    });
+  }
+  const manualBlockForm = document.getElementById('manual-block-form');
+  if (manualBlockForm) {
+    manualBlockForm.addEventListener('submit', submitManualBlockIp);
+  }
+  const clearBlBtn = document.getElementById('btn-clear-blocklist');
+  if (clearBlBtn) {
+    clearBlBtn.addEventListener('click', clearAllBlockedIps);
+  }
+
+  // F4-T1: Khi chuyển sang tab PACKETS & RULES hoặc FULL VIEW -> render ngay dữ liệu đã buffer
+  document.querySelectorAll('.pe-ws-tab[data-ws-target]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const target = tab.getAttribute('data-ws-target');
+      if (target === 'packets' || target === 'all') {
+        state.perf.dirtyPackets = false;
+        state.perf.dirtyRules = false;
+        state.perf.dirtyCatalog = false;
+        state.perf.lastDetectionDomRender = performance.now();
+        renderDetectionKpis();
+        renderLivePacketInspector();
+        renderRuleAlertsFeed();
+        renderRulesCatalogTable();
+      }
+    });
+  });
 }
 
 async function restoreCleanOs() {
@@ -2567,15 +2768,17 @@ function showResetToastBanner(summary, message) {
 
   const elapsed = summary && typeof summary.elapsed_ms === 'number' ? summary.elapsed_ms : 15;
   const slaLabel = elapsed <= 3000 ? `PASS (<3s SLA: ${elapsed}ms)` : `${elapsed}ms`;
-  const targetDbStatus = summary && summary.target_app_reset ? 'Target SQLite & RateLimit Reset' : 'Hub State Reset';
+  const m1Status = summary && summary.target_app_reset ? 'Máy 1 Target ✓' : 'Máy 1 Target (Local)';
+  const m1Agent = summary && summary.target_agent_reset ? ' · Agent L1/L2 ✓' : '';
+  const m2Status = summary && summary.attacker_reset ? ' · Máy 2 Attacker ✓' : '';
 
   if (titleEl) {
-    titleEl.textContent = `⚡ 1-TOUCH LAB RESET COMPLETED · ${slaLabel}`;
+    titleEl.textContent = `⚡ 3-MACHINE 1-TOUCH LAB RESET COMPLETED · ${slaLabel}`;
   }
   if (detailsEl) {
     detailsEl.textContent =
       message ||
-      `Đã khôi phục: Bảng ARP sạch | Ngắt Reverse Shell & lsof FD (42/1024) | ${targetDbStatus} | Đặt lại 3 Lớp Khiên & Xóa Ring Buffer.`;
+      `Đã đồng bộ 3 máy (${m1Status}${m1Agent}${m2Status} · Máy 3 Monitor ✓): Xóa IP Blocklist, Rule Alerts, Packet Inspector, ARP/lsof & đặt lại 3 Lớp Khiên.`;
   }
   banner.classList.remove('hidden');
 
@@ -2944,5 +3147,501 @@ async function submitLanConfigForm(event) {
     showLanFeedback(err.message || 'Lỗi khi lưu cấu hình LAN.', true);
   } finally {
     if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
+// ==========================================
+// 9. F2-T1: DETECTION RULES ENGINE, LIVE PACKET INSPECTOR & RULE ALERTS UI
+// ==========================================
+function applyDetectionSnapshot(snapshot) {
+  if (!snapshot) return;
+  if (Array.isArray(snapshot.rules)) state.detectionRules = snapshot.rules;
+  if (Array.isArray(snapshot.rule_hits)) state.ruleHits = snapshot.rule_hits.slice(-200);
+  if (snapshot.rule_stats) state.ruleStats = snapshot.rule_stats;
+  if (Array.isArray(snapshot.captured_packets)) state.capturedPackets = snapshot.captured_packets.slice(-300);
+  if (snapshot.packet_stats) state.packetStats = snapshot.packet_stats;
+
+  renderDetectionKpis();
+  renderLivePacketInspector();
+  renderRuleAlertsFeed();
+  renderRulesCatalogTable();
+}
+
+function handlePacketCaptureUpdate(payload) {
+  if (!payload) return;
+  if (Array.isArray(payload.packets) && payload.packets.length > 0) {
+    state.capturedPackets.push(...payload.packets);
+    state.perf.packetsThisSecond += payload.packets.length;
+    if (state.capturedPackets.length > 300) {
+      state.capturedPackets = state.capturedPackets.slice(-300);
+    }
+  }
+  if (payload.packet_stats) {
+    state.packetStats = payload.packet_stats;
+  }
+  state.perf.dirtyPackets = true;
+  schedulePerfFlush();
+}
+
+function handleRuleHitUpdate(payload) {
+  if (!payload) return;
+  if (Array.isArray(payload.hits) && payload.hits.length > 0) {
+    state.ruleHits.push(...payload.hits);
+    if (state.ruleHits.length > 200) {
+      state.ruleHits = state.ruleHits.slice(-200);
+    }
+  }
+  if (payload.rule_stats) {
+    state.ruleStats = payload.rule_stats;
+  }
+  state.perf.dirtyRules = true;
+  schedulePerfFlush();
+}
+
+function formatDefenseLayerLabel(layer) {
+  if (layer === 'L1_NETWORK') return { cls: 'l1', label: 'L1 · NETWORK' };
+  if (layer === 'L2_OS') return { cls: 'l2', label: 'L2 · OS KERNEL' };
+  return { cls: 'l3', label: 'L3 · APP (L7)' };
+}
+
+function renderDetectionKpis() {
+  const ps = state.packetStats || {};
+  const rs = state.ruleStats || {};
+  const byLayer = rs.by_layer || {};
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+
+  setText('pr-stat-observed', String(ps.observed_count || 0));
+  setText(
+    'pr-stat-sources',
+    `PCAP Agent: ${ps.pcap_agent_packets || 0} · HTTP L7: ${ps.l7_derived_packets || 0}`,
+  );
+  setText('pr-stat-flagged', String(ps.flagged_count || 0));
+  setText(
+    'pr-stat-layer-hits',
+    `L1 NET: ${byLayer.L1_NETWORK || 0} · L2 OS: ${byLayer.L2_OS || 0} · L3 APP: ${byLayer.L3_APP || 0}`,
+  );
+  setText('pr-stat-dropped', String(ps.dropped_count || 0));
+  setText('pr-stat-total-pkts', `Tổng gói tin đã đọc: ${ps.total_packets || 0}`);
+  setText('pr-stat-total-hits', String(rs.total_hits || 0));
+  setText(
+    'pr-active-rules-pill',
+    `${rs.active_rules_count ?? state.detectionRules.length} / ${rs.total_rules_count ?? state.detectionRules.length} ON`,
+  );
+
+  const tabBadge = document.getElementById('pe-rules-hit-badge');
+  if (tabBadge) {
+    const totalHits = rs.total_hits || 0;
+    tabBadge.textContent = `${totalHits} HITS`;
+  }
+}
+
+function renderLivePacketInspector() {
+  const tbody = document.getElementById('pr-packet-tbody');
+  const countBadge = document.getElementById('pr-packet-count-badge');
+  if (!tbody) return;
+
+  const { protocol, verdict, search } = state.packetFilters;
+  const filtered = state.capturedPackets.filter((pkt) => {
+    if (protocol !== 'ALL' && String(pkt.protocol).toUpperCase() !== protocol) return false;
+    if (verdict !== 'ALL' && pkt.verdict !== verdict) return false;
+    if (search) {
+      const hay = `${pkt.src_ip} ${pkt.dst_ip} ${pkt.protocol} ${pkt.matched_rule_id || ''} ${pkt.http_path || ''} ${pkt.payload_preview || ''} ${pkt.wireshark_filter || ''}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  if (countBadge) {
+    countBadge.textContent = `${filtered.length} packets`;
+  }
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `
+      <tr class="empty-row">
+        <td colspan="6">Không có gói tin phù hợp bộ lọc hiện tại.</td>
+      </tr>
+    `;
+    return;
+  }
+
+  const recent = filtered.slice(-80).reverse();
+  tbody.replaceChildren();
+
+  for (const pkt of recent) {
+    const tr = document.createElement('tr');
+    const verdictCls = (pkt.verdict || 'OBSERVED').toLowerCase();
+    tr.className = `pr-row-pkt pr-row-${verdictCls}`;
+    tr.addEventListener('click', (e) => {
+      if (e.target && e.target.closest('.pr-ws-btn')) return;
+      openInspectorModal(pkt);
+    });
+
+    const timeStr = pkt.timestamp ? new Date(pkt.timestamp).toLocaleTimeString() : '--';
+    const srcEndpoint = pkt.src_port ? `${pkt.src_ip}:${pkt.src_port}` : pkt.src_ip;
+    const dstEndpoint = pkt.dst_port ? `${pkt.dst_ip}:${pkt.dst_port}` : pkt.dst_ip;
+    const isPcap = pkt.capture_node !== 'l7-http-interceptor';
+    const infoBits = [];
+    if (Array.isArray(pkt.tcp_flags) && pkt.tcp_flags.length) infoBits.push(`[${pkt.tcp_flags.join(',')}]`);
+    if (pkt.arp_opcode) infoBits.push(`ARP ${pkt.arp_opcode}`);
+    if (pkt.http_method && pkt.http_path) infoBits.push(`${pkt.http_method} ${pkt.http_path}`);
+    if (pkt.payload_preview) infoBits.push(truncate(pkt.payload_preview, 54));
+    const infoText = infoBits.join(' · ') || `${pkt.length_bytes || 0} bytes (${pkt.iface || 'eth0'})`;
+
+    const wsFilter = pkt.wireshark_filter || '';
+    const ruleHtml = pkt.matched_rule_id
+      ? `<span class="pr-rule-id-chip">${escapeHtml(pkt.matched_rule_id)}</span>`
+      : '<span class="lan-meta-time">Clean traffic</span>';
+
+    tr.innerHTML = `
+      <td>${escapeHtml(timeStr)}</td>
+      <td>
+        <span class="pr-osi-badge">L${escapeHtml(pkt.osi_layer)}</span>
+        <strong>${escapeHtml(pkt.protocol)}</strong>
+        <div><span class="pr-src-tag">${isPcap ? 'PCAP' : 'L7'}</span></div>
+      </td>
+      <td>
+        <div>${escapeHtml(srcEndpoint)}</div>
+        <div class="lan-meta-time">→ ${escapeHtml(dstEndpoint)}</div>
+      </td>
+      <td>${escapeHtml(truncate(infoText, 76))}</td>
+      <td>
+        <span class="pr-verdict-pill ${verdictCls}">${escapeHtml(pkt.verdict)}</span>
+        ${pkt.blocked_by_layer ? `<div class="lan-meta-time">${escapeHtml(pkt.blocked_by_layer)}</div>` : ''}
+      </td>
+      <td>
+        <div>${ruleHtml}</div>
+        ${wsFilter ? `<button type="button" class="pr-ws-btn" title="Copy Wireshark Display Filter: ${escapeHtml(wsFilter)}">WS: ${escapeHtml(wsFilter)}</button>` : ''}
+      </td>
+    `;
+
+    const wsBtn = tr.querySelector('.pr-ws-btn');
+    if (wsBtn && wsFilter) {
+      wsBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(wsFilter);
+          const prev = wsBtn.textContent;
+          wsBtn.textContent = '✓ COPIED FILTER';
+          setTimeout(() => {
+            wsBtn.textContent = prev;
+          }, 1400);
+        } catch {
+          openInspectorModal({ wireshark_filter: wsFilter, packet: pkt });
+        }
+      });
+    }
+
+    tbody.appendChild(tr);
+  }
+}
+
+function renderRuleAlertsFeed() {
+  const container = document.getElementById('pr-alerts-list');
+  const badge = document.getElementById('pr-alerts-count-badge');
+  if (!container) return;
+
+  const layerFilter = state.packetFilters.alertLayer;
+  const filtered = state.ruleHits.filter((hit) => {
+    if (layerFilter !== 'ALL' && hit.defense_layer !== layerFilter) return false;
+    return true;
+  });
+
+  if (badge) {
+    badge.textContent = `${filtered.length} alerts`;
+    badge.className = filtered.length > 0 ? 'badge badge-attack' : 'badge badge-normal';
+  }
+
+  if (filtered.length === 0) {
+    container.innerHTML = `
+      <div class="sniffer-empty">
+        Chưa có cảnh báo vi phạm tập luật trong bộ lọc hiện tại.
+      </div>
+    `;
+    return;
+  }
+
+  const recent = filtered.slice(-60).reverse();
+  container.innerHTML = recent
+    .map((hit) => {
+      const layerInfo = formatDefenseLayerLabel(hit.defense_layer);
+      const mitigated = hit.mitigation_applied && hit.mitigation_applied !== 'NONE';
+      const itemCls = mitigated
+        ? 'is-mitigated'
+        : hit.severity === 'CRITICAL'
+          ? 'sev-critical'
+          : '';
+      const timeStr = hit.timestamp ? new Date(hit.timestamp).toLocaleTimeString() : '--';
+      const osiLabel = hit.osi_layer === 'OS' ? 'OS KERNEL' : `OSI L${hit.osi_layer}`;
+      return `
+        <div class="pr-alert-item ${itemCls}">
+          <div class="pr-alert-head">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <span class="pr-rule-id-chip">${escapeHtml(hit.rule_id)}</span>
+              <span class="pr-layer-chip ${layerInfo.cls}">${layerInfo.label}</span>
+              <span class="pr-osi-badge">${escapeHtml(osiLabel)}</span>
+            </div>
+            <span class="pr-verdict-pill ${mitigated ? 'observed' : 'dropped'}">${escapeHtml(hit.mitigation_applied || 'NONE')}</span>
+          </div>
+          <div class="pr-alert-title">${escapeHtml(hit.rule_name)}</div>
+          <div class="pr-alert-threshold-box">
+            <span><strong>Observed:</strong> ${escapeHtml(String(hit.observed_value))}</span>
+            <span><strong>Threshold:</strong> ${escapeHtml(String(hit.threshold_value))}</span>
+          </div>
+          ${hit.payload_preview ? `<div class="pr-alert-payload">${escapeHtml(truncate(hit.payload_preview, 130))}</div>` : ''}
+          <div class="pr-alert-meta">
+            <span>${escapeHtml(hit.src_ip)} → ${escapeHtml(hit.dst_ip)}</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="pr-quick-block-btn" data-block-ip="${escapeHtml(hit.src_ip)}" data-block-rule="${escapeHtml(hit.rule_id)}">BLOCK ${escapeHtml(hit.src_ip)}</button>
+              <span>${escapeHtml(timeStr)}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  container.querySelectorAll('.pr-quick-block-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ip = btn.getAttribute('data-block-ip');
+      const ruleId = btn.getAttribute('data-block-rule');
+      if (ip) {
+        manualBlockIpRequest(ip, 'BOTH', `Manual block from Rule Alert (${ruleId || 'SIEM'})`);
+      }
+    });
+  });
+}
+
+function renderRulesCatalogTable() {
+  const tbody = document.getElementById('pr-catalog-tbody');
+  if (!tbody) return;
+
+  const layerFilter = state.packetFilters.catalogLayer;
+  const rules = (state.detectionRules || []).filter((r) => {
+    if (layerFilter !== 'ALL' && r.defense_layer !== layerFilter) return false;
+    return true;
+  });
+
+  if (rules.length === 0) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="7">Không có luật nào trong lớp đã chọn.</td></tr>`;
+    return;
+  }
+
+  const hitsByRule = (state.ruleStats && state.ruleStats.by_rule) || {};
+  tbody.replaceChildren();
+
+  for (const rule of rules) {
+    const tr = document.createElement('tr');
+    const layerInfo = formatDefenseLayerLabel(rule.defense_layer);
+    const osiLabel = rule.osi_layer === 'OS' ? 'OS' : `L${rule.osi_layer}`;
+    const hitCount = hitsByRule[rule.rule_id] || 0;
+
+    tr.innerHTML = `
+      <td><span class="pr-rule-id-chip">${escapeHtml(rule.rule_id)}</span></td>
+      <td>
+        <strong>${escapeHtml(rule.name)}</strong>
+        <div class="pr-rule-desc">${escapeHtml(rule.description)}</div>
+      </td>
+      <td><span class="pr-layer-chip ${layerInfo.cls}">${layerInfo.label}</span></td>
+      <td><span class="pr-osi-badge">${escapeHtml(osiLabel)}</span></td>
+      <td><code>${escapeHtml(rule.threshold_label || String(rule.threshold_value))}</code></td>
+      <td><strong>${hitCount}</strong></td>
+      <td>
+        <button type="button" class="pr-toggle-btn ${rule.enabled ? '' : 'is-off'}" data-rule-id="${escapeHtml(rule.rule_id)}">
+          ${rule.enabled ? 'ENABLED' : 'DISABLED'}
+        </button>
+      </td>
+    `;
+
+    const toggleBtn = tr.querySelector('.pr-toggle-btn');
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', () => toggleDetectionRule(rule.rule_id, !rule.enabled));
+    }
+    tbody.appendChild(tr);
+  }
+}
+
+async function toggleDetectionRule(ruleId, nextEnabled) {
+  try {
+    const res = await fetch(`/api/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: nextEnabled }),
+    });
+    const data = await res.json();
+    if (res.ok && data.rule) {
+      state.detectionRules = state.detectionRules.map((r) =>
+        r.rule_id === ruleId ? data.rule : r,
+      );
+      if (data.rule_stats) state.ruleStats = data.rule_stats;
+      renderDetectionKpis();
+      renderRulesCatalogTable();
+    }
+  } catch {
+    // Ignore transient errors
+  }
+}
+
+// ==========================================
+// 10. F3-T1: AUTO-MITIGATION & ACTIVE IP BLOCKLIST UI CONTROLS
+// ==========================================
+function updateAutoMitigationUI(autoState) {
+  if (!autoState) return;
+  state.autoMitigation = {
+    ...state.autoMitigation,
+    ...autoState,
+    active_blocklist: Array.isArray(autoState.active_blocklist) ? autoState.active_blocklist : [],
+  };
+
+  const armed = Boolean(state.autoMitigation.enabled);
+  const badge = document.getElementById('auto-mit-mode-badge');
+  const btn = document.getElementById('btn-toggle-auto-mit');
+  const btnText = document.getElementById('auto-mit-btn-text');
+  const chkBlock = document.getElementById('chk-auto-block-ip');
+  const chkShield = document.getElementById('chk-auto-enable-shield');
+  const manualIpInput = document.getElementById('input-manual-block-ip');
+
+  if (badge) {
+    badge.textContent = armed ? 'AUTO ARMED' : 'MANUAL ONLY';
+    badge.className = armed ? 'badge badge-shield' : 'badge badge-normal';
+  }
+  if (btn) btn.classList.toggle('is-armed', armed);
+  if (btnText) btnText.textContent = armed ? 'AUTO-MITIGATION: ON (ACTIVE)' : 'AUTO-MITIGATION: OFF';
+  if (chkBlock) chkBlock.checked = Boolean(state.autoMitigation.auto_block_ip);
+  if (chkShield) chkShield.checked = Boolean(state.autoMitigation.auto_enable_shield);
+  if (manualIpInput && !manualIpInput.value && state.nodes.attacker && !state.nodes.attacker.includes('--')) {
+    manualIpInput.placeholder = `VD: ${state.nodes.attacker} (Máy 2 Attacker)`;
+  }
+
+  renderActiveIpBlocklist();
+}
+
+function renderActiveIpBlocklist() {
+  const listEl = document.getElementById('active-ip-blocklist');
+  const countEl = document.getElementById('blocklist-count');
+  if (!listEl) return;
+
+  const entries = state.autoMitigation.active_blocklist || [];
+  if (countEl) countEl.textContent = String(entries.length);
+
+  if (entries.length === 0) {
+    listEl.innerHTML =
+      '<div class="blocklist-empty">Chưa có IP nào bị chặn. Quản trị viên có thể bấm BLOCK IP thủ công hoặc bật AUTO-MITIGATION.</div>';
+    return;
+  }
+
+  listEl.replaceChildren();
+  for (const entry of entries) {
+    const isAuto = entry.source === 'AUTO_RULE';
+    const row = document.createElement('div');
+    row.className = `blocklist-row ${isAuto ? 'is-auto' : ''}`;
+    row.innerHTML = `
+      <div class="blocklist-row-info">
+        <div class="blocklist-row-top">
+          <span class="blocklist-ip">${escapeHtml(entry.ip)}</span>
+          <span class="blocklist-src-badge ${isAuto ? 'auto' : 'manual'}">${isAuto ? 'AUTO' : 'MANUAL'}</span>
+          <span class="pr-osi-badge">${escapeHtml(entry.enforcement || 'BOTH')}</span>
+        </div>
+        <div class="blocklist-reason" title="${escapeHtml(entry.reason)}">${escapeHtml(entry.rule_id ? `[${entry.rule_id}] ${entry.reason}` : entry.reason)}</div>
+      </div>
+      <button type="button" class="blocklist-unblock-btn" data-unblock-ip="${escapeHtml(entry.ip)}">UNBLOCK</button>
+    `;
+    const unblockBtn = row.querySelector('.blocklist-unblock-btn');
+    if (unblockBtn) {
+      unblockBtn.addEventListener('click', () => manualUnblockIpRequest(entry.ip));
+    }
+    listEl.appendChild(row);
+  }
+}
+
+function showBlocklistFeedback(message, isError = false) {
+  const el = document.getElementById('blocklist-feedback');
+  if (!el) return;
+  el.textContent = message;
+  el.className = `blocklist-feedback ${isError ? 'is-err' : 'is-ok'}`;
+  setTimeout(() => {
+    el.classList.add('hidden');
+  }, 4500);
+}
+
+async function submitAutoMitigationUpdate(patch) {
+  try {
+    const res = await fetch('/api/defense/auto-mitigation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json();
+    if (res.ok && data.auto_mitigation) {
+      updateAutoMitigationUI(data.auto_mitigation);
+      showBlocklistFeedback(data.message || 'Đã cập nhật Auto-Mitigation.');
+    }
+  } catch (err) {
+    showBlocklistFeedback(`Lỗi cập nhật Auto-Mitigation: ${err.message}`, true);
+  }
+}
+
+async function submitManualBlockIp(event) {
+  event.preventDefault();
+  const ipInput = document.getElementById('input-manual-block-ip');
+  const enfSelect = document.getElementById('select-block-enforcement');
+  const ip = ipInput ? ipInput.value.trim() : '';
+  const enforcement = enfSelect ? enfSelect.value : 'BOTH';
+  if (!ip) return;
+  const ok = await manualBlockIpRequest(ip, enforcement, 'Manual IP block by Admin on God-View Monitor');
+  if (ok && ipInput) ipInput.value = '';
+}
+
+async function manualBlockIpRequest(ip, enforcement = 'BOTH', reason = 'Manual IP block') {
+  try {
+    const res = await fetch('/api/defense/blocklist/block', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip, enforcement, reason }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showBlocklistFeedback(data.message || 'Không thể chặn IP.', true);
+      return false;
+    }
+    if (data.auto_mitigation) updateAutoMitigationUI(data.auto_mitigation);
+    const syncInfo = `L1:${data.l1_synced ? 'OK' : 'LOCAL'} · L3:${data.l3_synced ? 'OK' : 'LOCAL'}`;
+    showBlocklistFeedback(`Đã chặn thủ công ${ip} (${syncInfo}).`);
+    return true;
+  } catch (err) {
+    showBlocklistFeedback(`Lỗi chặn IP: ${err.message}`, true);
+    return false;
+  }
+}
+
+async function manualUnblockIpRequest(ip) {
+  try {
+    const res = await fetch('/api/defense/blocklist/unblock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip }),
+    });
+    const data = await res.json();
+    if (res.ok && data.auto_mitigation) {
+      updateAutoMitigationUI(data.auto_mitigation);
+      showBlocklistFeedback(`Đã gỡ chặn IP ${ip}.`);
+    }
+  } catch (err) {
+    showBlocklistFeedback(`Lỗi gỡ chặn IP: ${err.message}`, true);
+  }
+}
+
+async function clearAllBlockedIps() {
+  try {
+    const res = await fetch('/api/defense/blocklist', { method: 'DELETE' });
+    const data = await res.json();
+    if (res.ok && data.auto_mitigation) {
+      updateAutoMitigationUI(data.auto_mitigation);
+      showBlocklistFeedback(data.message || 'Đã xóa toàn bộ IP Blocklist.');
+    }
+  } catch (err) {
+    showBlocklistFeedback(`Lỗi xóa Blocklist: ${err.message}`, true);
   }
 }

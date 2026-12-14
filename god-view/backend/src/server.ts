@@ -6,6 +6,7 @@ import path from 'path';
 import { config, lanConfigManager } from './config';
 import { RingBuffer } from './ring-buffer';
 import { LanHeartbeatService } from './lan-heartbeat';
+import { DetectionRulesEngine } from './detection-rules';
 import type { LanConfigPatch } from './lan-config';
 import type {
   TelemetryLog,
@@ -19,6 +20,9 @@ import type {
   KillChainStageStatus,
   KillChainProgressState,
   LabResetSummary,
+  CapturedPacketEvent,
+  DetectionRuleHitEvent,
+  IpBlockEnforcementLayer,
 } from '@shared/schemas';
 import type { AttackEvent } from '@shared/schemas/attack-event';
 import { readFileSync } from 'node:fs';
@@ -45,7 +49,48 @@ app.use(express.urlencoded({ extended: true }));
 const telemetryBuffer = new RingBuffer<TelemetryLog>(config.maxBufferSize);
 
 // Trạng thái hệ thống và sockets thời gian thực
-const defense = new TargetDefense(config.targetAppUrl);
+const initialLanEndpoints = lanConfigManager.getConfig().endpoints;
+const defense = new TargetDefense(initialLanEndpoints.target_app_url, {
+  targetAgentUrl: initialLanEndpoints.target_agent_url,
+  attackerUrl: initialLanEndpoints.attacker_url,
+  whitelistIps: initialLanEndpoints.whitelist_ips,
+});
+const detectionEngine = new DetectionRulesEngine({ maxPackets: 300, maxHits: 200 });
+
+function broadcastAutoMitigation() {
+  io.emit('AUTO_MITIGATION_UPDATE', {
+    auto_mitigation: defense.getAutoMitigationState(),
+  });
+}
+
+async function processRuleHitsWithAutoMitigation(hits: DetectionRuleHitEvent[]) {
+  if (!hits.length) return;
+  let anyTriggered = false;
+  let shieldChanged = false;
+  for (const hit of hits) {
+    const rule = detectionEngine.getRule(hit.rule_id);
+    const outcome = await defense.handleRuleHitAutoMitigation(hit, rule);
+    if (outcome.triggered) {
+      anyTriggered = true;
+      if (outcome.shield_enabled === 'l1' || outcome.shield_enabled === 'l2') {
+        applyLayerSideEffects(outcome.shield_enabled, true);
+        shieldChanged = true;
+      } else if (outcome.shield_enabled === 'l3') {
+        shieldChanged = true;
+      }
+    }
+  }
+  io.emit('RULE_HIT_UPDATE', {
+    hits,
+    rule_stats: detectionEngine.getRuleStats(),
+  });
+  if (shieldChanged) {
+    broadcastDefense();
+  }
+  if (anyTriggered) {
+    broadcastAutoMitigation();
+  }
+}
 const lanHeartbeat = new LanHeartbeatService(
   lanConfigManager,
   () => io.engine.clientsCount,
@@ -799,6 +844,12 @@ app.post('/api/telemetry', (req: Request, res: Response) => {
     updateKillChainStageFromTag(tag, isBlocked, shieldLabel);
   }
 
+  // 2c. F2-T1: Đánh giá Detection Rules Engine (L7) & đẩy vào Live Packet Inspector
+  const l7Detection = detectionEngine.evaluateL7Telemetry(log, defense.getLayersState(), {
+    target: config.nodes.target,
+    attacker: config.nodes.attacker,
+  });
+
   // 3. Phát tán sự kiện thời gian thực qua WebSocket
   io.emit('GOD_VIEW_UPDATE', {
     log,
@@ -810,11 +861,19 @@ app.post('/api/telemetry', (req: Request, res: Response) => {
     defense_l3_state: defense.state,
     defense_layers: defense.getLayersState(),
   });
+  io.emit('PACKET_CAPTURE_UPDATE', {
+    packets: [l7Detection.packet],
+    packet_stats: detectionEngine.getPacketStats(),
+  });
+  if (l7Detection.rule_hit) {
+    void processRuleHitsWithAutoMitigation([l7Detection.rule_hit]);
+  }
 
   res.status(200).json({
     success: true,
     message: 'Telemetry logged and broadcasted successfully.',
     buffer_size: telemetryBuffer.size(),
+    rule_hit: l7Detection.rule_hit,
   });
 });
 
@@ -850,6 +909,7 @@ app.delete('/api/telemetry/clear', (req: Request, res: Response) => {
   resetNetworkState();
   resetOsL7State();
   resetKillChainState();
+  detectionEngine.reset();
 
   // Phát tín hiệu reset đến tất cả client đang kết nối
   io.emit('GOD_VIEW_RESET', {
@@ -860,6 +920,7 @@ app.delete('/api/telemetry/clear', (req: Request, res: Response) => {
     kill_chain: killChainState,
     metrics: socketMetrics,
     defense_layers: defense.getLayersState(),
+    detection_snapshot: detectionEngine.getSnapshot(),
   });
 
   res.status(200).json({
@@ -884,6 +945,7 @@ async function performFullLabReset(): Promise<LabResetSummary> {
   resetNetworkState();
   resetOsL7State();
   resetKillChainState();
+  detectionEngine.reset();
 
   const targetResetResult = await defense.resetTargetAndLayers();
   const elapsedMs = Math.max(1, Math.round(performance.now() - startTime));
@@ -904,16 +966,24 @@ async function performFullLabReset(): Promise<LabResetSummary> {
   };
 
   broadcastDefense();
+  broadcastAutoMitigation();
   io.emit('GOD_VIEW_RESET', {
-    message: `Khôi phục trạng thái sạch toàn Lab (1-Touch Reset) hoàn tất trong ${elapsedMs}ms (< 3000ms SLA).`,
+    message: `Khôi phục trạng thái sạch toàn Lab 3 máy (1-Touch Reset) hoàn tất trong ${elapsedMs}ms (< 3000ms SLA).`,
     timestamp: now,
-    reset_summary: summary,
+    reset_summary: {
+      ...summary,
+      target_blocklist_cleared: targetResetResult.target_blocklist_cleared,
+      target_agent_reset: targetResetResult.target_agent_reset,
+      attacker_reset: targetResetResult.attacker_reset,
+    },
     network_state: networkState,
     os_l7_state: osL7State,
     kill_chain: killChainState,
     metrics: socketMetrics,
     defense_l3_state: defense.state,
     defense_layers: defense.getLayersState(),
+    detection_snapshot: detectionEngine.getSnapshot(),
+    auto_mitigation: defense.getAutoMitigationState(),
   });
 
   return summary;
@@ -1100,12 +1170,27 @@ app.post('/api/telemetry/host', (req: Request, res: Response) => {
     metrics: socketMetrics,
   });
 
+  // F2-T1: Đánh giá tập luật L1/L2 trên thông số Host Telemetry thật (/proc/net/tcp, ARP, lsof, pstree)
+  const hostRuleHits = detectionEngine.evaluateHostTelemetry(
+    {
+      metrics,
+      arp_table: Array.isArray(arp_table) ? arp_table : undefined,
+      reverse_shell: reverse_shell && typeof reverse_shell === 'object' ? reverse_shell : undefined,
+    },
+    defense.getLayersState(),
+    { target: config.nodes.target, attacker: config.nodes.attacker },
+  );
+  if (hostRuleHits.length > 0) {
+    void processRuleHitsWithAutoMitigation(hostRuleHits);
+  }
+
   res.status(200).json({
     success: true,
     metrics_updated: true,
     metrics: socketMetrics,
     network_state: networkState,
     os_l7_state: osL7State,
+    rule_hits: hostRuleHits,
   });
 });
 
@@ -1464,12 +1549,18 @@ app.post('/api/events/attack', (req: Request, res: Response) => {
     io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
   }
 
+  const atkRuleHit = detectionEngine.evaluateAttackEvent(event, defense.getLayersState());
+  if (atkRuleHit) {
+    void processRuleHitsWithAutoMitigation([atkRuleHit]);
+  }
+
   io.emit('ATTACK_EVENT', event);
   res.json({
     success: true,
     duplicate: false,
     event_id: event.event_id,
     status: 'PROCESSED_AND_BROADCASTED',
+    rule_hit: atkRuleHit,
   });
 });
 
@@ -1478,10 +1569,288 @@ app.get('/api/events/attack', (req: Request, res: Response) => {
   res.json({ count: events.length, capacity: config.maxBufferSize, events });
 });
 
+// ==========================================
+// F2-T1: LIVE PACKET CAPTURE & DETECTION RULES ENGINE APIs
+// ==========================================
+
+/**
+ * POST /api/telemetry/packets
+ * Nhận gói tin thật (đơn lẻ hoặc batch { packets: [...] }) từ Live Packet Sniffer Agent (TV2 Scapy/tcpdump/libpcap)
+ * Quy trình: Đọc (Capture) -> Phân tích (Detection Rules Engine) -> Đánh chặn (OBSERVED / FLAGGED / DROPPED)
+ */
+app.post('/api/telemetry/packets', (req: Request, res: Response) => {
+  const body = req.body;
+  const rawList: Partial<CapturedPacketEvent>[] = Array.isArray(body?.packets)
+    ? body.packets
+    : Array.isArray(body)
+      ? body
+      : body && typeof body === 'object'
+        ? [body]
+        : [];
+
+  if (rawList.length === 0) {
+    res.status(400).json({
+      success: false,
+      message: 'Payload gói tin trống. Gửi 1 đối tượng CapturedPacketEvent hoặc { packets: [...] }.',
+    });
+    return;
+  }
+
+  lanHeartbeat.recordSighting('target_packet_sniffer');
+  const defenseState = defense.getLayersState();
+  const acceptedPackets: CapturedPacketEvent[] = [];
+  const generatedHits = [];
+  const errors: string[] = [];
+
+  for (const item of rawList.slice(0, 100)) {
+    try {
+      const result = detectionEngine.ingestCapturedPacket(item, defenseState, config.nodes);
+      acceptedPackets.push(result.packet);
+      if (result.rule_hit) {
+        generatedHits.push(result.rule_hit);
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : 'Invalid packet payload');
+    }
+  }
+
+  if (acceptedPackets.length === 0) {
+    res.status(400).json({
+      success: false,
+      message: errors[0] || 'Không có gói tin hợp lệ nào trong payload.',
+      errors,
+    });
+    return;
+  }
+
+  io.emit('PACKET_CAPTURE_UPDATE', {
+    packets: acceptedPackets,
+    packet_stats: detectionEngine.getPacketStats(),
+  });
+  if (generatedHits.length > 0) {
+    void processRuleHitsWithAutoMitigation(generatedHits);
+  }
+
+  res.status(200).json({
+    success: true,
+    ingested_count: acceptedPackets.length,
+    rule_hits_count: generatedHits.length,
+    packets: acceptedPackets,
+    rule_hits: generatedHits,
+    packet_stats: detectionEngine.getPacketStats(),
+    errors: errors.length > 0 ? errors : undefined,
+  });
+});
+
+/**
+ * GET /api/telemetry/packets
+ * Trả về danh sách gói tin bắt được gần nhất cho Live Packet Inspector
+ */
+app.get('/api/telemetry/packets', (req: Request, res: Response) => {
+  const protocol = typeof req.query.protocol === 'string' ? req.query.protocol : undefined;
+  const verdict = typeof req.query.verdict === 'string' ? req.query.verdict : undefined;
+  const osiLayer = typeof req.query.osi_layer === 'string' ? parseInt(req.query.osi_layer, 10) : undefined;
+  const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : undefined;
+  const packets = detectionEngine.getCapturedPackets({
+    protocol,
+    verdict,
+    osi_layer: osiLayer,
+    limit,
+  });
+  res.status(200).json({
+    success: true,
+    count: packets.length,
+    packet_stats: detectionEngine.getPacketStats(),
+    packets,
+  });
+});
+
+/**
+ * GET /api/rules — Lấy toàn bộ danh mục Detection Rules (12 luật L1/L2/L3), thống kê và cảnh báo gần nhất
+ */
+app.get('/api/rules', (_req: Request, res: Response) => {
+  res.status(200).json({
+    success: true,
+    rules: detectionEngine.getRules(),
+    rule_stats: detectionEngine.getRuleStats(),
+    hits: detectionEngine.getRuleHits({ limit: 100 }),
+  });
+});
+
+/**
+ * PATCH /api/rules/:ruleId — Bật/tắt hoặc điều chỉnh ngưỡng một Detection Rule lúc runtime
+ */
+app.patch('/api/rules/:ruleId', (req: Request, res: Response) => {
+  const { ruleId } = req.params;
+  const { enabled, threshold_value, threshold_label } = req.body || {};
+  const updated = detectionEngine.updateRule(ruleId, {
+    enabled: typeof enabled === 'boolean' ? enabled : undefined,
+    threshold_value:
+      typeof threshold_value === 'number' || typeof threshold_value === 'string'
+        ? threshold_value
+        : undefined,
+    threshold_label: typeof threshold_label === 'string' ? threshold_label : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({
+      success: false,
+      message: `Không tìm thấy Detection Rule: ${ruleId}`,
+    });
+    return;
+  }
+  io.emit('RULES_CATALOG_UPDATE', {
+    rules: detectionEngine.getRules(),
+    rule_stats: detectionEngine.getRuleStats(),
+  });
+  res.status(200).json({
+    success: true,
+    rule: updated,
+    rule_stats: detectionEngine.getRuleStats(),
+  });
+});
+
+/**
+ * GET /api/rules/hits — Lấy danh sách cảnh báo vi phạm tập luật (Rule Alerts)
+ */
+app.get('/api/rules/hits', (req: Request, res: Response) => {
+  const layer = typeof req.query.layer === 'string' ? req.query.layer : undefined;
+  const rule_id = typeof req.query.rule_id === 'string' ? req.query.rule_id : undefined;
+  const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : undefined;
+  const hits = detectionEngine.getRuleHits({ layer, rule_id, limit });
+  res.status(200).json({
+    success: true,
+    count: hits.length,
+    rule_stats: detectionEngine.getRuleStats(),
+    hits,
+  });
+});
+
+// ==========================================
+// F3-T1: AUTO-MITIGATION & ACTIVE IP BLOCKLIST APIs (AUTO vs. MANUAL)
+// ==========================================
+
+/**
+ * GET /api/defense/auto-mitigation — Trạng thái công tắc Auto-Mitigation & danh sách IP bị chặn
+ */
+app.get('/api/defense/auto-mitigation', (_req: Request, res: Response) => {
+  res.status(200).json({
+    success: true,
+    auto_mitigation: defense.getAutoMitigationState(),
+  });
+});
+
+/**
+ * POST /api/defense/auto-mitigation — Bật/tắt chế độ Tự động chặn (Auto-Mitigation)
+ */
+app.post('/api/defense/auto-mitigation', async (req: Request, res: Response) => {
+  const { enabled, auto_block_ip, auto_enable_shield } = req.body || {};
+  const current = defense.getAutoMitigationState();
+  const nextEnabled = typeof enabled === 'boolean' ? enabled : !current.enabled;
+  const updated = await defense.setAutoMitigation({
+    enabled: nextEnabled,
+    auto_block_ip: typeof auto_block_ip === 'boolean' ? auto_block_ip : undefined,
+    auto_enable_shield: typeof auto_enable_shield === 'boolean' ? auto_enable_shield : undefined,
+  });
+  broadcastAutoMitigation();
+  res.status(200).json({
+    success: true,
+    message: `Chế độ Auto-Mitigation hiện đang: ${updated.enabled ? 'BẬT (ARMED)' : 'TẮT (MANUAL ONLY)'}`,
+    auto_mitigation: updated,
+  });
+});
+
+/**
+ * GET /api/defense/blocklist — Lấy bảng ACTIVE IP BLOCKLIST (phân biệt nguồn AUTO_RULE vs MANUAL_ADMIN)
+ */
+app.get('/api/defense/blocklist', (_req: Request, res: Response) => {
+  const autoState = defense.getAutoMitigationState();
+  res.status(200).json({
+    success: true,
+    count: autoState.active_blocklist.length,
+    blocklist: autoState.active_blocklist,
+    whitelist_ips: autoState.whitelist_ips,
+    auto_mitigation: autoState,
+  });
+});
+
+/**
+ * POST /api/defense/blocklist/block — Quản trị viên bấm Chặn IP thủ công (MANUAL_ADMIN)
+ */
+app.post('/api/defense/blocklist/block', async (req: Request, res: Response) => {
+  const { ip, reason, enforcement, duration_ms } = req.body || {};
+  if (!ip || typeof ip !== 'string') {
+    res.status(400).json({ success: false, message: 'Vui lòng nhập địa chỉ IP cần chặn.' });
+    return;
+  }
+  const validEnforcement: IpBlockEnforcementLayer =
+    enforcement === 'L1_IPTABLES' || enforcement === 'L3_APP_BAN' || enforcement === 'BOTH'
+      ? enforcement
+      : 'BOTH';
+  try {
+    const result = await defense.blockIp({
+      ip,
+      reason: typeof reason === 'string' && reason.trim() ? reason.trim() : 'Manual IP block by Admin on God-View Monitor',
+      source: 'MANUAL_ADMIN',
+      enforcement: validEnforcement,
+      rule_id: null,
+      duration_ms: typeof duration_ms === 'number' ? duration_ms : null,
+    });
+    broadcastAutoMitigation();
+    res.status(200).json({
+      success: true,
+      message: `Đã chặn thủ công IP ${result.entry.ip} (${validEnforcement}).`,
+      ...result,
+      auto_mitigation: defense.getAutoMitigationState(),
+    });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Không thể chặn IP này.',
+    });
+  }
+});
+
+/**
+ * POST /api/defense/blocklist/unblock — Quản trị viên bấm Gỡ chặn IP thủ công
+ */
+app.post('/api/defense/blocklist/unblock', async (req: Request, res: Response) => {
+  const { ip } = req.body || {};
+  if (!ip || typeof ip !== 'string') {
+    res.status(400).json({ success: false, message: 'Vui lòng cung cấp IP cần gỡ chặn.' });
+    return;
+  }
+  const result = await defense.unblockIp(ip);
+  broadcastAutoMitigation();
+  res.status(200).json({
+    success: true,
+    message: result.removed ? `Đã gỡ chặn IP ${result.ip}.` : `IP ${result.ip} không có trong danh sách chặn.`,
+    ...result,
+    auto_mitigation: defense.getAutoMitigationState(),
+  });
+});
+
+/**
+ * DELETE /api/defense/blocklist — Xóa toàn bộ Active IP Blocklist
+ */
+app.delete('/api/defense/blocklist', async (_req: Request, res: Response) => {
+  const result = await defense.clearBlocklist();
+  broadcastAutoMitigation();
+  res.status(200).json({
+    success: true,
+    message: `Đã xóa ${result.cleared_count} IP khỏi Active IP Blocklist.`,
+    ...result,
+    auto_mitigation: defense.getAutoMitigationState(),
+  });
+});
+
 // Đồng bộ động toàn bộ trạng thái khi cấu hình IP LAN 3 máy thay đổi lúc runtime (F1-T1)
 function syncLanConfigToRuntimeState() {
   const cfg = lanConfigManager.getConfig();
   const targetChanged = defense.setTargetUrl(cfg.endpoints.target_app_url);
+  defense.setTargetAgentUrl(cfg.endpoints.target_agent_url);
+  defense.setAttackerUrl(cfg.endpoints.attacker_url);
+  defense.setWhitelistIps(cfg.endpoints.whitelist_ips);
+  broadcastAutoMitigation();
 
   // Đồng bộ IP trong bảng ARP mẫu nếu chưa bị đầu độc & đồng bộ IP RST/Reverse Shell
   if (!networkState.mitm_active) {
@@ -1632,6 +2001,8 @@ io.on('connection', (socket) => {
     defense_l1_network: defense.l1Network,
     defense_l2_os: defense.l2Os,
     defense_layers: defense.getLayersState(),
+    detection_snapshot: detectionEngine.getSnapshot(),
+    auto_mitigation: defense.getAutoMitigationState(),
     capacity: telemetryBuffer.getCapacity(),
   });
 
@@ -1687,4 +2058,4 @@ server.listen(config.port, config.host, () => {
   console.log('====================================================');
 });
 
-export { app, server, io, lanConfigManager, lanHeartbeat };
+export { app, server, io, lanConfigManager, lanHeartbeat, detectionEngine };

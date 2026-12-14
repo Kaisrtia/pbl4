@@ -57,6 +57,11 @@
         <span>L2/L4 &amp; OS/L7 INSPECTOR</span>
         <span class="pe-ws-tab-count">6 PANELS</span>
       </button>
+      <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="packets">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 4h12M2 8h8M2 12h10"/><circle cx="13" cy="8" r="1.5"/></svg>
+        <span>PACKETS &amp; RULES</span>
+        <span id="pe-rules-hit-badge" class="pe-ws-tab-count">0 HITS</span>
+      </button>
       <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="all">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect x="9" y="9" width="5.5" height="5.5" rx="1"/></svg>
         <span>FULL VIEW</span>
@@ -475,6 +480,51 @@
 
             <p id="defense-error" role="status" aria-live="polite"></p>
 
+            <!-- F3-T1: AUTO-MITIGATION & ACTIVE IP BLOCKLIST (TỰ ĐỘNG CHẶN vs. THỦ CÔNG) -->
+            <div class="auto-mit-box" id="auto-mitigation-panel">
+              <div class="auto-mit-head">
+                <div class="box-title" style="margin-bottom:0;">AUTO-MITIGATION &amp; IP BLOCKLIST</div>
+                <span id="auto-mit-mode-badge" class="badge badge-normal">MANUAL ONLY</span>
+              </div>
+
+              <div class="auto-mit-controls">
+                <button type="button" id="btn-toggle-auto-mit" class="cyber-btn btn-sm btn-auto-mit">
+                  <span id="auto-mit-btn-text">AUTO-MITIGATION: OFF</span>
+                </button>
+                <div class="auto-mit-subtoggles">
+                  <label class="auto-mit-check" title="Tự động thêm IP tấn công vào Blocklist (L1 iptables + L3 App Ban) khi vượt ngưỡng Rule">
+                    <input type="checkbox" id="chk-auto-block-ip" checked />
+                    <span>Auto-Block IP</span>
+                  </label>
+                  <label class="auto-mit-check" title="Tự động bật lớp khiên tương ứng (L1/L2/L3) khi phát hiện tấn công">
+                    <input type="checkbox" id="chk-auto-enable-shield" checked />
+                    <span>Auto-Shield</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Manual IP Block Form -->
+              <form id="manual-block-form" class="blocklist-form">
+                <input type="text" id="input-manual-block-ip" class="pr-input blocklist-ip-input" placeholder="Nhập IP cần chặn thủ công..." required />
+                <select id="select-block-enforcement" class="pr-select" title="Lớp áp dụng chặn IP">
+                  <option value="BOTH">L1+L3</option>
+                  <option value="L1_IPTABLES">L1 iptables</option>
+                  <option value="L3_APP_BAN">L3 App</option>
+                </select>
+                <button type="submit" id="btn-manual-block-ip" class="cyber-btn btn-sm btn-danger">BLOCK IP</button>
+              </form>
+              <div id="blocklist-feedback" class="blocklist-feedback hidden"></div>
+
+              <!-- Active IP Blocklist Table -->
+              <div class="blocklist-header-row">
+                <span class="blocklist-sub-title">ACTIVE IP BLOCKLIST (<strong id="blocklist-count">0</strong>)</span>
+                <button type="button" id="btn-clear-blocklist" class="blocklist-clear-btn">CLEAR ALL</button>
+              </div>
+              <div id="active-ip-blocklist" class="blocklist-list" aria-live="polite">
+                <div class="blocklist-empty">Chưa có IP nào bị chặn. Quản trị viên có thể bấm BLOCK IP thủ công hoặc bật AUTO-MITIGATION.</div>
+              </div>
+            </div>
+
             <!-- TCP Socket Meters (Flat Protocol Explorer Key-Value Facts) -->
             <div class="sockets-box">
               <div class="box-title">TCP SOCKET TELEMETRY</div>
@@ -714,6 +764,164 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- =========================================================================
+         WORKSPACE VIEW 3 (F2-T1): LIVE PACKET INSPECTOR, RULE ALERTS & RULES ENGINE
+         Quy trình: ĐỌC (OBSERVED) -> PHÂN TÍCH (FLAGGED) -> ĐÁNH CHẶN (DROPPED)
+         ========================================================================= -->
+    <div class="pe-packets-stage" id="ws-pane-packets">
+      <!-- Pipeline KPI Strip: Phân biệt Intercept (Đọc) vs. Rule Hit (Phân tích) vs. Block (Đánh chặn) -->
+      <section class="pr-pipeline-strip" aria-label="Quy trình Đọc -> Phân tích -> Đánh chặn">
+        <div class="pr-kpi-card is-observed">
+          <div class="pr-kpi-top">
+            <span class="pr-kpi-step">1. ĐỌC · INTERCEPT / LOG</span>
+            <span class="pr-verdict-pill observed">OBSERVED</span>
+          </div>
+          <div class="pr-kpi-value" id="pr-stat-observed">0</div>
+          <div class="pr-kpi-sub" id="pr-stat-sources">PCAP Agent: 0 · HTTP L7: 0</div>
+        </div>
+
+        <div class="pr-pipeline-arrow" aria-hidden="true">→</div>
+
+        <div class="pr-kpi-card is-flagged">
+          <div class="pr-kpi-top">
+            <span class="pr-kpi-step">2. PHÂN TÍCH · RULE ENGINE</span>
+            <span class="pr-verdict-pill flagged">FLAGGED</span>
+          </div>
+          <div class="pr-kpi-value" id="pr-stat-flagged">0</div>
+          <div class="pr-kpi-sub" id="pr-stat-layer-hits">L1 NET: 0 · L2 OS: 0 · L3 APP: 0</div>
+        </div>
+
+        <div class="pr-pipeline-arrow" aria-hidden="true">→</div>
+
+        <div class="pr-kpi-card is-dropped">
+          <div class="pr-kpi-top">
+            <span class="pr-kpi-step">3. ĐÁNH CHẶN · BLOCK / DROP</span>
+            <span class="pr-verdict-pill dropped">DROPPED</span>
+          </div>
+          <div class="pr-kpi-value" id="pr-stat-dropped">0</div>
+          <div class="pr-kpi-sub" id="pr-stat-total-pkts">Tổng gói tin đã đọc: 0</div>
+        </div>
+
+        <div class="pr-kpi-card is-rules">
+          <div class="pr-kpi-top">
+            <span class="pr-kpi-step">TẬP LUẬT ĐA LỚP (RULE-BASED)</span>
+            <span class="pr-verdict-pill rules" id="pr-active-rules-pill">12 / 12 ON</span>
+          </div>
+          <div class="pr-kpi-value" id="pr-stat-total-hits">0</div>
+          <div class="pr-kpi-sub">Đa lớp (L1/L2/L3) ≠ Đa tầng (OSI L2/L4/L7)</div>
+        </div>
+      </section>
+
+      <!-- Main 2-Column Stage: Left Live Packet Inspector | Right Rule Alerts -->
+      <div class="pr-main-grid">
+        <!-- LEFT: LIVE PACKET INSPECTOR -->
+        <section class="card pr-packet-card">
+          <div class="card-header">
+            <div class="card-title">
+              LIVE PACKET INSPECTOR
+              <span id="pr-packet-count-badge" class="badge badge-normal">0 packets</span>
+            </div>
+            <div class="pr-controls">
+              <input type="text" id="pr-packet-search" class="pr-input" placeholder="Tìm IP, Rule ID, Wireshark filter..." />
+              <select id="pr-filter-proto" class="pr-select" aria-label="Lọc giao thức">
+                <option value="ALL">ALL PROTO</option>
+                <option value="ARP">ARP (L2)</option>
+                <option value="TCP">TCP (L4)</option>
+                <option value="SSH">SSH (L4)</option>
+                <option value="HTTP">HTTP (L7)</option>
+              </select>
+              <select id="pr-filter-verdict" class="pr-select" aria-label="Lọc trạng thái gói tin">
+                <option value="ALL">ALL VERDICT</option>
+                <option value="OBSERVED">OBSERVED (Đọc)</option>
+                <option value="FLAGGED">FLAGGED (Vi phạm)</option>
+                <option value="DROPPED">DROPPED (Đã chặn)</option>
+              </select>
+            </div>
+          </div>
+          <div class="pr-table-wrap">
+            <table class="packet-table pr-packet-table">
+              <thead>
+                <tr>
+                  <th width="82">TIME</th>
+                  <th width="92">OSI / PROTO</th>
+                  <th width="185">SOURCE → DEST</th>
+                  <th>FLAGS / PAYLOAD</th>
+                  <th width="96">VERDICT</th>
+                  <th width="165">RULE &amp; WIRESHARK</th>
+                </tr>
+              </thead>
+              <tbody id="pr-packet-tbody">
+                <tr class="empty-row">
+                  <td colspan="6">Chưa có gói tin bắt được. Gửi lưu lượng qua ElectroShop hoặc khởi chạy Packet Sniffer Agent (<code>POST /api/telemetry/packets</code>).</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- RIGHT: RULE ALERTS FEED -->
+        <section class="card pr-alerts-card">
+          <div class="card-header">
+            <div class="card-title">
+              RULE ALERTS
+              <span id="pr-alerts-count-badge" class="badge badge-normal">0 alerts</span>
+            </div>
+            <div class="pr-controls">
+              <select id="pr-filter-alert-layer" class="pr-select" aria-label="Lọc theo lớp phòng thủ">
+                <option value="ALL">ALL LAYERS</option>
+                <option value="L1_NETWORK">L1 · NETWORK</option>
+                <option value="L2_OS">L2 · OS KERNEL</option>
+                <option value="L3_APP">L3 · APP (L7)</option>
+              </select>
+            </div>
+          </div>
+          <div class="pr-alerts-list" id="pr-alerts-list" aria-live="polite">
+            <div class="sniffer-empty">
+              Chưa có vi phạm tập luật nào. Khi thông số mạng/OS/L7 vượt ngưỡng (ví dụ <code>SYN_RECV &gt;= 20</code>, <code>FD &gt;= 55%</code>, <code>ARP spoof</code>, <code>SQLi</code>), cảnh báo kèm đúng <strong>Rule ID &amp; Ngưỡng</strong> sẽ xuất hiện tại đây.
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- BOTTOM FULL-WIDTH: DETECTION RULES CATALOG (12 RULES) -->
+      <section class="card pr-catalog-card">
+        <div class="card-header">
+          <div class="card-title">
+            DETECTION RULES ENGINE CATALOG (12 LUẬT PHÁT HIỆN 3 LỚP)
+            <span class="badge badge-shield" id="pr-catalog-summary-badge">RULE-BASED · REAL-TIME</span>
+          </div>
+          <div class="pr-controls">
+            <select id="pr-filter-catalog-layer" class="pr-select" aria-label="Lọc danh mục luật">
+              <option value="ALL">TẤT CẢ 3 LỚP (12)</option>
+              <option value="L1_NETWORK">L1 · NETWORK (4)</option>
+              <option value="L2_OS">L2 · OS KERNEL (2)</option>
+              <option value="L3_APP">L3 · APP / L7 (6)</option>
+            </select>
+          </div>
+        </div>
+        <div class="pr-catalog-wrap">
+          <table class="packet-table pr-catalog-table">
+            <thead>
+              <tr>
+                <th width="115">RULE ID</th>
+                <th>TÊN LUẬT &amp; NGUYÊN LÝ PHÁT HIỆN</th>
+                <th width="115">LỚP PHÒNG THỦ</th>
+                <th width="80">TẦNG OSI</th>
+                <th width="225">NGƯỠNG (THRESHOLD)</th>
+                <th width="72">HITS</th>
+                <th width="88">TRẠNG THÁI</th>
+              </tr>
+            </thead>
+            <tbody id="pr-catalog-tbody">
+              <tr class="empty-row">
+                <td colspan="7">Đang tải danh mục tập luật phát hiện...</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
     </div>
