@@ -24,7 +24,7 @@ async function bootstrap() {
     origin: corsOrigin,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
-    exposedHeaders: ['X-Security-Warning'],
+    exposedHeaders: ['X-Security-Warning', 'X-L7-Rule-Id'],
   });
 
   // 2. Định tuyến API theo chuẩn /api/...

@@ -10,6 +10,7 @@ import { tap } from 'rxjs/operators';
 import http from 'http';
 import https from 'https';
 import { envConfig } from '../../config/env.config';
+import { evaluateL7Rules } from '../rules/l7-rule-matcher';
 
 export interface TelemetryDeliveryStats {
   target_url: string;
@@ -100,59 +101,36 @@ export class TelemetryInterceptor implements NestInterceptor {
       return;
     }
 
-    // Xác định dấu hiệu tấn công sơ bộ
-    let attackTag: string | undefined = undefined;
-    let isSuspicious = false;
-    let defenseAction: string = 'allowed';
+    const responseHeaders =
+      typeof res?.getHeaders === 'function' ? res.getHeaders() : {};
+    const errorResponse =
+      typeof error?.getResponse === 'function' ? error.getResponse() : null;
+    const errorBody =
+      errorResponse && typeof errorResponse === 'object'
+        ? (errorResponse as Record<string, unknown>)
+        : null;
 
-    const bodyStr = JSON.stringify(req.body || {});
-    const queryStr = JSON.stringify(req.query || {});
+    // Đánh giá chuẩn hóa theo tập Luật Phát Hiện Tầng Ứng Dụng (L7RuleMatcher - Task F2-T3)
+    const evaluation = evaluateL7Rules({
+      method,
+      endpoint,
+      clientIp,
+      statusCode,
+      query: req.query || {},
+      body: req.body && typeof req.body === 'object' ? req.body : {},
+      responseHeaders,
+      errorBody,
+    });
 
+    const ruleMatch = evaluation.rule_match;
+
+    // Gắn header nhận diện Rule ID (nếu response chưa gửi headers)
     if (
-      endpoint.includes('/auth/login') &&
-      (bodyStr.includes("'") ||
-        bodyStr.includes('--') ||
-        bodyStr.includes('/*'))
+      ruleMatch &&
+      typeof res?.setHeader === 'function' &&
+      !res.headersSent
     ) {
-      attackTag = 'SQL_INJECTION';
-      isSuspicious = true;
-      defenseAction = statusCode === 429 ? 'rate_limited' : statusCode >= 400 ? 'sanitized' : 'allowed';
-    } else if (
-      endpoint.includes('/auth/login') &&
-      (statusCode === 401 || statusCode === 429)
-    ) {
-      attackTag = 'BRUTE_FORCE';
-      isSuspicious = true;
-      defenseAction = statusCode === 429 ? 'rate_limited' : 'monitored';
-    } else if (
-      endpoint.includes('/reports/') &&
-      (queryStr.includes('iterations') || bodyStr.includes('iterations'))
-    ) {
-      attackTag = 'HEAVY_DOS';
-      isSuspicious = true;
-      defenseAction = statusCode === 429 ? 'rate_limited' : 'allowed';
-    } else if (
-      endpoint.includes('/files/download') &&
-      (queryStr.includes('..') ||
-        queryStr.includes('/') ||
-        queryStr.includes('\\'))
-    ) {
-      attackTag = 'PATH_TRAVERSAL';
-      isSuspicious = true;
-      defenseAction = statusCode >= 400 ? 'blocked' : 'allowed';
-    } else if (
-      endpoint.includes('/system/network-ping') &&
-      [';', '|', '&', '`', '$', '(', ')', '>', '<'].some(
-        (char) => queryStr.includes(char) || endpoint.includes(char),
-      )
-    ) {
-      attackTag = 'COMMAND_INJECTION';
-      isSuspicious = true;
-      defenseAction = statusCode >= 400 ? 'blocked' : 'allowed';
-    } else if (statusCode === 429) {
-      attackTag = 'BRUTE_FORCE';
-      isSuspicious = true;
-      defenseAction = 'rate_limited';
+      res.setHeader('X-L7-Rule-Id', ruleMatch.rule_id);
     }
 
     const payload = {
@@ -167,10 +145,33 @@ export class TelemetryInterceptor implements NestInterceptor {
         query: req.query,
         body_preview: req.method === 'POST' ? req.body : undefined,
         user_agent: req.headers['user-agent'],
+        ...(ruleMatch
+          ? {
+              rule_id: ruleMatch.rule_id,
+              detected_patterns: ruleMatch.matched_patterns,
+              offending_payload: ruleMatch.offending_payload,
+              attempts_count: ruleMatch.attempts_count,
+              rate_rps: ruleMatch.rate_rps,
+            }
+          : {}),
       },
-      is_suspicious: isSuspicious,
-      attack_tag: attackTag,
-      defense_action: defenseAction,
+      is_suspicious: evaluation.is_suspicious,
+      attack_tag: evaluation.attack_tag,
+      defense_action: evaluation.defense_action,
+      ...(ruleMatch
+        ? {
+            rule_id: ruleMatch.rule_id,
+            rule_match: ruleMatch,
+            metadata: {
+              layer: ruleMatch.layer,
+              rule_id: ruleMatch.rule_id,
+              rule_name: ruleMatch.rule_name,
+              severity: ruleMatch.severity,
+              threshold: ruleMatch.threshold,
+              observed_value: ruleMatch.observed_value,
+            },
+          }
+        : {}),
     };
 
     // Bắn telemetry về trạm trung chuyển God-View không chặn request

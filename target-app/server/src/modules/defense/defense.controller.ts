@@ -13,6 +13,7 @@ import {
   IDefenseService,
   DefenseFlags,
 } from './defense.constants';
+import { getL7RuleCatalog } from '../../common/rules/l7-rule-matcher';
 
 @ApiTags('Defense')
 @Controller('defense')
@@ -33,6 +34,24 @@ export class DefenseController {
     return {
       status: 'success',
       flags: this.defenseService.getStatus(),
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get('rules')
+  @ApiOperation({
+    summary: 'Lấy danh mục tập luật phát hiện tầng ứng dụng L7 (Task F2-T3)',
+    description:
+      'Trả về toàn bộ danh sách Rule ID, ngưỡng phát hiện, mức độ nghiêm trọng và khiên tương ứng của L7RuleMatcher.',
+  })
+  @ApiResponse({ status: 200, description: 'Lấy danh mục luật L7 thành công' })
+  getRules() {
+    const rules = getL7RuleCatalog();
+    return {
+      status: 'success',
+      layer: 'L7_APPLICATION',
+      total_rules: rules.length,
+      rules,
       timestamp: new Date().toISOString(),
     };
   }
