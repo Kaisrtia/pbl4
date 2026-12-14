@@ -1,14 +1,35 @@
 import dotenv from 'dotenv';
+import os from 'os';
 import path from 'path';
 
 // Nạp file .env từ thư mục server nếu có
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
+export function getLanIpv4Addresses(): string[] {
+  const interfaces = os.networkInterfaces();
+  const ips: string[] = [];
+  for (const entries of Object.values(interfaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.family === 'IPv4' && !entry.internal) {
+        ips.push(entry.address);
+      }
+    }
+  }
+  return ips;
+}
+
+const detectedLanIps = getLanIpv4Addresses();
+
 export const envConfig = {
-  // 1. Mạng & Máy chủ
+  // 1. Mạng & Máy chủ (Native LAN 3 máy thật)
+  host: process.env.HOST || '0.0.0.0',
   port: parseInt(process.env.PORT || '8000', 10),
   nodeEnv: process.env.NODE_ENV || 'development',
   corsOrigin: process.env.CORS_ORIGIN || '*',
+  targetLanIp:
+    process.env.TARGET_LAN_IP || detectedLanIps[0] || '127.0.0.1',
+  lanIps: detectedLanIps,
 
   // 2. Xác thực JWT
   jwtSecret: process.env.JWT_SECRET || 'pbl4_devsec_super_secret_jwt_key_2026!',
@@ -33,8 +54,10 @@ export const envConfig = {
     maxRequests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '10', 10),
   },
 
-  // 6. God-View Telemetry Hub
+  // 6. God-View Telemetry Hub (Máy 3 qua mạng LAN)
   godviewTelemetryUrl:
     process.env.GODVIEW_TELEMETRY_URL || 'http://localhost:4000/api/telemetry',
-  godviewTimeoutMs: parseInt(process.env.GODVIEW_TIMEOUT_MS || '1000', 10),
+  godviewTimeoutMs: parseInt(process.env.GODVIEW_TIMEOUT_MS || '1500', 10),
+  telemetryIncludeClientBot:
+    process.env.TELEMETRY_INCLUDE_CLIENT_BOT === 'true',
 };
