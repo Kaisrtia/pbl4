@@ -258,7 +258,7 @@ export class ContinuousAttackLoop {
     return new Promise<void>(resolve => {
       const child = spawn(
         process.execPath,
-        [this.config.l7ScriptPath, '--target', `http://${this.config.targetIp}:${this.config.httpPort}`, '--once'],
+        [this.config.l7ScriptPath, '--target', `http://${this.config.targetIp}:${this.config.httpPort}`, '--all'],
         { stdio: 'ignore' },
       );
       this.l7Child = child;

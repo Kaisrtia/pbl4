@@ -1360,15 +1360,16 @@ app.post('/api/defense/toggle', async (req: Request, res: Response) => {
     return;
   }
 
-  // W5-T1: Bật/tắt độc lập Lớp Khiên Mạng (L1) hoặc Lớp Khiên Hệ điều hành (L2)
+  // W5-T1 & F4-ALL: Bật/tắt độc lập Lớp Khiên Mạng (L1) hoặc Lớp Khiên Hệ điều hành (L2) & đồng bộ tới Máy 1 Defense Agent (:18080)
   if (layer === 'l1' || layer === 'l2') {
-    const newLayerState = defense.setLayer(layer, enabled);
+    const { active: newLayerState, agent_synced } = await defense.setLayerAndSync(layer, enabled);
     applyLayerSideEffects(layer, newLayerState);
     broadcastDefense();
     const label = layer === 'l1' ? 'Khiên Mạng L1 (Static ARP & iptables)' : 'Khiên HĐH L2 (Syncookies, ulimit & nologin)';
     res.json({
       success: true,
       layer,
+      agent_synced,
       defense_l1_network: defense.l1Network,
       defense_l2_os: defense.l2Os,
       defense_l3_app: defense.state,
@@ -2019,7 +2020,7 @@ io.on('connection', (socket) => {
     const layer = data && isDefenseLayerId(data.layer) ? data.layer : 'l3';
     const enabled = data && typeof data.enabled === 'boolean' ? data.enabled : undefined;
     if (layer === 'l1' || layer === 'l2') {
-      const active = defense.setLayer(layer, enabled);
+      const { active } = await defense.setLayerAndSync(layer, enabled);
       applyLayerSideEffects(layer, active);
       broadcastDefense();
       return;
