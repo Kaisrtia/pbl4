@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { demoServer, Replay } from '../src/demo.js';
+
+test('all six local scenes, pause, live speed, wrap and reset use a monotonic clock', () => {
+  let now = 0;
+  const loop = new Replay(() => now);
+  loop.control('start');
+  for (let i = 1; i <= 6; i++) {
+    assert.equal(loop.state().scene?.[0], 'S' + i);
+    now += 6000;
+  }
+  assert.equal(loop.state().round, 2);
+  loop.control('pause');
+  const paused = loop.state();
+  now += 30000;
+  assert.deepEqual(loop.state(), paused);
+  loop.control('start');
+  now += 3000;
+  loop.control('4');
+  assert.equal(loop.state().progress, 0.5);
+  now += 750;
+  assert.equal(loop.state().scene?.[0], 'S2');
+  assert.equal(loop.control('1000'), false);
+  loop.control('reset');
+  assert.deepEqual(loop.state(), new Replay().state());
+});
+
+test('demo only exposes simulated state and accepts the SIEM stop-all contract', async t => {
+  const server = demoServer('127.0.0.1', '127.0.0.1');
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  const control = (path: string, origin?: string) =>
+    fetch(base + path, { method: 'POST', headers: origin ? { origin } : {} });
+  assert.equal((await control('/demo/start', 'http://example.invalid')).status, 403);
+  assert.equal((await control('/api/v1/runs', base)).status, 404);
+  assert.equal((await control('/demo/start', base)).status, 200);
+  assert.equal((await (await fetch(base + '/demo')).json()).running, true);
+  assert.equal((await control('/api/runs/stop-all')).status, 200);
+  const state = await (await fetch(base + '/demo')).json();
+  assert.equal(state.running, false);
+  assert.equal(state.execution_mode, 'simulated');
+});

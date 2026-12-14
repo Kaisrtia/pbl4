@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PBL4 · Mô phỏng S1–S6</title>
+<style>
+:root{color-scheme:dark;background:#10141c;color:#edf3fc;font:16px/1.6 system-ui,sans-serif}
+main{max-width:850px;margin:6vh auto;padding:18px}
+section,li{background:#19212c;border:1px solid #314153;border-radius:12px;padding:18px}
+strong,small{color:#86dfbb;letter-spacing:1px}
+h1{font-size:clamp(24px,5vw,38px);line-height:1.2}
+ol{list-style:none;display:grid;padding:0;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+li{padding:12px;color:#a8b8cb}
+li.active{border-color:#86dfbb;color:#86dfbb;background:#143432}
+progress{width:100%;accent-color:#86dfbb}
+footer{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:20px}
+button,select{font:inherit;background:#101822;color:inherit;border:1px solid #526784;padding:9px 16px;border-radius:9px;cursor:pointer}
+button:first-child{background:#86dfbb;color:#10241d;font-weight:700}
+button:disabled{opacity:.55;cursor:default}
+label{margin-left:auto}aside{margin-top:14px;color:#ffcb87}
+</style>
+<main>
+<small>PBL4 / MÁY 2</small>
+<h1>Vòng lặp mô phỏng S1–S6</h1>
+<p>Dữ liệu minh họa. Không chạy worker, tạo lưu lượng tấn công hay gửi sự kiện giả sang SIEM.</p>
+<ol></ol>
+<section>
+<strong id="state" role="status">Đang kết nối…</strong>
+<h2 id="scene"></h2><progress max="1" value="0" aria-label="Tiến độ kịch bản"></progress>
+<p id="observation"></p><p id="check"></p>
+<footer><button id="start">Bắt đầu</button><button id="pause">Tạm dừng</button>
+<button id="reset">Đặt lại</button>
+<label>Tốc độ <select><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label></footer>
+</section><aside role="alert"></aside>
+</main>
+<script type="module">
+const el = s => document.querySelector(s);
+let version = 0;
+async function refresh(action) {
+  const current = ++version;
+  try {
+    const res = await fetch(action ? '/demo/'+action : '/demo', {method:action ? 'POST' : 'GET'});
+    if (!res.ok) throw new Error(res.status===403 ? 'Chỉ Máy 2 được điều khiển vòng lặp.' : 'Lỗi kết nối');
+    const data = await res.json();
+    if(current!==version) return;
+    if(!el('li')) for(const title of data.titles) {
+      const item = document.createElement('li');
+      item.textContent = title;
+      el('ol').append(item);
+    }
+    const [id,title,observation,check] = data.scene;
+    for(const item of document.querySelectorAll('li')) item.classList.toggle('active',item.textContent.startsWith(id));
+    el('#state').textContent = 'Vòng '+data.round+' · '+(data.running?'Đang phát':'Đã dừng');
+    el('#scene').textContent = id+' · '+title;
+    el('#observation').textContent = observation;
+    el('#check').textContent = check;
+    el('progress').value = data.progress;
+    el('#start').disabled = data.running;
+    el('#pause').disabled = !data.running;
+    if(document.activeElement!==el('select') || action) el('select').value = data.speed;
+    el('aside').textContent = '';
+  } catch(error) { el('aside').textContent = error.message; }
+}
+for (const button of document.querySelectorAll('button')) button.onclick = () => refresh(button.id);
+el('select').onchange = event => refresh(event.target.value);
+refresh();
+setInterval(()=>refresh(),500);
+</script>
+</html>
