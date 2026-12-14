@@ -98,4 +98,71 @@ describe('TelemetryInterceptor (F1-T3 LAN Delivery)', () => {
       await new Promise<void>((resolve) => mockHub.close(() => resolve()));
     }
   });
+
+  it('should attach standardized rule_id, rule_match, and X-L7-Rule-Id header on SQLi alerts (F2-T3)', async () => {
+    const received: any[] = [];
+    const mockHub = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => mockHub.listen(0, '127.0.0.1', resolve));
+    const address = mockHub.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    const prevUrl = process.env.GODVIEW_TELEMETRY_URL;
+    process.env.GODVIEW_TELEMETRY_URL = `http://127.0.0.1:${port}/api/telemetry`;
+
+    try {
+      const setHeader = vi.fn();
+      const interceptor = new TelemetryInterceptor();
+      const mockContext: any = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'POST',
+            originalUrl: '/api/auth/login',
+            headers: { 'user-agent': 'PBL4-L7-Attack-CLI/1.0' },
+            socket: { remoteAddress: '::ffff:192.168.1.66' },
+            query: {},
+            body: { username: "admin' --", password: 'bypass' },
+          }),
+          getResponse: () => ({
+            statusCode: 200,
+            headersSent: false,
+            setHeader,
+            getHeaders: () => ({}),
+          }),
+        }),
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        interceptor
+          .intercept(mockContext, { handle: () => of({ access_token: 'jwt' }) })
+          .subscribe({ next: () => {}, error: reject, complete: resolve });
+      });
+
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(setHeader).toHaveBeenCalledWith('X-L7-Rule-Id', 'L7-SQLI-001');
+      expect(received).toHaveLength(1);
+      expect(received[0].rule_id).toBe('L7-SQLI-001');
+      expect(received[0].rule_match.client_ip).toBe('192.168.1.66');
+      expect(received[0].rule_match.offending_payload).toContain("admin' --");
+      expect(received[0].payload_summary.rule_id).toBe('L7-SQLI-001');
+      expect(received[0].payload_summary.detected_patterns).toContain(
+        'sql_quote_comment',
+      );
+    } finally {
+      if (prevUrl === undefined) delete process.env.GODVIEW_TELEMETRY_URL;
+      else process.env.GODVIEW_TELEMETRY_URL = prevUrl;
+      await new Promise<void>((resolve) => mockHub.close(() => resolve()));
+    }
+  });
 });

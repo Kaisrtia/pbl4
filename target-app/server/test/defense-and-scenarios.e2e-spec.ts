@@ -408,4 +408,24 @@ describe('Target System E2E: Defense Engine & Lab Scenarios', () => {
       .expect(200);
     expect(ordersRes.body.total).toBe(0);
   });
+
+  it('27. GET /api/defense/rules - returns standardized L7 detection rule catalog (Task F2-T3)', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/defense/rules')
+      .expect(200);
+
+    expect(res.body.status).toBe('success');
+    expect(res.body.layer).toBe('L7_APPLICATION');
+    expect(res.body.total_rules).toBe(6);
+    expect(res.body.rules.map((r: any) => r.rule_id)).toEqual(
+      expect.arrayContaining([
+        'L7-SQLI-001',
+        'L7-CMDI-001',
+        'L7-TRAV-001',
+        'L7-EXFIL-001',
+        'L7-DOS-001',
+        'L7-BRUTE-001',
+      ]),
+    );
+  });
 });
