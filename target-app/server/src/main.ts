@@ -4,21 +4,27 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import fs from 'fs';
 import path from 'path';
 import { AppModule } from './app.module';
-import { envConfig } from './config/env.config';
+import { envConfig, getLanIpv4Addresses } from './config/env.config';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  app.useStaticAssets(path.resolve(process.env.TARGET_CLIENT_DIR || '../client'));
+  app.set('trust proxy', true);
+  app.useStaticAssets(path.resolve(process.cwd(), process.env.TARGET_CLIENT_DIR || '../client'));
 
-  // 1. Cấu hình CORS từ biến môi trường (mặc định '*' hoặc danh sách domain phân tách bằng dấu phẩy)
-  const corsOrigin = envConfig.corsOrigin.includes(',')
-    ? envConfig.corsOrigin.split(',').map((item) => item.trim())
-    : envConfig.corsOrigin;
+  // 1. Cấu hình CORS cho mạng LAN 3 máy thật (reflect origin khi CORS_ORIGIN='*' để tương thích credentials: true)
+  const rawCors = envConfig.corsOrigin.trim();
+  const corsOrigin =
+    rawCors === '*'
+      ? true
+      : rawCors.includes(',')
+        ? rawCors.split(',').map((item) => item.trim())
+        : rawCors;
 
   app.enableCors({
     origin: corsOrigin,
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
+    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
+    exposedHeaders: ['X-Security-Warning'],
   });
 
   // 2. Định tuyến API theo chuẩn /api/...
@@ -86,10 +92,19 @@ async function bootstrap() {
     // Bỏ qua lỗi nếu không tìm thấy thư mục docs
   }
 
-  // 5. Khởi động server tại cổng cấu hình
+  // 5. Khởi động server lắng nghe trực tiếp trên giao diện mạng LAN (0.0.0.0:<PORT>)
+  const host = envConfig.host;
   const port = envConfig.port;
-  await app.listen(port);
-  console.log(` Target Server is running on: http://localhost:${port}/api`);
-  console.log(` Interactive Swagger UI at: http://localhost:${port}/api/docs`);
+  await app.listen(port, host);
+
+  const lanIps = getLanIpv4Addresses();
+  console.log(` Target Server listening on: http://${host}:${port}`);
+  console.log(` Local Storefront / API:    http://127.0.0.1:${port}/api`);
+  if (lanIps.length > 0) {
+    for (const ip of lanIps) {
+      console.log(` LAN Storefront / API:      http://${ip}:${port}  (API: /api, Docs: /api/docs)`);
+    }
+  }
+  console.log(` God-View Telemetry Target: ${envConfig.godviewTelemetryUrl}`);
 }
 bootstrap();

@@ -21,6 +21,8 @@ import {
 } from '../defense/defense.constants';
 import { DatabaseService } from '../../database/database.service';
 import { DynamicRateLimitGuard } from '../defense/guards/dynamic-rate-limit.guard';
+import { envConfig, getLanIpv4Addresses } from '../../config/env.config';
+import { getTelemetryDeliveryStats } from '../../common/interceptors/telemetry.interceptor';
 
 const execAsync = promisify(exec);
 
@@ -185,15 +187,23 @@ export class SystemController {
   }
 
   @Get('health')
-  @ApiOperation({ summary: 'Kiểm tra trạng thái sống của máy chủ & Khiên L3' })
+  @ApiOperation({ summary: 'Kiểm tra trạng thái sống của máy chủ, kết nối LAN & Khiên L3' })
   @ApiResponse({ status: 200, description: 'Server đang online' })
   health() {
+    const lanIps = getLanIpv4Addresses();
     return {
       status: 'online',
       service: 'PBL4 Target Server (NestJS)',
       uptime_seconds: process.uptime(),
       memory_usage: process.memoryUsage(),
       defense_status: this.defenseService.getStatus(),
+      network: {
+        host: envConfig.host,
+        port: envConfig.port,
+        primary_lan_ip: process.env.TARGET_LAN_IP || lanIps[0] || '127.0.0.1',
+        lan_ips: lanIps,
+        telemetry: getTelemetryDeliveryStats(),
+      },
       timestamp: new Date().toISOString(),
     };
   }
