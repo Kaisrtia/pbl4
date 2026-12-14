@@ -23,6 +23,7 @@ import { DatabaseService } from '../../database/database.service';
 import { DynamicRateLimitGuard } from '../defense/guards/dynamic-rate-limit.guard';
 import { envConfig, getLanIpv4Addresses } from '../../config/env.config';
 import { getTelemetryDeliveryStats } from '../../common/interceptors/telemetry.interceptor';
+import { resetL7RuleTrackers } from '../../common/rules/l7-rule-matcher';
 
 const execAsync = promisify(exec);
 
@@ -223,6 +224,7 @@ export class SystemController {
   reset() {
     const dbResult = this.databaseService.resetDatabase();
     this.rateLimitGuard.resetRecords();
+    resetL7RuleTrackers();
     const defenseFlags = this.defenseService.resetFlags();
 
     this.logger.log(
