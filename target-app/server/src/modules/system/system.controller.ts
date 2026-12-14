@@ -8,6 +8,7 @@ import {
   Req,
   Res,
   Inject,
+  Optional,
   BadRequestException,
   Logger,
 } from '@nestjs/common';
@@ -21,6 +22,7 @@ import {
 } from '../defense/defense.constants';
 import { DatabaseService } from '../../database/database.service';
 import { DynamicRateLimitGuard } from '../defense/guards/dynamic-rate-limit.guard';
+import { IpBlocklistService } from '../defense/ip-blocklist.service';
 import { envConfig, getLanIpv4Addresses } from '../../config/env.config';
 import { getTelemetryDeliveryStats } from '../../common/interceptors/telemetry.interceptor';
 import { resetL7RuleTrackers } from '../../common/rules/l7-rule-matcher';
@@ -37,6 +39,8 @@ export class SystemController {
     private readonly defenseService: IDefenseService,
     private readonly databaseService: DatabaseService,
     private readonly rateLimitGuard: DynamicRateLimitGuard,
+    @Optional()
+    private readonly ipBlocklistService?: IpBlocklistService,
   ) {}
 
   @Get('ping')
@@ -225,6 +229,10 @@ export class SystemController {
     const dbResult = this.databaseService.resetDatabase();
     this.rateLimitGuard.resetRecords();
     resetL7RuleTrackers();
+    const blocklistReset = this.ipBlocklistService?.reset() ?? {
+      cleared_ips: 0,
+      cleared_trackers: 0,
+    };
     const defenseFlags = this.defenseService.resetFlags();
 
     this.logger.log(
@@ -238,6 +246,8 @@ export class SystemController {
       reset_summary: {
         database: dbResult,
         rate_limit_cleared: true,
+        l7_blocklist_cleared: true,
+        l7_blocklist_reset: blocklistReset,
         defense_flags_reset: defenseFlags,
       },
       timestamp: new Date().toISOString(),
