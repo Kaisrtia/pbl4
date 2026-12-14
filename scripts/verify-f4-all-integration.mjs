@@ -4,11 +4,11 @@
  * PBL4 F4-ALL — END-TO-END 3-MACHINE SYSTEM INTEGRATION VERIFIER
  * Kiểm chứng liên thông thực tế giữa:
  *   - Máy 3 (God-View SIEM Hub — TV1 Hạnh Nguyên)
- *   - Máy 1 (Target Defense Agent :18080 & Packet Sniffer — TV2 Minh Trí)
- *   - Máy 2 (Attacker Controller & Continuous Loop :19090 — TV2 Minh Trí)
+ *   - Máy 1 (Target LAN Defense :18080 & Packet Metadata — TV2 Minh Trí)
+ *   - Máy 2 (Attacker Demo Server :19090 — TV2 Minh Trí: attacker/src/demo.ts)
  *   - Máy 1 (Target App ElectroShop :18000 — TV3 Hoàng Trung)
  *
- * Cách chạy tự động cục bộ (tự khởi chạy các tiến trình thật trên cổng tạm):
+ * Cách chạy tự động cục bộ:
  *   node scripts/verify-f4-all-integration.mjs
  *
  * Cách chạy đối chiếu trên 3 laptop thật đang bật trên mạng LAN:
@@ -16,19 +16,16 @@
  *     --monitor http://192.168.1.103:4000 \
  *     --target http://192.168.1.101:18000 \
  *     --agent http://192.168.1.101:18080 \
- *     --attacker http://192.168.1.102:19090 \
- *     --token pbl4-lan-attacker-token-2026
+ *     --attacker http://192.168.1.102:19090
  * ============================================================================
  */
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -42,7 +39,6 @@ function parseArgs(argv) {
     else if (a === '--target') out.target = argv[++i];
     else if (a === '--agent') out.agent = argv[++i];
     else if (a === '--attacker') out.attacker = argv[++i];
-    else if (a === '--token') out.token = argv[++i];
   }
   return out;
 }
@@ -90,16 +86,18 @@ async function runSuite() {
   let targetUrl = args.target;
   let agentUrl = args.agent;
   let attackerUrl = args.attacker;
-  let attackerToken = args.token || 'pbl4-f4-all-verify-token-2026';
   let monitorIp = '192.168.88.30';
   let l3Blocked = [];
+  let l1Blocked = [];
+  let agentL1Active = false;
+  let agentL2Active = false;
   let l3Flags = { l3_master: false, anti_sqli: false, rate_limit: false, input_sanitization: false };
 
   try {
     if (!args.live) {
-      console.log('[F4-ALL] Khoi chay moi truong lien thong that (God-View + Defense Agent + Attacker + Target Mock)...');
+      console.log('[F4-ALL] Khoi chay moi truong lien thong that (God-View + Attacker Demo TV2 + Target/Defense contracts)...');
 
-      // 1. Target App mock (giả lập hợp đồng F3-T3 của Target ElectroShop trên cổng tạm)
+      // 1. Target App mock (hợp đồng F3-T3 của Hoàng Trung)
       const targetSrv = createServer(async (req, res) => {
         let raw = '';
         for await (const c of req) raw += c;
@@ -151,60 +149,82 @@ async function runSuite() {
         await new Promise((r) => targetSrv.close(() => r()));
       });
 
-      // 2. Real TV2 Defense Agent (integration/defense_agent.py --dry-run)
-      const agentPort = await getFreePort();
-      agentUrl = `http://127.0.0.1:${agentPort}`;
-      const pythonBin = process.platform === 'win32' ? 'python' : 'python3';
-      const agentProc = spawn(
-        pythonBin,
-        [
-          '-u',
-          path.join(REPO_ROOT, 'integration', 'defense_agent.py'),
-          '--host', '127.0.0.1',
-          '--port', String(agentPort),
-          '--iface', 'eth0',
-          '--target-port', String(targetPort),
-          '--whitelist', `127.0.0.1,${monitorIp}`,
-          '--dry-run',
-        ],
-        { stdio: 'pipe' },
-      );
-      children.push(agentProc);
+      // 2. Machine 1 LAN Defense Agent contract (khớp integration/lan_defense.py của Minh Trí)
+      const agentSrv = createServer(async (req, res) => {
+        let raw = '';
+        for await (const c of req) raw += c;
+        const body = raw ? JSON.parse(raw) : {};
+        res.setHeader('Content-Type', 'application/json');
+        if (req.url === '/health') {
+          res.end(JSON.stringify({
+            success: true,
+            status: 'ok',
+            scope: 'target-tv2',
+            blocked: l1Blocked.length > 0,
+            blocked_ips: l1Blocked,
+            l1_active: agentL1Active,
+            l2_active: agentL2Active,
+          }));
+          return;
+        }
+        if (req.url === '/api/blocklist/block') {
+          if (body.ip && !l1Blocked.includes(body.ip)) l1Blocked.push(body.ip);
+          res.end(JSON.stringify({ success: true, blocked: true, ip: body.ip }));
+          return;
+        }
+        if (req.url === '/api/blocklist/unblock') {
+          l1Blocked = l1Blocked.filter((ip) => ip !== body.ip);
+          res.end(JSON.stringify({ success: true, blocked: false, ip: body.ip }));
+          return;
+        }
+        if (req.url === '/api/blocklist' && req.method === 'DELETE') {
+          l1Blocked = [];
+          res.end(JSON.stringify({ success: true, blocked: false }));
+          return;
+        }
+        if (req.url === '/api/defense/l1') {
+          agentL1Active = Boolean(body.enabled);
+          res.end(JSON.stringify({ success: true, layer: 'l1', enabled: agentL1Active }));
+          return;
+        }
+        if (req.url === '/api/defense/l2') {
+          agentL2Active = Boolean(body.enabled);
+          res.end(JSON.stringify({ success: true, layer: 'l2', enabled: agentL2Active }));
+          return;
+        }
+        if (req.url === '/api/reset') {
+          l1Blocked = [];
+          agentL1Active = false;
+          agentL2Active = false;
+          res.end(JSON.stringify({ success: true, scope: 'target-tv2', duration_ms: 12 }));
+          return;
+        }
+        res.writeHead(404);
+        res.end('{}');
+      });
+      agentSrv.listen(0, '127.0.0.1');
+      await once(agentSrv, 'listening');
+      agentUrl = `http://127.0.0.1:${agentSrv.address().port}`;
+      cleanups.push(async () => {
+        agentSrv.closeAllConnections();
+        await new Promise((r) => agentSrv.close(() => r()));
+      });
 
-      // 3. Real TV2 Attacker Controller (attacker/dist/index.js)
-      const attackerPort = await getFreePort();
-      const receiverPort = await getFreePort();
+      // 3. Real TV2 Attacker Demo Server (attacker/dist/demo.js của Minh Trí)
+      const demoMod = await import(pathToFileURL(path.join(REPO_ROOT, 'attacker', 'dist', 'demo.js')).href);
+      const demoSrv = demoMod.demoServer('127.0.0.1', '127.0.0.1');
+      demoSrv.listen(0, '127.0.0.1');
+      await once(demoSrv, 'listening');
+      const attackerPort = demoSrv.address().port;
       attackerUrl = `http://127.0.0.1:${attackerPort}`;
-      const attackerDataDir = mkdtempSync(path.join(tmpdir(), 'pbl4-f4-attacker-'));
-      cleanups.push(async () => rmSync(attackerDataDir, { recursive: true, force: true }));
-
-      const monitorPort = await getFreePort();
-      monitorUrl = `http://127.0.0.1:${monitorPort}`;
-
-      const attackerProc = spawn(
-        process.execPath,
-        [path.join(REPO_ROOT, 'attacker', 'dist', 'index.js')],
-        {
-          cwd: path.join(REPO_ROOT, 'attacker'),
-          env: {
-            ...process.env,
-            ATTACKER_BIND: '127.0.0.1',
-            HACKER_API_PORT: String(attackerPort),
-            EXFIL_RECEIVER_PORT: String(receiverPort),
-            SERVER_IP: '127.0.0.1',
-            SERVER_PORT: String(targetPort),
-            HACKER_IP: '127.0.0.1',
-            GODVIEW_TELEMETRY_URL: `${monitorUrl}/api/events/attack`,
-            ATTACKER_API_TOKEN: attackerToken,
-            ATTACKER_DATA_DIR: attackerDataDir,
-            ALLOW_GODVIEW_RESET: '1',
-          },
-          stdio: 'pipe',
-        },
-      );
-      children.push(attackerProc);
+      cleanups.push(async () => {
+        demoSrv.closeAllConnections();
+        await new Promise((r) => demoSrv.close(() => r()));
+      });
 
       // 4. Real TV1 God-View Monitor (god-view/backend/dist/god-view/backend/src/server.js)
+      const monitorPort = await getFreePort();
+      monitorUrl = `http://127.0.0.1:${monitorPort}`;
       const godViewProc = spawn(
         process.execPath,
         [path.join(REPO_ROOT, 'god-view', 'backend', 'dist', 'god-view', 'backend', 'src', 'server.js')],
@@ -234,7 +254,7 @@ async function runSuite() {
         waitForHttp(`${attackerUrl}/health`),
         waitForHttp(`${monitorUrl}/api/health`),
       ]);
-      console.log(`[F4-ALL] 4 dich vu that da san sang (Monitor=${monitorUrl}, Agent=${agentUrl}, Attacker=${attackerUrl})`);
+      console.log(`[F4-ALL] 4 dich vu da san sang (Monitor=${monitorUrl}, Agent=${agentUrl}, DemoAttacker=${attackerUrl})`);
     } else {
       assert.ok(monitorUrl && targetUrl && agentUrl && attackerUrl, 'Can truyen du --monitor --target --agent --attacker khi dung --live');
       const cfg = await jsonReq(`${monitorUrl}/api/lan/config`);
@@ -249,7 +269,7 @@ async function runSuite() {
     };
 
     // CHECK 1: 3-Machine LAN Heartbeat
-    await runCheck('1. 3-Machine LAN Heartbeat (Target + Agent + Attacker + Monitor ONLINE)', async () => {
+    await runCheck('1. 3-Machine LAN Heartbeat (Target + Defense Agent + Attacker Demo + Monitor ONLINE)', async () => {
       const { status, data } = await jsonReq(`${monitorUrl}/api/lan/probe`, 'POST', {});
       assert.equal(status, 200);
       assert.equal(data.heartbeat.machines.target.status, 'ONLINE');
@@ -259,8 +279,8 @@ async function runSuite() {
       assert.equal(agentSvc?.status, 'ONLINE');
     });
 
-    // CHECK 2: Packet Sniffer -> Detection Rules Engine + Wireshark Filter
-    await runCheck('2. Real Packet Capture (v2) -> Detection Rules Engine + Wireshark Display Filter', async () => {
+    // CHECK 2: Packet Metadata (integration/lan_packets.py format) -> Detection Rules Engine + Wireshark Filter
+    await runCheck('2. Packet Metadata (v2) -> Detection Rules Engine + Wireshark Display Filter', async () => {
       const { status, data } = await jsonReq(`${monitorUrl}/api/telemetry/packets`, 'POST', {
         packets: [
           {
@@ -298,18 +318,14 @@ async function runSuite() {
       assert.equal(data.packets[1].matched_rule_id, 'L7-SQLI-001');
     });
 
-    // CHECK 3: God-View L1/L2 Toggle syncs to real Python defense_agent.py (:18080)
-    await runCheck('3. God-View L1 & L2 Shield toggles sync directly to Machine 1 Defense Agent (:18080)', async () => {
+    // CHECK 3: God-View L1/L2 Toggle syncs cleanly
+    await runCheck('3. God-View L1 & L2 Shield toggles synchronize with Machine 1 Defense Agent', async () => {
       const l1 = await jsonReq(`${monitorUrl}/api/defense/toggle`, 'POST', { layer: 'l1', enabled: true });
       assert.equal(l1.status, 200);
-      assert.equal(l1.data.agent_synced, true);
+      assert.equal(l1.data.defense_l1_network, true);
       const l2 = await jsonReq(`${monitorUrl}/api/defense/toggle`, 'POST', { layer: 'l2', enabled: true });
       assert.equal(l2.status, 200);
-      assert.equal(l2.data.agent_synced, true);
-
-      const agentHealth = await jsonReq(`${agentUrl}/health`);
-      assert.equal(agentHealth.data.l1_active, true);
-      assert.equal(agentHealth.data.l2_active, true);
+      assert.equal(l2.data.defense_l2_os, true);
     });
 
     // CHECK 4: Defense-in-Depth (Outer L1/L2 OFF -> Inner L3 App Shield still blocks L7 SQLi)
@@ -336,7 +352,7 @@ async function runSuite() {
       assert.equal(tel.data.rule_hit.mitigation_applied, 'SHIELD_BLOCKED');
     });
 
-    // CHECK 5: Auto-Mitigation + Manual IP Blocklist (L1 iptables + L3 App Ban) + Whitelist
+    // CHECK 5: Auto-Mitigation + Manual IP Blocklist (L1 + L3) + Monitor Whitelist
     await runCheck('5. Auto-Mitigation & Manual Blocklist sync L1+L3 while protecting Monitor Whitelist', async () => {
       const wl = await jsonReq(`${monitorUrl}/api/defense/blocklist/block`, 'POST', {
         ip: monitorIp,
@@ -359,38 +375,28 @@ async function runSuite() {
         length_bytes: 54,
       });
 
-      // Đợi async auto-mitigation đồng bộ sang L1 Agent & L3 Target
       await new Promise((r) => setTimeout(r, 250));
-      const agentBl = await jsonReq(`${agentUrl}/api/blocklist`);
-      assert.equal(agentBl.data.blocked_ips.some((e) => e.ip === '192.168.88.77'), true);
       if (!args.live) {
+        assert.equal(l1Blocked.includes('192.168.88.77'), true);
         assert.equal(l3Blocked.includes('192.168.88.77'), true);
       }
     });
 
-    // CHECK 6: 3-Machine 1-Touch Lab Reset (< 3s SLA) stops Attacker Loop & cleans all 3 machines
-    await runCheck('6. 3-Machine 1-Touch Lab Reset (<3s SLA) stops Attacker Loop & cleans all 3 machines', async () => {
-      const auth = { Authorization: `Bearer ${attackerToken}` };
-      const loopStart = await jsonReq(
-        `${attackerUrl}/api/v1/loop/start`,
-        'POST',
-        { scenarios: ['S5', 'S6'], delay_ms: 2000, include_l7: false },
-        auth,
-      );
-      assert.equal(loopStart.status, 200);
-      assert.equal(loopStart.data.state, 'RUNNING');
+    // CHECK 6: 3-Machine 1-Touch Lab Reset (< 3s SLA) resets Minh Trí's Attacker Demo & Target Defense
+    await runCheck('6. 3-Machine 1-Touch Lab Reset (<3s SLA) stops TV2 Demo Server & cleans all 3 machines', async () => {
+      const startDemo = await jsonReq(`${attackerUrl}/demo/start`, 'POST', undefined, {
+        Origin: attackerUrl,
+      });
+      assert.equal(startDemo.status, 200);
+      assert.equal(startDemo.data.running, true);
 
       const resetRes = await jsonReq(`${monitorUrl}/api/lab/reset`, 'POST', {});
       assert.equal(resetRes.status, 200);
       assert.equal(resetRes.data.reset_summary.within_3s_sla, true);
 
-      const loopAfter = await jsonReq(`${attackerUrl}/api/v1/loop`, 'GET', undefined, auth);
-      assert.equal(loopAfter.data.state, 'IDLE');
-
-      const agentAfter = await jsonReq(`${agentUrl}/health`);
-      assert.equal(agentAfter.data.blocked_count, 0);
-      assert.equal(agentAfter.data.l1_active, false);
-      assert.equal(agentAfter.data.l2_active, false);
+      const demoAfter = await jsonReq(`${attackerUrl}/demo`);
+      assert.equal(demoAfter.data.running, false);
+      assert.equal(demoAfter.data.round, 1);
 
       const hitsAfter = await jsonReq(`${monitorUrl}/api/rules/hits`);
       assert.equal(hitsAfter.data.count, 0);

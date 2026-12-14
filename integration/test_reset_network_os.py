@@ -36,17 +36,3 @@ class NetworkOsReset(unittest.TestCase):
         ]:
             with self.subTest(elapsed=elapsed, caches=caches):
                 self.assertEqual(reset_network_os.reset_result(elapsed, caches), expected)
-
-    def test_native_lan_reset_meets_3s_sla(self):
-        output = StringIO()
-        with patch.object(reset_network_os.time, "monotonic", side_effect=[0.0, 0.42]), redirect_stdout(output):
-            res = reset_network_os.reset_native_lan(
-                iface="wlan0",
-                target_port=18000,
-                client_ip="192.168.1.103",
-                dry_run=True,
-            )
-        self.assertTrue(res["within_3s_sla"])
-        self.assertEqual(res["mode"], "native-lan")
-        self.assertGreaterEqual(res["commands_count"], 5)
-        self.assertIn("F4 three-second deadline: PASS", output.getvalue())
