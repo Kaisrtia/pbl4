@@ -510,4 +510,63 @@ describe('Target System E2E: Defense Engine & Lab Scenarios', () => {
       .set('x-forwarded-for', attackerIp)
       .expect(200);
   });
+
+  it('30. Independent L3 Defense-in-Depth isolates attacker IP without disrupting legitimate client IP and resets within 3s SLA (Task F4-T3)', async () => {
+    const attackerIp = '192.168.60.66';
+    const legitClientIp = '192.168.60.10';
+
+    // Bật Khiên L3 + L7 Auto-Block độc lập (giả lập lớp mạng L1/L2 đang TẮT)
+    await request(app.getHttpServer())
+      .post('/api/defense/set')
+      .send({
+        l3_master: true,
+        anti_sqli: true,
+        rate_limit: true,
+        input_sanitization: true,
+        auto_block: true,
+      })
+      .expect(200);
+
+    // Kẻ tấn công bắn 3 đòn khác nhau đều bị Khiên L3 chặn và tích lũy vi phạm
+    await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .set('x-forwarded-for', attackerIp)
+      .send({ username: "admin' --", password: 'x' })
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .get('/api/system/network-ping?host=127.0.0.1;%20id')
+      .set('x-forwarded-for', attackerIp)
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .get('/api/files/download?name=../../package.json')
+      .set('x-forwarded-for', attackerIp)
+      .expect(400);
+
+    // Sau 3 vi phạm, IP attacker bị ban tại L7 (403 AUTO), còn Client hợp lệ vẫn mua hàng 200 OK
+    const blockedAttacker = await request(app.getHttpServer())
+      .get('/api/products')
+      .set('x-forwarded-for', attackerIp)
+      .expect(403);
+    expect(blockedAttacker.body.shield).toBe('L3_IP_BLOCKLIST_ACTIVE');
+    expect(blockedAttacker.body.block_mode).toBe('AUTO');
+
+    const legitRes = await request(app.getHttpServer())
+      .get('/api/products')
+      .set('x-forwarded-for', legitClientIp)
+      .expect(200);
+    expect(legitRes.body.data.length).toBeGreaterThanOrEqual(6);
+
+    // Reset 1-chạm hoàn tất trong < 3s SLA và xóa sạch L7 blocklist
+    const startMs = Date.now();
+    const resetRes = await request(app.getHttpServer())
+      .post('/api/system/reset')
+      .expect(200);
+    const elapsedMs = Date.now() - startMs;
+
+    expect(elapsedMs).toBeLessThan(3000);
+    expect(resetRes.body.reset_summary.l7_blocklist_cleared).toBe(true);
+    expect(resetRes.body.reset_summary.l7_blocklist_reset.cleared_ips).toBe(1);
+  });
 });

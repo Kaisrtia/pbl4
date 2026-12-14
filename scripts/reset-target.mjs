@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const DEFAULT_TARGET = process.env.TARGET_APP_URL || 'http://localhost:18000';
+const DEFAULT_GODVIEW = process.env.GODVIEW_URL || '';
 const DEFAULT_DB_PATH = process.env.DATABASE_PATH || './target-app/server/data/devsec.sqlite';
 
 const C = {
@@ -41,9 +42,23 @@ function banner() {
   console.log(`
 ${C.cyan}${C.bold}╔══════════════════════════════════════════════════════════════════════╗
 ║               PBL4 - TARGET APP 1-TOUCH RESET TOOL                   ║
-║         Khôi Phục Trạng Thái Sạch Cho Target App (Task W6-T3)        ║
+║       Khôi Phục Trạng Thái Sạch & Đồng Bộ LAN 3 Máy (Task F4-T3)     ║
 ║                    Phụ trách: Hoàng Trung (TV3)                      ║
 ╚══════════════════════════════════════════════════════════════════════╝${C.reset}`);
+}
+
+function printUsage() {
+  console.log(`
+${C.bold}CÁCH SỬ DỤNG:${C.reset}
+  node scripts/reset-target.mjs [TÙY CHỌN]
+
+${C.bold}TÙY CHỌN:${C.reset}
+  --target <url>     Địa chỉ Target Server Máy 1 (Mặc định: ${DEFAULT_TARGET})
+  --godview <url>    Địa chỉ God-View SIEM Máy 3 để đồng bộ nút Reset 1-Chạm (vd: http://192.168.1.30:14000)
+  --db <path>        Đường dẫn SQLite khi chạy chế độ Offline Fallback
+  --verify           Tự động kiểm tra lại trạng thái sạch sau khi reset (health, blocklist=0, cart=2)
+  -h, --help         Hiển thị hướng dẫn sử dụng
+`);
 }
 
 async function sendRequest(baseUrl, path, options = {}) {
@@ -62,18 +77,46 @@ async function sendRequest(baseUrl, path, options = {}) {
   return { ok: res.ok, status: res.status, data };
 }
 
-// Chế độ 1: Reset Online qua API
+// Chế độ 0: Đồng bộ Reset 1-Chạm thông qua Máy 3 (God-View SIEM Hub)
+async function resetViaGodView(godviewUrl) {
+  const start = performance.now();
+  console.log(`\n${C.yellow}→ Đang gọi nút Reset 1-Chạm đồng bộ trên Máy 3 (God-View) tại [${godviewUrl}]...${C.reset}`);
+  const res = await sendRequest(godviewUrl, '/api/lab/reset', {
+    method: 'POST',
+    body: JSON.stringify({}),
+    timeout: 6000,
+  });
+  const elapsedMs = Math.round(performance.now() - start);
+
+  if (res.ok && res.data?.success) {
+    const summary = res.data.reset_summary || {};
+    console.log(`\n${C.bgGreen}${C.white} ĐỒNG BỘ RESET 1-CHẠM QUA MÁY 3 (GOD-VIEW) THÀNH CÔNG ${C.reset}`);
+    console.log(`  • Thông báo:            ${C.green}${res.data.message}${C.reset}`);
+    console.log(`  • Thời gian tổng (LAN): ${C.bold}${elapsedMs}ms${C.reset} (SLA < 3000ms: ${elapsedMs < 3000 ? C.green + 'ĐẠT' : C.yellow + 'VƯỢT NGƯỠNG'}${C.reset})`);
+    console.log(`  • Target App đã reset:  ${summary.target_app_reset ? C.green + 'CÓ' : C.red + 'CHƯA'}${C.reset}`);
+    console.log(`  • Telemetry Buffer:     ${summary.telemetry_buffer_cleared ? C.green + 'ĐÃ XÓA SẠCH' : C.yellow + 'N/A'}${C.reset}`);
+    console.log(`  • 3 Lớp Khiên L1/L2/L3: ${summary.defense_shields_reset ? C.green + 'ĐÃ ĐƯA VỀ MẶC ĐỊNH' : C.yellow + 'N/A'}${C.reset}`);
+    return { ok: true, targetReset: Boolean(summary.target_app_reset), elapsedMs };
+  }
+  throw new Error(`God-View /api/lab/reset trả lỗi: HTTP ${res.status} - ${JSON.stringify(res.data)}`);
+}
+
+// Chế độ 1: Reset Online qua API trực tiếp trên Máy 1 (Target Server)
 async function resetOnline(targetUrl) {
+  const start = performance.now();
   console.log(`\n${C.yellow}→ Đang kết nối tới Target Server tại [${targetUrl}]...${C.reset}`);
   const res = await sendRequest(targetUrl, '/api/system/reset', {
     method: 'POST',
     body: JSON.stringify({}),
   });
+  const elapsedMs = Math.round(performance.now() - start);
 
   if (res.ok && res.data?.status === 'success') {
     const summary = res.data.reset_summary;
+    const blocklistReset = summary?.l7_blocklist_reset || {};
     console.log(`\n${C.bgGreen}${C.white} KHÔI PHỤC TRẠNG THÁI SẠCH THÀNH CÔNG (ONLINE) ${C.reset}`);
     console.log(`  • Thông báo: ${C.green}${res.data.message}${C.reset}`);
+    console.log(`  • Thời gian thực thi:   ${C.bold}${elapsedMs}ms${C.reset} (SLA < 3000ms: ${elapsedMs < 3000 ? C.green + 'ĐẠT' : C.yellow + 'CHẬM'}${C.reset})`);
     console.log(`  • Bảng cơ sở dữ liệu đã dọn: ${C.cyan}${summary?.database?.clearedTables?.join(', ') || 'N/A'}${C.reset}`);
     console.log(`  • Số lượng dữ liệu mẫu được nạp lại:`);
     console.log(`    - Tài khoản người dùng: ${C.bold}${summary?.database?.users || 5}${C.reset}`);
@@ -82,16 +125,47 @@ async function resetOnline(targetUrl) {
     console.log(`    - Tài liệu kỹ thuật:    ${C.bold}${summary?.database?.documents || 5}${C.reset}`);
     console.log(`    - Giỏ hàng mẫu (Badge): ${C.bold}${summary?.database?.cart_items || 2}${C.reset}`);
     console.log(`  • Bộ đếm Dynamic Rate Limiting: ${C.green}ĐÃ XÓA SẠCH TRÊN RAM${C.reset}`);
+    console.log(`  • L7 IP Blocklist & Trackers:   ${summary?.l7_blocklist_cleared ? C.green + `ĐÃ DỌN (${blocklistReset.cleared_ips ?? 0} IP, ${blocklistReset.cleared_trackers ?? 0} tracker)` : C.yellow + 'N/A'}${C.reset}`);
     console.log(`  • Cấu hình Khiên L3:`);
     console.log(`    - Master Shield:        ${summary?.defense_flags_reset?.l3_master ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
     console.log(`    - Anti-SQLi:            ${summary?.defense_flags_reset?.anti_sqli ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
     console.log(`    - Rate Limit:           ${summary?.defense_flags_reset?.rate_limit ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
     console.log(`    - Input Sanitization:   ${summary?.defense_flags_reset?.input_sanitization ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
+    if (typeof summary?.defense_flags_reset?.auto_block === 'boolean') {
+      console.log(`    - L7 Auto-Block:        ${summary.defense_flags_reset.auto_block ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
+    }
     console.log(`  • Thời điểm: ${C.dim}${res.data.timestamp}${C.reset}\n`);
     return true;
   } else {
     throw new Error(`API trả về lỗi: HTTP ${res.status} - ${JSON.stringify(res.data)}`);
   }
+}
+
+async function verifyCleanState(targetUrl) {
+  console.log(`${C.yellow}→ Đang xác minh trạng thái sạch sau reset trên [${targetUrl}]...${C.reset}`);
+  const [health, blocklist, cart, products] = await Promise.all([
+    sendRequest(targetUrl, '/api/system/health'),
+    sendRequest(targetUrl, '/api/defense/blocklist'),
+    sendRequest(targetUrl, '/api/cart'),
+    sendRequest(targetUrl, '/api/products'),
+  ]);
+
+  const checks = [
+    { name: 'Health online', ok: health.ok && health.data?.status === 'online' },
+    { name: 'L7 IP Blocklist empty (0)', ok: blocklist.ok && blocklist.data?.total_blocked === 0 },
+    { name: 'Default cart re-seeded (2 items)', ok: cart.ok && cart.data?.data?.total_items === 2 },
+    { name: 'ElectroShop products seeded (>= 6)', ok: products.ok && (products.data?.data?.length || 0) >= 6 },
+  ];
+
+  let allOk = true;
+  for (const c of checks) {
+    console.log(`  ${c.ok ? C.green + '✔' : C.red + '✖'}${C.reset} ${c.name}`);
+    if (!c.ok) allOk = false;
+  }
+  if (!allOk) {
+    throw new Error('Xác minh trạng thái sạch thất bại trên một số tiêu chí.');
+  }
+  console.log(`${C.green}✔ Xác minh trạng thái sạch hoàn tất 100%.${C.reset}\n`);
 }
 
 // Chế độ 2: Reset Offline trực tiếp trên SQLite file
@@ -171,22 +245,59 @@ async function main() {
   banner();
 
   const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    printUsage();
+    return;
+  }
+
   let target = DEFAULT_TARGET;
+  let godview = DEFAULT_GODVIEW;
+  const shouldVerify = args.includes('--verify');
 
   const targetIdx = args.indexOf('--target');
   if (targetIdx !== -1 && args[targetIdx + 1]) {
     target = args[targetIdx + 1];
   }
 
-  // Thử Reset Online trước
+  const godviewIdx = args.indexOf('--godview');
+  if (godviewIdx !== -1 && args[godviewIdx + 1]) {
+    godview = args[godviewIdx + 1];
+  }
+
+  let activeTarget = target;
+
+  // Nếu có truyền --godview (Máy 3), ưu tiên đồng bộ qua nút Reset 1-Chạm của God-View trước
+  if (godview) {
+    try {
+      const gvRes = await resetViaGodView(godview);
+      if (gvRes.targetReset) {
+        if (shouldVerify) {
+          await verifyCleanState(activeTarget);
+        }
+        return;
+      }
+      console.log(`  ${C.yellow}⚠ God-View chưa reset được trực tiếp Target App. Đang reset trực tiếp tới [${target}]...${C.reset}`);
+    } catch (gvErr) {
+      console.log(`  ${C.yellow}⚠ Không thể gọi Reset 1-Chạm trên God-View (${gvErr.message}). Chuyển sang reset trực tiếp Target App...${C.reset}`);
+    }
+  }
+
+  // Thử Reset Online trực tiếp trên Target Server (Máy 1)
   try {
     await resetOnline(target);
+    if (shouldVerify) {
+      await verifyCleanState(activeTarget);
+    }
     return;
   } catch (onlineErr) {
     console.log(`  ${C.yellow}⚠ Không thể reset qua HTTP tại ${target} (${onlineErr.message}).${C.reset}`);
     console.log(`    Đang thử cổng fallback http://localhost:8000 ...`);
     try {
-      await resetOnline('http://localhost:8000');
+      activeTarget = 'http://localhost:8000';
+      await resetOnline(activeTarget);
+      if (shouldVerify) {
+        await verifyCleanState(activeTarget);
+      }
       return;
     } catch {
       console.log(`  ${C.dim}→ Cả 2 cổng HTTP đều chưa chạy. Chuyển sang Reset SQLite trực tiếp...${C.reset}`);
