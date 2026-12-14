@@ -1,5 +1,7 @@
 # Vận hành phần mạng và hệ điều hành TV2 trên ba máy
 
+> **Chọn một chế độ cho mỗi phiên.** Tài liệu này dành cho mô phỏng S1–S6 và giám sát giới hạn theo IP. Nếu nhóm dùng [bộ dịch vụ LAN của PR #34](../runbooks/demo-three-machines-lan.md), hãy dừng bộ mô phỏng trước khi chuyển. Hai bộ cùng sử dụng cổng 18080 trên Máy 1 và 19090 trên Máy 2. Mỗi phiên chỉ chạy một bộ thu telemetry để tránh đếm trùng. Tùy chọn `--lan` dùng từ Máy 3 cho bộ mô phỏng. Tùy chọn `--native-lan` của #34 vẫn giữ nguyên phạm vi trên Máy 1.
+
 Dùng LAN lab riêng có ba IPv4 cùng subnet. Ví dụ dưới đây dùng Máy 1 `192.168.88.10`, Máy 2 `192.168.88.20`, Máy 3 `192.168.88.30`. Thay cả ba địa chỉ theo LAN được cấp. Chạy lệnh từ thư mục gốc dự án. Không dùng mạng công cộng. API TV1 hiện không ký lệnh. Agent chỉ nhận kết nối từ IP Máy 3, giới hạn IP có thể chặn ở Máy 2 và kiểm tra whitelist trước khi chặn. Giới hạn IP không xác thực được danh tính người điều khiển God-View.
 
 ## Tự kiểm tra trên một máy Linux trước buổi ghép máy
