@@ -151,13 +151,22 @@ export class DefenseController {
     },
   })
   blockIp(
-    @Body() body: { ip?: string; reason?: string; duration_ms?: number | null },
+    @Body()
+    body: {
+      ip?: string;
+      mode?: 'AUTO' | 'MANUAL';
+      rule_id?: string;
+      reason?: string;
+      duration_ms?: number | null;
+    },
   ) {
     if (!body?.ip || !String(body.ip).trim()) {
       throw new BadRequestException('Vui lòng cung cấp địa chỉ IP cần chặn');
     }
+    const mode = body.mode === 'AUTO' ? 'AUTO' : 'MANUAL';
     const entry = this.ipBlocklistService.blockIp(body.ip, {
-      mode: 'MANUAL',
+      mode,
+      ruleId: body.rule_id,
       reason: body.reason || 'Manual IP ban via Defense API',
       durationMs: body.duration_ms ?? null,
     });

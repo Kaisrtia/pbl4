@@ -234,6 +234,8 @@ export class TargetDefense {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ip: normIp,
+            mode: params.source === 'AUTO_RULE' ? 'AUTO' : 'MANUAL',
+            rule_id: entry.rule_id ?? undefined,
             reason: `[${params.source}] ${entry.reason}`,
             duration_ms: params.duration_ms ?? null,
           }),
@@ -376,11 +378,106 @@ export class TargetDefense {
   }
 
   /**
+   * Đồng bộ ngược một IP đã bị Target App (L3) tự động/thủ công chặn về Active IP Blocklist của God-View
+   * để quản trị viên luôn nhìn thấy và có thể bấm UNBLOCK trực tiếp trên SIEM.
+   */
+  syncBlockedIpFromTarget(params: {
+    ip: string;
+    reason?: string;
+    rule_id?: string | null;
+    mode?: string;
+    blocked_at?: string;
+    expires_at?: string | null;
+    violation_count?: number;
+  }): { changed: boolean; entry: IpBlockEntry | null } {
+    const normIp = normalizeIpKey(params.ip);
+    if (!isValidIpv4OrHost(normIp)) {
+      return { changed: false, entry: null };
+    }
+    const existing = this.blocklist.get(normIp);
+    const source: IpBlockActionSource =
+      String(params.mode || '').toUpperCase() === 'MANUAL' ? 'MANUAL_ADMIN' : 'AUTO_RULE';
+    const nextReason =
+      (params.reason && params.reason.trim()) ||
+      existing?.reason ||
+      'Auto-blocked by Target Server L3 Application Defense';
+    const nextRuleId = params.rule_id ?? existing?.rule_id ?? null;
+    const nowIso = new Date().toISOString();
+
+    const entry: IpBlockEntry = {
+      ip: normIp,
+      reason: nextReason,
+      rule_id: nextRuleId,
+      source: existing?.source || source,
+      enforcement: existing?.enforcement || 'L3_APP_BAN',
+      blocked_at: existing?.blocked_at || params.blocked_at || nowIso,
+      expires_at: params.expires_at ?? existing?.expires_at ?? null,
+      active: true,
+      hit_count: Math.max((existing?.hit_count || 0) + 1, params.violation_count || 1),
+    };
+
+    const changed =
+      !existing ||
+      existing.reason !== entry.reason ||
+      existing.rule_id !== entry.rule_id ||
+      existing.expires_at !== entry.expires_at ||
+      existing.hit_count !== entry.hit_count;
+
+    this.blocklist.set(normIp, entry);
+    if (changed) {
+      this.autoMitigationUpdatedAt = nowIso;
+    }
+    return { changed, entry: { ...entry } };
+  }
+
+  /**
+   * Kéo danh sách IP đang bị chặn từ Target App (GET /api/defense/blocklist) để hợp nhất vào God-View
+   */
+  async syncBlocklistFromTarget(): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.targetUrl}/api/defense/blocklist`, {
+        signal: AbortSignal.timeout(1200),
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as {
+        blocked_ips?: Array<{
+          ip?: string;
+          mode?: string;
+          reason?: string;
+          rule_id?: string;
+          blocked_at?: string;
+          expires_at?: string | null;
+          violation_count?: number;
+        }>;
+      };
+      if (!Array.isArray(data.blocked_ips)) return false;
+
+      let anyChanged = false;
+      for (const item of data.blocked_ips) {
+        if (!item?.ip) continue;
+        const result = this.syncBlockedIpFromTarget({
+          ip: item.ip,
+          mode: item.mode,
+          reason: item.reason,
+          rule_id: item.rule_id ?? null,
+          blocked_at: item.blocked_at,
+          expires_at: item.expires_at ?? null,
+          violation_count: item.violation_count,
+        });
+        if (result.changed) anyChanged = true;
+      }
+      return anyChanged;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * F3-T1: Phản ứng Tự động (Auto-Mitigation) khi Detection Rules Engine phát hiện vi phạm ngưỡng
    */
   async handleRuleHitAutoMitigation(
     hit: DetectionRuleHitEvent,
-    rule?: DetectionRuleDefinition,
+    _rule?: DetectionRuleDefinition,
   ): Promise<AutoMitigationTriggerOutcome> {
     if (!this.autoMitigationEnabled) {
       return { triggered: false, blocked_ip: null, shield_enabled: null, entry: null };
@@ -408,15 +505,12 @@ export class TargetDefense {
       }
     }
 
-    // 2) Tự động chặn IP nguồn nếu Auto-Block IP đang bật & IP không thuộc Monitor Whitelist
-    const shouldBlock =
-      this.autoBlockIpEnabled &&
-      (!rule || rule.default_action !== 'ALERT_ONLY' || hit.severity === 'CRITICAL');
+    // 2) Tự động chặn IP nguồn khi Auto-Block IP đang bật (áp dụng cho mọi rule tấn công hợp lệ, kể cả S1 SSH Chain)
+    const shouldBlock = this.autoBlockIpEnabled;
 
     if (shouldBlock && isValidIpv4OrHost(hit.src_ip) && !this.isWhitelisted(hit.src_ip)) {
       try {
-        const enforcement: IpBlockEnforcementLayer =
-          hit.defense_layer === 'L3_APP' ? 'BOTH' : 'BOTH';
+        const enforcement: IpBlockEnforcementLayer = 'BOTH';
         const res = await this.blockIp({
           ip: hit.src_ip,
           reason: `Auto-blocked on ${hit.rule_id} (${hit.rule_name}: observed=${hit.observed_value})`,

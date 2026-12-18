@@ -165,10 +165,11 @@ export class TelemetryInterceptor implements NestInterceptor {
       process.env.TELEMETRY_INCLUDE_CLIENT_BOT === 'true' ||
       envConfig.telemetryIncludeClientBot;
 
-    // Bỏ qua các request hệ thống chạy nền (healthcheck, God-View defense status sync, hoặc ClientBot khi không bật cờ hiển thị)
+    // Bỏ qua các request điều khiển nội bộ (healthcheck, reset, cấu hình khiên/blocklist từ Monitor, hoặc ClientBot khi không bật cờ hiển thị)
     if (
       endpoint.startsWith('/api/system/health') ||
-      (method === 'GET' && endpoint.startsWith('/api/defense/status')) ||
+      endpoint.startsWith('/api/system/reset') ||
+      endpoint.startsWith('/api/defense') ||
       (!includeClientBot && userAgent.includes('PBL4-ClientBot'))
     ) {
       return;
