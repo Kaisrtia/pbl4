@@ -1861,6 +1861,7 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
 .method-GET { background: #E8EEFC; color: #0B3AA8; }
 .method-POST { background: #D8F5E8; color: #065F46; }
 .method-DELETE { background: #FEE2E2; color: #991B1B; }
+.method-S1, .method-S2, .method-S3, .method-S4, .method-S5, .method-S6 { background: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5; }
 .method-PUT, .method-PATCH, .method-ARP, .method-TCP { background: #FEF3C7; color: #92400E; }
 
 .status-badge {

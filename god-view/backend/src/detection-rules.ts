@@ -108,9 +108,9 @@ export function createDefaultDetectionRules(): DetectionRuleDefinition[] {
       threshold_label: 'SSH attempt from attacker >= 1',
       threshold_value: 1,
       window_sec: 10,
-      severity: 'MEDIUM',
+      severity: 'HIGH',
       enabled: true,
-      default_action: 'ALERT_ONLY',
+      default_action: 'AUTO_BLOCK_IP',
     },
 
     // --- LAYER 2: OS & KERNEL ---
@@ -950,5 +950,110 @@ export class DetectionRulesEngine {
         execution_mode: event.execution_mode,
       },
     });
+  }
+
+  /**
+   * 5) Ghi nhận sự kiện thực thi từ Attacker Controller (S1–S6) vào Live Packet Inspector
+   * để hiển thị đầy đủ log gói tin tấn công ngay cả khi không chạy PCAP sniffer ngoài (Docker mode).
+   */
+  recordAttackEventPacket(
+    event: AttackEvent,
+    defenseState: ThreeLayerDefenseState,
+    ruleHit: DetectionRuleHitEvent | null,
+  ): CapturedPacketEvent | null {
+    const p = (event.payload || {}) as Record<string, unknown>;
+    const step = String(p.state || p.type || event.event_type || '').toUpperCase();
+    const relevantSteps = new Set([
+      'STARTING',
+      'RUNNING',
+      'PROGRESS',
+      'RESULT',
+      'COMPLETED',
+      'FAILED',
+      'STOPPED',
+    ]);
+    if (!relevantSteps.has(step)) return null;
+
+    const scenarioMeta: Record<
+      AttackEvent['scenario'],
+      {
+        protocol: PacketProtocol;
+        osi_layer: OsiLayerNumber;
+        dst_port: number | null;
+        tcp_flags?: string[];
+        arp_opcode?: 'REQUEST' | 'REPLY';
+        rule_id: string;
+        defense_layer: DefenseLayerCode;
+      }
+    > = {
+      S1: { protocol: 'SSH', osi_layer: 7, dst_port: 22, rule_id: 'L1-SSH-001', defense_layer: 'L1_NETWORK' },
+      S2: { protocol: 'TCP', osi_layer: 4, dst_port: 8000, tcp_flags: ['SYN'], rule_id: 'L1-SYN-001', defense_layer: 'L1_NETWORK' },
+      S3: { protocol: 'SSH', osi_layer: 4, dst_port: 22, rule_id: 'L2-FD-001', defense_layer: 'L2_OS' },
+      S4: { protocol: 'HTTP', osi_layer: 7, dst_port: 9001, rule_id: 'L7-EXFIL-001', defense_layer: 'L3_APP' },
+      S5: { protocol: 'ARP', osi_layer: 2, dst_port: null, arp_opcode: 'REPLY', rule_id: 'L1-ARP-001', defense_layer: 'L1_NETWORK' },
+      S6: { protocol: 'TCP', osi_layer: 4, dst_port: 8000, tcp_flags: ['RST'], rule_id: 'L1-RST-001', defense_layer: 'L1_NETWORK' },
+    };
+
+    const meta = scenarioMeta[event.scenario];
+    const resultObj =
+      typeof p.result === 'object' && p.result !== null ? (p.result as Record<string, unknown>) : {};
+    const outcomeBlocked = resultObj.outcome === 'BLOCKED';
+    const shieldBlocked =
+      outcomeBlocked ||
+      ruleHit?.mitigation_applied === 'AUTO_BLOCKED' ||
+      ruleHit?.mitigation_applied === 'SHIELD_BLOCKED' ||
+      (meta.defense_layer === 'L1_NETWORK' && defenseState.l1_network) ||
+      (meta.defense_layer === 'L2_OS' && defenseState.l2_os) ||
+      (meta.defense_layer === 'L3_APP' && Boolean(defenseState.l3_app));
+
+    const verdict: PacketVerdict = shieldBlocked ? 'DROPPED' : 'FLAGGED';
+    const summaryText =
+      typeof resultObj.summary === 'string'
+        ? resultObj.summary
+        : typeof p.stage === 'string'
+          ? `${event.scenario} · ${p.stage} (${step})`
+          : `Attacker ${event.scenario} · ${step} (run ${event.run_id.slice(0, 8)})`;
+
+    const packet: CapturedPacketEvent = {
+      schema_version: '2.0',
+      packet_id: `atk-${event.event_id}`,
+      timestamp: event.timestamp || new Date().toISOString(),
+      capture_node: 'attacker-event-stream',
+      iface: 'eth0',
+      osi_layer: meta.osi_layer,
+      protocol: meta.protocol,
+      src_ip: event.source_ip,
+      src_port: null,
+      dst_ip: event.target_ip,
+      dst_port: meta.dst_port,
+      length_bytes: Math.max(JSON.stringify(p).length, 64),
+      tcp_flags: meta.tcp_flags,
+      arp_opcode: meta.arp_opcode,
+      http_method: event.scenario,
+      http_path: `/attacker/${event.scenario.toLowerCase()}/${step.toLowerCase()}`,
+      payload_preview: summaryText.slice(0, 180),
+      verdict,
+      matched_rule_id: ruleHit?.rule_id || meta.rule_id,
+      blocked_by_layer: verdict === 'DROPPED' ? meta.defense_layer : null,
+      wireshark_filter: buildDefaultWiresharkFilter({
+        protocol: meta.protocol,
+        src_ip: event.source_ip,
+        dst_ip: event.target_ip,
+        dst_port: meta.dst_port,
+        tcp_flags: meta.tcp_flags,
+        arp_opcode: meta.arp_opcode,
+      }),
+      metadata: {
+        run_id: event.run_id,
+        scenario: event.scenario,
+        event_type: event.event_type,
+        step,
+        execution_mode: event.execution_mode,
+        outcome: resultObj.outcome ?? null,
+      },
+    };
+
+    this.recordPacket(packet, false);
+    return packet;
   }
 }

@@ -211,13 +211,17 @@ function initSocket() {
 
   // Nhận trạng thái ban đầu và lịch sử khi vừa tải trang
   state.socket.on('INITIAL_STATE', (data) => {
-    if (data.history && Array.isArray(data.history)) {
-      state.logs = data.history;
-      renderTable();
-      updateBufferCount();
-    }
     updateDefenseUI(data.defense_l3_state, data.defense_layers, data.current_state);
     state.attackEvents = data.attack_events || [];
+    const baseLogs = Array.isArray(data.history) ? [...data.history] : [];
+    const mappedAttackLogs = state.attackEvents
+      .map((ev) => attackEventToTelemetryLog(ev))
+      .filter(Boolean);
+    state.logs = [...baseLogs, ...mappedAttackLogs]
+      .sort((a, b) => Date.parse(a.timestamp || 0) - Date.parse(b.timestamp || 0))
+      .slice(-state.maxLogs);
+    renderTable();
+    updateBufferCount();
     renderAttackEvents();
     if (data.nodes) {
       applyNodesToTopology(data.nodes);
@@ -281,12 +285,10 @@ function initSocket() {
     schedulePerfFlush();
   });
 
-  // F3-T1: Nhận cập nhật công tắc Auto-Mitigation & bảng Active IP Blocklist
+  // F3-T1: Nhận cập nhật công tắc Auto-Mitigation & bảng Active IP Blocklist (cập nhật ngay cả khi tab đang ở nền)
   state.socket.on('AUTO_MITIGATION_UPDATE', (payload) => {
     if (payload && payload.auto_mitigation) {
-      state.autoMitigation = payload.auto_mitigation;
-      state.perf.dirtyAutoMitigation = true;
-      schedulePerfFlush();
+      updateAutoMitigationUI(payload.auto_mitigation);
     }
   });
 
@@ -329,6 +331,18 @@ function initSocket() {
     state.attackEvents = state.attackEvents.slice(-300);
     renderAttackEvents();
 
+    // Đưa sự kiện tấn công S1–S6 vào bảng PACKET FLOW để luôn thấy rõ log từ bên tấn công
+    const mappedLog = attackEventToTelemetryLog(event);
+    if (mappedLog && !state.logs.some(item => item.id && item.id === mappedLog.id)) {
+      state.logs.push(mappedLog);
+      if (state.logs.length > state.maxLogs) {
+        state.logs = state.logs.slice(-state.maxLogs);
+      }
+      appendTableRowBatch([mappedLog]);
+      updateBufferCount();
+      triggerWarningBanner(mappedLog);
+    }
+
     // Hiển thị hạt gói tin tấn công thật trên sơ đồ mạng từ sự kiện Attacker (S1..S6)
     const p = (event && event.payload) || {};
     if (p.state === 'RUNNING' || p.type === 'progress' || p.type === 'result') {
@@ -344,7 +358,7 @@ function initSocket() {
       spawnPacketParticles({
         is_suspicious: true,
         attack_tag: mappedTag,
-        status_code: p.result && p.result.outcome === 'BLOCKED' ? 403 : 200,
+        status_code: mappedLog ? mappedLog.status_code : (p.result && p.result.outcome === 'BLOCKED' ? 403 : 200),
         client_ip: event.source_ip || state.nodes.attacker || '--.--.--.--',
         endpoint: `[ATTACKER ${event.scenario}] ${p.stage || p.state || p.type || event.event_type}`,
       });
@@ -2613,8 +2627,75 @@ async function toggleDefense() {
   }
 }
 
+function attackEventToTelemetryLog(event) {
+  if (!event || !event.scenario) return null;
+  const p = event.payload || {};
+  const step = String(p.state || p.type || event.event_type || '').toUpperCase();
+  const visibleSteps = new Set([
+    'STARTING',
+    'RUNNING',
+    'PROGRESS',
+    'RESULT',
+    'COMPLETED',
+    'FAILED',
+    'STOPPED',
+  ]);
+  if (!visibleSteps.has(step)) return null;
+
+  const scenarioTagMap = {
+    S1: 'COMMAND_INJECTION',
+    S2: 'SYN_FLOOD',
+    S3: 'FD_EXHAUSTION',
+    S4: 'PATH_TRAVERSAL',
+    S5: 'ARP_SPOOF',
+    S6: 'RST_INJECTION',
+  };
+  const tag = scenarioTagMap[event.scenario] || 'ATTACK';
+  const resultObj = p.result && typeof p.result === 'object' ? p.result : {};
+  const srcIp = event.source_ip || state.nodes.attacker || '172.30.44.66';
+  const isIpBlocked = Array.isArray(state.autoMitigation?.active_blocklist) &&
+    state.autoMitigation.active_blocklist.some((b) => b.ip === srcIp);
+  const layers = state.defenseLayers || {};
+  const shieldActive =
+    (event.scenario === 'S1' && Boolean(layers.l1_network || layers.l2_os)) ||
+    (event.scenario === 'S2' && Boolean(layers.l1_network || layers.l2_os)) ||
+    (event.scenario === 'S3' && Boolean(layers.l2_os)) ||
+    (event.scenario === 'S4' && Boolean(layers.l3_app)) ||
+    ((event.scenario === 'S5' || event.scenario === 'S6') && Boolean(layers.l1_network));
+  const isBlocked = Boolean(resultObj.outcome === 'BLOCKED' || isIpBlocked || shieldActive);
+  const stageInfo = p.stage ? `${p.stage} (${step})` : step;
+
+  return {
+    id: `atk-${event.event_id}`,
+    timestamp: event.timestamp || new Date().toISOString(),
+    method: event.scenario,
+    endpoint: `[ATTACKER ${event.scenario}] ${stageInfo}`,
+    status_code: isBlocked ? 403 : step === 'FAILED' ? 500 : 200,
+    response_time: 0,
+    client_ip: srcIp,
+    server_ip: event.target_ip || state.nodes.target || '--',
+    attack_tag: tag,
+    is_suspicious: true,
+    defense_action: isBlocked ? 'blocked' : 'detected',
+    payload_summary: {
+      run_id: event.run_id,
+      step,
+      outcome: resultObj.outcome || null,
+      summary: resultObj.summary || `${event.scenario} ${stageInfo}`,
+    },
+    raw_attack_event: event,
+  };
+}
+
 function renderAttackEvents() {
   const container = document.getElementById('attack-events');
+  const countBadge = document.getElementById('attack-events-count-badge');
+  if (countBadge) {
+    const n = state.attackEvents.length;
+    countBadge.textContent = `${n} EVENT${n === 1 ? '' : 'S'} · CLICK TO EXPAND`;
+    countBadge.className = n > 0 ? 'badge badge-attack' : 'badge badge-shield inactive';
+  }
+  if (!container) return;
   container.replaceChildren();
   if (!state.attackEvents.length) {
     container.textContent = 'Chưa nhận sự kiện Attacker. Chạy kịch bản từ Attacker Lab để xem sự kiện.';

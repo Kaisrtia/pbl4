@@ -850,6 +850,45 @@ app.post('/api/telemetry', (req: Request, res: Response) => {
     attacker: config.nodes.attacker,
   });
 
+  // 2d. Đồng bộ ngược nếu Target App tự động chặn IP (L7 Auto-Block / L7 IP Ban)
+  const logMeta =
+    log.metadata && typeof log.metadata === 'object'
+      ? (log.metadata as Record<string, unknown>)
+      : null;
+  const targetAutoBlocked = Boolean(logMeta?.l7_auto_blocked || logMeta?.l7_ip_ban);
+  if (targetAutoBlocked && log.client_ip) {
+    const rawEntry =
+      logMeta?.l7_block_entry && typeof logMeta.l7_block_entry === 'object'
+        ? (logMeta.l7_block_entry as Record<string, unknown>)
+        : null;
+    const syncRes = defense.syncBlockedIpFromTarget({
+      ip: String(rawEntry?.ip || log.client_ip),
+      mode: String(rawEntry?.mode || logMeta?.block_mode || 'AUTO'),
+      reason: String(
+        rawEntry?.reason ||
+          logMeta?.reason ||
+          (l7Detection.rule_hit
+            ? `Auto-blocked by Target L3 (${l7Detection.rule_hit.rule_id})`
+            : 'Auto-blocked by Target Server L3 Application Defense'),
+      ),
+      rule_id:
+        (typeof rawEntry?.rule_id === 'string' && rawEntry.rule_id) ||
+        l7Detection.rule_hit?.rule_id ||
+        (typeof log.rule_id === 'string' ? log.rule_id : null),
+      blocked_at: typeof rawEntry?.blocked_at === 'string' ? rawEntry.blocked_at : undefined,
+      expires_at: typeof rawEntry?.expires_at === 'string' ? rawEntry.expires_at : null,
+      violation_count:
+        typeof rawEntry?.violation_count === 'number'
+          ? rawEntry.violation_count
+          : typeof logMeta?.l7_violation_count === 'number'
+            ? logMeta.l7_violation_count
+            : undefined,
+    });
+    if (syncRes.changed) {
+      broadcastAutoMitigation();
+    }
+  }
+
   // 3. Phát tán sự kiện thời gian thực qua WebSocket
   io.emit('GOD_VIEW_UPDATE', {
     log,
@@ -1551,6 +1590,17 @@ app.post('/api/events/attack', (req: Request, res: Response) => {
   }
 
   const atkRuleHit = detectionEngine.evaluateAttackEvent(event, defense.getLayersState());
+  const atkPacket = detectionEngine.recordAttackEventPacket(
+    event,
+    defense.getLayersState(),
+    atkRuleHit,
+  );
+  if (atkPacket) {
+    io.emit('PACKET_CAPTURE_UPDATE', {
+      packets: [atkPacket],
+      packet_stats: detectionEngine.getPacketStats(),
+    });
+  }
   if (atkRuleHit) {
     void processRuleHitsWithAutoMitigation([atkRuleHit]);
   }
@@ -1763,7 +1813,11 @@ app.post('/api/defense/auto-mitigation', async (req: Request, res: Response) => 
 /**
  * GET /api/defense/blocklist — Lấy bảng ACTIVE IP BLOCKLIST (phân biệt nguồn AUTO_RULE vs MANUAL_ADMIN)
  */
-app.get('/api/defense/blocklist', (_req: Request, res: Response) => {
+app.get('/api/defense/blocklist', async (_req: Request, res: Response) => {
+  const synced = await defense.syncBlocklistFromTarget();
+  if (synced) {
+    broadcastAutoMitigation();
+  }
   const autoState = defense.getAutoMitigationState();
   res.status(200).json({
     success: true,
@@ -1879,6 +1933,12 @@ function syncLanConfigToRuntimeState() {
 
   if (targetChanged) {
     void defense.read().then(broadcastDefense).catch(broadcastDefense);
+  void defense
+    .syncBlocklistFromTarget()
+    .then((changed) => {
+      if (changed) broadcastAutoMitigation();
+    })
+    .catch(() => {});
   }
 }
 
@@ -2036,6 +2096,12 @@ io.on('connection', (socket) => {
   });
 
   void defense.read().then(broadcastDefense).catch(broadcastDefense);
+  void defense
+    .syncBlocklistFromTarget()
+    .then((changed) => {
+      if (changed) broadcastAutoMitigation();
+    })
+    .catch(() => {});
 
   socket.on('disconnect', () => {
     console.log(`[Socket.io] Client ngắt kết nối: ${socket.id}`);

@@ -51,6 +51,11 @@ export class L7IpBlockGuard implements CanActivate {
       }
     }
 
+    const resolvedRuleId =
+      updated.rule_id && /^L[127]-[A-Z]+-\d+$/.test(updated.rule_id)
+        ? updated.rule_id
+        : 'L7-BRUTE-001';
+
     // Đẩy ngay telemetry về God-View vì NestJS Guard chạy trước Interceptor
     sendTelemetryPayload({
       timestamp: new Date().toISOString(),
@@ -63,21 +68,23 @@ export class L7IpBlockGuard implements CanActivate {
       payload_summary: {
         query: req?.query || {},
         user_agent: req?.headers?.['user-agent'],
-        rule_id: updated.rule_id || `L7-IPBAN-${updated.mode}`,
+        rule_id: resolvedRuleId,
         detected_patterns: [`l7_ip_ban_${updated.mode.toLowerCase()}`],
         offending_payload: `IP ${clientIp} blocked (${updated.reason})`,
       },
       is_suspicious: true,
       attack_tag: 'BRUTE_FORCE',
       defense_action: 'blocked',
-      rule_id: updated.rule_id || `L7-IPBAN-${updated.mode}`,
+      rule_id: resolvedRuleId,
       metadata: {
         layer: 'L7_APPLICATION',
         l7_ip_ban: true,
+        l7_auto_blocked: updated.mode === 'AUTO',
         block_mode: updated.mode,
         hits_blocked: updated.hits_blocked,
         reason: updated.reason,
         expires_at: updated.expires_at,
+        l7_block_entry: updated,
       },
     });
 
