@@ -8,8 +8,9 @@ from pathlib import Path
 import signal
 import sys
 import threading
+import time
 
-from host_agent import collect, publish
+from host_agent import PollSchedule, collect, publish
 
 
 APP_DIR = Path(__file__).resolve().parents[1] / "target-app/server"
@@ -67,7 +68,7 @@ def send_sample(host, port, previous):
     publish(sample, host, port)
     print(f"{sample['timestamp']} · {local_ip} → {host}:{port} · HTTP 200 · "
           f"Node trong target-app/server: {sample['metrics']['process_count']}", flush=True)
-    return counters
+    return counters, sample["metrics"]
 
 
 def main():
@@ -93,16 +94,21 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     counters = None
+    schedule = PollSchedule()
     while not stop.is_set():
+        started = time.monotonic()
         try:
-            counters = send_sample(host, port, counters)
+            counters, metrics = send_sample(host, port, counters)
         except MONITOR_ERRORS as exc:
             print(f"Chưa gửi được telemetry: {exc}", file=sys.stderr)
             if args.once:
                 return 1
-        if args.once:
-            return 0
-        stop.wait(5)
+            delay = 5
+        else:
+            if args.once:
+                return 0
+            delay = schedule.delay(metrics, started)
+        stop.wait(delay)
     return 0
 
 

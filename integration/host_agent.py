@@ -159,11 +159,34 @@ def publish(sample, host="godview", port=4000):
         connection.close()
 
 
+class PollSchedule:
+    """Follow short bursts without queuing overdue samples or retrying a failed hub rapidly."""
+
+    def __init__(self):
+        self.last_fds = None
+        self.fast_until = 0
+
+    def delay(self, metrics, started):
+        now = time.monotonic()
+        fds = metrics.get("open_fds")
+        limit = metrics.get("max_fds")
+        # These are sampling hints only, independent of the hub's alert rules.
+        increased = fds is not None and self.last_fds is not None and fds - self.last_fds >= 8
+        near_limit = fds is not None and limit and fds >= 0.8 * limit
+        self.last_fds = fds
+        if metrics.get("tcp_syn_recv", 0) or increased or near_limit:
+            self.fast_until = now + 3
+        period = 0.5 if now < self.fast_until else 2
+        return max(0.25, period - (now - started))
+
+
 def run(node, stop, latest):
     client_ip, target_ip = os.environ["CLIENT_IP"], os.environ["SERVER_IP"]
     peer_mac = os.environ.get("HOST_AGENT_PEER_MAC")
     previous = None
+    schedule = PollSchedule()
     while not stop.is_set():
+        started = time.monotonic()
         try:
             sample, previous = collect(node, client_ip, target_ip, peer_mac, previous)
             publish(sample)
@@ -177,7 +200,10 @@ def run(node, stop, latest):
                     temporary.unlink(missing_ok=True)
         except (OSError, ValueError, http.client.HTTPException, RuntimeError) as error:
             print(f"Host telemetry ({node}): {error}", file=sys.stderr, flush=True)
-        stop.wait(5)
+            delay = 5
+        else:
+            delay = schedule.delay(sample["metrics"], started)
+        stop.wait(delay)
 
 
 if __name__ == "__main__":
