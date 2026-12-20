@@ -47,6 +47,19 @@ export interface AutoMitigationTriggerOutcome {
   blocked_ip: string | null;
   shield_enabled: DefenseLayerId | null;
   entry: IpBlockEntry | null;
+  reaction_latency_ms: number | null;
+}
+
+export interface AutoMitigationMetrics {
+  last_reaction_ms: number | null;
+  avg_reaction_ms: number | null;
+  total_auto_actions: number;
+  auto_blocked_count: number;
+  manual_blocked_count: number;
+}
+
+export interface AutoMitigationStateWithMetrics extends AutoMitigationState {
+  metrics: AutoMitigationMetrics;
 }
 
 export interface ThreeMachineResetResult {
@@ -88,6 +101,9 @@ export class TargetDefense {
   private whitelistIps: Set<string> = new Set(['127.0.0.1', '::1']);
   private readonly blocklist = new Map<string, IpBlockEntry>();
   private autoMitigationUpdatedAt = new Date().toISOString();
+  private lastReactionMs: number | null = null;
+  private totalReactionMs = 0;
+  private totalAutoActions = 0;
 
   constructor(
     targetUrl: string,
@@ -115,6 +131,12 @@ export class TargetDefense {
     this.targetUrl = normalized;
     this.state = null;
     this.currentState = null;
+    // Gỡ các entry L3_APP_BAN đồng bộ từ Target cũ để tránh lệch trạng thái khi đổi máy Target
+    for (const [ip, entry] of this.blocklist.entries()) {
+      if (entry.enforcement === 'L3_APP_BAN') {
+        this.blocklist.delete(ip);
+      }
+    }
     return true;
   }
 
@@ -138,14 +160,52 @@ export class TargetDefense {
     return this.whitelistIps.has(norm) || norm === 'localhost';
   }
 
-  getAutoMitigationState(): AutoMitigationState {
+  /**
+   * Tự động gỡ bỏ các IP trong Blocklist đã quá hạn expires_at
+   */
+  pruneExpiredBlocklist(nowMs: number = Date.now()): string[] {
+    const removed: string[] = [];
+    for (const [ip, entry] of this.blocklist.entries()) {
+      if (entry.expires_at) {
+        const expMs = Date.parse(entry.expires_at);
+        if (Number.isFinite(expMs) && expMs <= nowMs) {
+          this.blocklist.delete(ip);
+          removed.push(ip);
+        }
+      }
+    }
+    if (removed.length > 0) {
+      this.autoMitigationUpdatedAt = new Date(nowMs).toISOString();
+    }
+    return removed;
+  }
+
+  getAutoMitigationState(): AutoMitigationStateWithMetrics {
+    this.pruneExpiredBlocklist();
+    const entries = [...this.blocklist.values()].map((item) => ({ ...item }));
+    let autoCount = 0;
+    let manualCount = 0;
+    for (const item of entries) {
+      if (item.source === 'AUTO_RULE') autoCount += 1;
+      else manualCount += 1;
+    }
     return {
       enabled: this.autoMitigationEnabled,
       auto_block_ip: this.autoBlockIpEnabled,
       auto_enable_shield: this.autoEnableShieldEnabled,
       whitelist_ips: [...this.whitelistIps],
-      active_blocklist: [...this.blocklist.values()].map((item) => ({ ...item })),
+      active_blocklist: entries,
       updated_at: this.autoMitigationUpdatedAt,
+      metrics: {
+        last_reaction_ms: this.lastReactionMs,
+        avg_reaction_ms:
+          this.totalAutoActions > 0
+            ? Math.round((this.totalReactionMs / this.totalAutoActions) * 10) / 10
+            : null,
+        total_auto_actions: this.totalAutoActions,
+        auto_blocked_count: autoCount,
+        manual_blocked_count: manualCount,
+      },
     };
   }
 
@@ -389,11 +449,22 @@ export class TargetDefense {
     blocked_at?: string;
     expires_at?: string | null;
     violation_count?: number;
+    is_poll_sync?: boolean;
   }): { changed: boolean; entry: IpBlockEntry | null } {
     const normIp = normalizeIpKey(params.ip);
     if (!isValidIpv4OrHost(normIp)) {
       return { changed: false, entry: null };
     }
+    // Bỏ qua nếu bản ghi từ Target đã hết hạn
+    if (params.expires_at) {
+      const expMs = Date.parse(params.expires_at);
+      if (Number.isFinite(expMs) && expMs <= Date.now()) {
+        const existed = this.blocklist.delete(normIp);
+        if (existed) this.autoMitigationUpdatedAt = new Date().toISOString();
+        return { changed: existed, entry: null };
+      }
+    }
+
     const existing = this.blocklist.get(normIp);
     const source: IpBlockActionSource =
       String(params.mode || '').toUpperCase() === 'MANUAL' ? 'MANUAL_ADMIN' : 'AUTO_RULE';
@@ -404,6 +475,11 @@ export class TargetDefense {
     const nextRuleId = params.rule_id ?? existing?.rule_id ?? null;
     const nowIso = new Date().toISOString();
 
+    // Khi đồng bộ thụ động (poll / GET), không cộng dồn hit_count giả
+    const nextHitCount = params.is_poll_sync
+      ? Math.max(existing?.hit_count || 0, params.violation_count || 1)
+      : Math.max((existing?.hit_count || 0) + 1, params.violation_count || 1);
+
     const entry: IpBlockEntry = {
       ip: normIp,
       reason: nextReason,
@@ -413,7 +489,7 @@ export class TargetDefense {
       blocked_at: existing?.blocked_at || params.blocked_at || nowIso,
       expires_at: params.expires_at ?? existing?.expires_at ?? null,
       active: true,
-      hit_count: Math.max((existing?.hit_count || 0) + 1, params.violation_count || 1),
+      hit_count: nextHitCount,
     };
 
     const changed =
@@ -431,14 +507,16 @@ export class TargetDefense {
   }
 
   /**
-   * Kéo danh sách IP đang bị chặn từ Target App (GET /api/defense/blocklist) để hợp nhất vào God-View
+   * Kéo danh sách IP đang bị chặn từ Target App (GET /api/defense/blocklist) để hợp nhất
+   * và tự gỡ bỏ các entry L3_APP_BAN đã hết hạn hoặc đã được unblock trực tiếp trên Target.
    */
   async syncBlocklistFromTarget(): Promise<boolean> {
+    let anyChanged = this.pruneExpiredBlocklist().length > 0;
     try {
       const res = await fetch(`${this.targetUrl}/api/defense/blocklist`, {
         signal: AbortSignal.timeout(1200),
       });
-      if (!res.ok) return false;
+      if (!res.ok) return anyChanged;
       const data = (await res.json()) as {
         blocked_ips?: Array<{
           ip?: string;
@@ -450,25 +528,41 @@ export class TargetDefense {
           violation_count?: number;
         }>;
       };
-      if (!Array.isArray(data.blocked_ips)) return false;
+      if (!Array.isArray(data.blocked_ips)) return anyChanged;
 
-      let anyChanged = false;
+      const remoteActiveIps = new Set<string>();
       for (const item of data.blocked_ips) {
         if (!item?.ip) continue;
+        const normIp = normalizeIpKey(item.ip);
+        if (!isValidIpv4OrHost(normIp)) continue;
         const result = this.syncBlockedIpFromTarget({
-          ip: item.ip,
+          ip: normIp,
           mode: item.mode,
           reason: item.reason,
           rule_id: item.rule_id ?? null,
           blocked_at: item.blocked_at,
           expires_at: item.expires_at ?? null,
           violation_count: item.violation_count,
+          is_poll_sync: true,
         });
+        if (result.entry) {
+          remoteActiveIps.add(normIp);
+        }
         if (result.changed) anyChanged = true;
       }
+
+      // Gỡ các IP có enforcement === 'L3_APP_BAN' (nguồn Target) không còn tồn tại trên Target App
+      for (const [ip, entry] of this.blocklist.entries()) {
+        if (entry.enforcement === 'L3_APP_BAN' && !remoteActiveIps.has(ip)) {
+          this.blocklist.delete(ip);
+          this.autoMitigationUpdatedAt = new Date().toISOString();
+          anyChanged = true;
+        }
+      }
+
       return anyChanged;
     } catch {
-      return false;
+      return anyChanged;
     }
   }
 
@@ -480,9 +574,16 @@ export class TargetDefense {
     _rule?: DetectionRuleDefinition,
   ): Promise<AutoMitigationTriggerOutcome> {
     if (!this.autoMitigationEnabled) {
-      return { triggered: false, blocked_ip: null, shield_enabled: null, entry: null };
+      return {
+        triggered: false,
+        blocked_ip: null,
+        shield_enabled: null,
+        entry: null,
+        reaction_latency_ms: null,
+      };
     }
 
+    const t0 = performance.now();
     let shieldEnabled: DefenseLayerId | null = null;
     let blockedIp: string | null = null;
     let entry: IpBlockEntry | null = null;
@@ -528,11 +629,22 @@ export class TargetDefense {
       hit.mitigation_applied = 'SHIELD_BLOCKED';
     }
 
+    const triggered = Boolean(blockedIp || shieldEnabled);
+    let reactionLatencyMs: number | null = null;
+    if (triggered) {
+      reactionLatencyMs = Math.max(1, Math.round((performance.now() - t0) * 10) / 10);
+      this.lastReactionMs = reactionLatencyMs;
+      this.totalReactionMs += reactionLatencyMs;
+      this.totalAutoActions += 1;
+      this.autoMitigationUpdatedAt = new Date().toISOString();
+    }
+
     return {
-      triggered: Boolean(blockedIp || shieldEnabled),
+      triggered,
       blocked_ip: blockedIp,
       shield_enabled: shieldEnabled,
       entry,
+      reaction_latency_ms: reactionLatencyMs,
     };
   }
 
@@ -597,6 +709,9 @@ export class TargetDefense {
     this.l1Network = false;
     this.l2Os = false;
     this.blocklist.clear();
+    this.lastReactionMs = null;
+    this.totalReactionMs = 0;
+    this.totalAutoActions = 0;
     this.autoMitigationUpdatedAt = new Date().toISOString();
 
     let targetReset = false;
@@ -606,12 +721,13 @@ export class TargetDefense {
     let attackerReset = false;
 
     const resetTargetPromise = (async () => {
+      let shouldFallbackToggle = false;
       try {
         const response = await fetch(`${this.targetUrl}/api/system/reset`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({}),
-          signal: AbortSignal.timeout(2200),
+          signal: AbortSignal.timeout(1400),
         });
         if (response.ok) {
           const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -643,17 +759,27 @@ export class TargetDefense {
             targetBlocklistCleared = true;
             return;
           }
+          // Server phản hồi HTTP 200 nhưng không có reset_summary chuẩn -> fallback gọi change(false)
+          shouldFallbackToggle = true;
+        } else {
+          // Server đang online nhưng endpoint /api/system/reset trả 404/500 -> fallback gọi change(false)
+          shouldFallbackToggle = true;
         }
       } catch {
-        // Fallback gọi change(false)
-      }
-
-      try {
-        await this.change(false);
-        targetReset = true;
-      } catch {
+        // Mạng timeout / Target offline -> không đợi thêm timeout thứ 2 để đảm bảo SLA Reset < 3s
         this.state = null;
         this.currentState = null;
+        return;
+      }
+
+      if (shouldFallbackToggle) {
+        try {
+          await this.change(false);
+          targetReset = true;
+        } catch {
+          this.state = null;
+          this.currentState = null;
+        }
       }
     })();
 
@@ -698,6 +824,20 @@ export class TargetDefense {
       resetAgentPromise,
       resetAttackerPromise,
     ]);
+
+    // Nếu công tắc Auto-Mitigation vẫn đang bật trên Monitor sau Reset Lab, đồng bộ lại cờ auto_block xuống Target
+    if (this.autoMitigationEnabled && this.autoBlockIpEnabled && targetReset) {
+      try {
+        await fetch(`${this.targetUrl}/api/defense/set`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ auto_block: true }),
+          signal: AbortSignal.timeout(600),
+        });
+      } catch {
+        // Best-effort sync
+      }
+    }
 
     return {
       target_reset: targetReset,

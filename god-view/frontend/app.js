@@ -5,6 +5,75 @@
  * ==============================================================================
  */
 
+// ==============================================================================
+// PHẠM VI DEMO CHỐT CHO HỘI ĐỒNG (3 CHÍNH + 3 BACKUP — ẨN HOÀN TOÀN DƯ THỪA TRÊN FE)
+// ==============================================================================
+const PRIMARY_RULE_IDS = new Set(['L1-SYN-001', 'L2-FD-001', 'L7-SQLI-001']);
+const BACKUP_RULE_IDS = new Set(['L1-ARP-001', 'L1-SSH-001', 'L7-DOS-001']);
+const VISIBLE_RULE_IDS = new Set([...PRIMARY_RULE_IDS, ...BACKUP_RULE_IDS]);
+const HIDDEN_ATTACK_TAGS = new Set([
+  'RST_INJECTION',
+  'PATH_TRAVERSAL',
+  'COMMAND_INJECTION',
+  'REVERSE_SHELL',
+  'BRUTE_FORCE',
+  'DATA_EXFILTRATION',
+  'FORK_BOMB',
+]);
+const HIDDEN_SCENARIOS = new Set(['S4', 'S6']);
+const DEMO_RULE_ORDER = [
+  'L1-SYN-001',
+  'L2-FD-001',
+  'L7-SQLI-001',
+  'L1-ARP-001',
+  'L1-SSH-001',
+  'L7-DOS-001',
+];
+
+function isVisibleRuleId(ruleId) {
+  if (!ruleId) return true;
+  return VISIBLE_RULE_IDS.has(ruleId);
+}
+
+function getDemoLayerForRule(rule) {
+  if (!rule) return 'L3_APP';
+  // S1 · Chuỗi SSH Lab (L1-SSH-001) thuộc nhóm BACKUP L2 OS trong kịch bản demo chốt
+  if (rule.rule_id === 'L1-SSH-001') return 'L2_OS';
+  return rule.defense_layer || 'L3_APP';
+}
+
+function isVisibleAttackTag(tag) {
+  if (!tag) return true;
+  return !HIDDEN_ATTACK_TAGS.has(String(tag).toUpperCase());
+}
+
+function isVisibleAttackEvent(event) {
+  if (!event || !event.scenario) return false;
+  return !HIDDEN_SCENARIOS.has(String(event.scenario).toUpperCase());
+}
+
+function isVisiblePacket(pkt) {
+  if (!pkt) return false;
+  if (pkt.matched_rule_id && !isVisibleRuleId(pkt.matched_rule_id)) return false;
+  const scenario = pkt.metadata && pkt.metadata.scenario;
+  if (scenario && HIDDEN_SCENARIOS.has(String(scenario).toUpperCase())) return false;
+  if (pkt.http_method && HIDDEN_SCENARIOS.has(String(pkt.http_method).toUpperCase())) return false;
+  return true;
+}
+
+function parseTimestampMs(ts) {
+  if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+  if (typeof ts === 'string' && ts) {
+    const parsed = Date.parse(ts);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function createEmptyAnalyticsTimeline(len = 30) {
+  return Array.from({ length: len }, () => ({ attack: 0, blocked: 0 }));
+}
+
 // State Management
 const state = {
   logs: [],
@@ -24,8 +93,10 @@ const state = {
   selectedLog: null,
   socket: null,
   rttLatency: null,
+  rttInterval: null,
   warningTimer: null,
   rstBannerTimer: null,
+  blocklistFeedbackTimer: null,
   synPeak: 0,
   nodes: {
     client: '--.--.--.--',
@@ -41,9 +112,14 @@ const state = {
   ruleHits: [],
   ruleStats: {
     total_hits: 0,
+    suppressed_hits: 0,
+    mitigated_hits: 0,
+    unmitigated_hits: 0,
     active_rules_count: 12,
     total_rules_count: 12,
     by_layer: { L1_NETWORK: 0, L2_OS: 0, L3_APP: 0 },
+    mitigated_by_layer: { L1_NETWORK: 0, L2_OS: 0, L3_APP: 0 },
+    unmitigated_by_layer: { L1_NETWORK: 0, L2_OS: 0, L3_APP: 0 },
     by_rule: {},
   },
   capturedPackets: [],
@@ -148,6 +224,19 @@ const state = {
     whitelist_ips: ['127.0.0.1'],
     active_blocklist: [],
     updated_at: null,
+    metrics: {
+      last_reaction_ms: null,
+      avg_reaction_ms: null,
+      total_auto_actions: 0,
+      auto_blocked_count: 0,
+      manual_blocked_count: 0,
+    },
+  },
+  // Dashboard Analytics Rolling 30s Traffic Timeline
+  analytics: {
+    timeline: createEmptyAnalyticsTimeline(30),
+    currentSecondAttack: 0,
+    currentSecondBlocked: 0,
   },
   // W6-T1 & F4-T1: rAF Event Batching & Throttling State (60 FPS dưới Continuous Attack Loop + Packet Sniffer)
   perf: {
@@ -161,7 +250,9 @@ const state = {
     dirtyRules: false,
     dirtyCatalog: false,
     dirtyAutoMitigation: false,
+    dirtyAnalytics: false,
     lastDetectionDomRender: 0,
+    detectionThrottleTimer: null,
     rafScheduled: false,
     packetsThisSecond: 0,
     coalescedBursts: 0,
@@ -185,6 +276,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initEventListeners();
   startReverseShellBeaconLoop();
   startFpsAndThroughputMonitor();
+  startAnalyticsTimelineTicker();
+  renderAnalyticsDashboard();
 });
 
 function initSocket() {
@@ -212,20 +305,28 @@ function initSocket() {
   // Nhận trạng thái ban đầu và lịch sử khi vừa tải trang
   state.socket.on('INITIAL_STATE', (data) => {
     updateDefenseUI(data.defense_l3_state, data.defense_layers, data.current_state);
-    state.attackEvents = data.attack_events || [];
-    const baseLogs = Array.isArray(data.history) ? [...data.history] : [];
+    // Cập nhật nodes & auto_mitigation TRƯỚC khi map attackEvents để trạng thái blocklist/shield khớp 100% sau F5
+    if (data.nodes) {
+      applyNodesToTopology(data.nodes);
+    }
+    if (data.auto_mitigation) {
+      updateAutoMitigationUI(data.auto_mitigation);
+    }
+    state.attackEvents = (Array.isArray(data.attack_events) ? data.attack_events : []).filter(
+      isVisibleAttackEvent,
+    );
+    const baseLogs = (Array.isArray(data.history) ? data.history : []).filter((l) =>
+      isVisibleAttackTag(l && l.attack_tag),
+    );
     const mappedAttackLogs = state.attackEvents
       .map((ev) => attackEventToTelemetryLog(ev))
       .filter(Boolean);
     state.logs = [...baseLogs, ...mappedAttackLogs]
-      .sort((a, b) => Date.parse(a.timestamp || 0) - Date.parse(b.timestamp || 0))
+      .sort((a, b) => parseTimestampMs(a.timestamp) - parseTimestampMs(b.timestamp))
       .slice(-state.maxLogs);
     renderTable();
     updateBufferCount();
     renderAttackEvents();
-    if (data.nodes) {
-      applyNodesToTopology(data.nodes);
-    }
     if (data.lan_config) {
       applyLanConfigUpdate({
         lan_config: data.lan_config,
@@ -245,15 +346,13 @@ function initSocket() {
     if (data.os_l7_state) {
       updateOsL7StateUI(data.os_l7_state);
     }
-    if (data.kill_chain) {
-      updateKillChainUI(data.kill_chain);
-    }
     if (data.detection_snapshot) {
       applyDetectionSnapshot(data.detection_snapshot);
     }
-    if (data.auto_mitigation) {
-      updateAutoMitigationUI(data.auto_mitigation);
+    if (data.kill_chain) {
+      updateKillChainUI(data.kill_chain);
     }
+    renderAnalyticsDashboard();
   });
 
   // Nhận cập nhật cấu hình động & Heartbeat 3 máy LAN thật (F1-T1)
@@ -327,11 +426,13 @@ function initSocket() {
   });
 
   state.socket.on('ATTACK_EVENT', (event) => {
+    // Ẩn hoàn toàn các kịch bản dư thừa (S4, S6) khỏi giao diện FE
+    if (!isVisibleAttackEvent(event)) return;
     if (!state.attackEvents.some(item => item.event_id === event.event_id)) state.attackEvents.push(event);
     state.attackEvents = state.attackEvents.slice(-300);
     renderAttackEvents();
 
-    // Đưa sự kiện tấn công S1–S6 vào bảng PACKET FLOW để luôn thấy rõ log từ bên tấn công
+    // Đưa sự kiện tấn công chốt (S2, S3, S5, S1) vào bảng PACKET FLOW
     const mappedLog = attackEventToTelemetryLog(event);
     if (mappedLog && !state.logs.some(item => item.id && item.id === mappedLog.id)) {
       state.logs.push(mappedLog);
@@ -341,18 +442,17 @@ function initSocket() {
       appendTableRowBatch([mappedLog]);
       updateBufferCount();
       triggerWarningBanner(mappedLog);
+      recordAnalyticsTrafficEvent(true, mappedLog.defense_action === 'blocked');
     }
 
-    // Hiển thị hạt gói tin tấn công thật trên sơ đồ mạng từ sự kiện Attacker (S1..S6)
+    // Hiển thị hạt gói tin tấn công thật trên sơ đồ mạng từ sự kiện Attacker (S2, S3, S5, S1)
     const p = (event && event.payload) || {};
     if (p.state === 'RUNNING' || p.type === 'progress' || p.type === 'result') {
       const scenarioTagMap = {
-        S1: 'COMMAND_INJECTION',
+        S1: 'SSH_CHAIN',
         S2: 'SYN_FLOOD',
         S3: 'FD_EXHAUSTION',
-        S4: 'PATH_TRAVERSAL',
         S5: 'ARP_SPOOF',
-        S6: 'RST_INJECTION',
       };
       const mappedTag = scenarioTagMap[event.scenario] || 'ATTACK';
       spawnPacketParticles({
@@ -379,16 +479,44 @@ function initSocket() {
     state.perf.pendingNetworkState = null;
     state.perf.pendingOsL7State = null;
     state.perf.pendingKillChain = null;
+    state.perf.pendingDefense = null;
+    state.perf.dirtyPackets = false;
+    state.perf.dirtyRules = false;
+    state.perf.dirtyCatalog = false;
+    state.perf.dirtyAutoMitigation = false;
+    state.perf.dirtyAnalytics = false;
+    if (state.perf.detectionThrottleTimer) {
+      clearTimeout(state.perf.detectionThrottleTimer);
+      state.perf.detectionThrottleTimer = null;
+    }
+    if (state.warningTimer) {
+      clearTimeout(state.warningTimer);
+      state.warningTimer = null;
+    }
+    if (state.rstBannerTimer) {
+      clearTimeout(state.rstBannerTimer);
+      state.rstBannerTimer = null;
+    }
+    const warnBanner = document.getElementById('warning-banner');
+    if (warnBanner) warnBanner.classList.add('hidden');
+    ['node-client', 'node-server', 'node-hacker'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove('compromised', 'mitm-active');
+    });
+    state.analytics.timeline = createEmptyAnalyticsTimeline(30);
+    state.analytics.currentSecondAttack = 0;
+    state.analytics.currentSecondBlocked = 0;
+
     if (payload && payload.metrics) updateMetricsUI(payload.metrics);
     if (payload && payload.network_state) updateNetworkStateUI(payload.network_state, payload.metrics);
     if (payload && payload.os_l7_state) updateOsL7StateUI(payload.os_l7_state);
-    if (payload && payload.kill_chain) updateKillChainUI(payload.kill_chain);
     if (payload && payload.defense_layers) {
       updateDefenseUI(payload.defense_l3_state, payload.defense_layers);
     }
     if (payload && payload.detection_snapshot) {
       applyDetectionSnapshot(payload.detection_snapshot);
     }
+    if (payload && payload.kill_chain) updateKillChainUI(payload.kill_chain);
     if (payload && payload.auto_mitigation) {
       updateAutoMitigationUI(payload.auto_mitigation);
     }
@@ -399,6 +527,7 @@ function initSocket() {
     renderTable();
     updateBufferCount();
     clearParticles();
+    renderAnalyticsDashboard();
   });
 
   // Xử lý đo độ trễ RTT
@@ -410,7 +539,11 @@ function initSocket() {
 }
 
 function startRttHeartbeat() {
-  setInterval(() => {
+  if (state.rttInterval) {
+    clearInterval(state.rttInterval);
+    state.rttInterval = null;
+  }
+  state.rttInterval = setInterval(() => {
     if (state.socket && state.socket.connected) {
       state.socket.emit('ping_rtt', { client_time: Date.now() });
     }
@@ -429,9 +562,22 @@ function enqueueTelemetryUpdate(payload) {
   if (!payload) return;
   const { log, metrics, network_state, os_l7_state, kill_chain, defense_l3_state, defense_layers } = payload;
 
-  if (log) {
+  if (log && isVisibleAttackTag(log.attack_tag)) {
     state.perf.incomingLogQueue.push(log);
+    // Giới hạn hàng đợi khi tab ở nền (rAF bị tạm dừng) để tránh phình RAM & treo UI khi quay lại tab
+    if (state.perf.incomingLogQueue.length > state.maxLogs) {
+      state.perf.incomingLogQueue = state.perf.incomingLogQueue.slice(-state.maxLogs);
+    }
     state.perf.packetsThisSecond += 1;
+    const isAttack = Boolean(log.is_suspicious || (log.attack_tag && log.attack_tag !== 'NORMAL'));
+    if (isAttack) {
+      const isBlocked =
+        log.defense_action === 'blocked' ||
+        log.defense_action === 'sanitized' ||
+        log.defense_action === 'rate_limited' ||
+        (log.status_code >= 400 && log.status_code < 500);
+      recordAnalyticsTrafficEvent(true, isBlocked);
+    }
   }
   if (metrics) state.perf.pendingMetrics = metrics;
   if (network_state) state.perf.pendingNetworkState = network_state;
@@ -489,6 +635,7 @@ function flushTelemetryQueue() {
   if (state.perf.dirtyPackets || state.perf.dirtyRules || state.perf.dirtyCatalog) {
     const nowPerf = performance.now();
     renderDetectionKpis();
+    state.perf.dirtyAnalytics = true;
     const activeWs = document.body.getAttribute('data-active-workspace');
     const isPacketsVisible = activeWs === 'packets' || activeWs === 'all';
     if (isPacketsVisible && nowPerf - state.perf.lastDetectionDomRender >= 120) {
@@ -506,10 +653,19 @@ function flushTelemetryQueue() {
         state.perf.dirtyCatalog = false;
         renderRulesCatalogTable();
       }
-    } else if (isPacketsVisible) {
-      // Lên lịch flush lại sau 120ms nếu vẫn còn dữ liệu đang đợi
-      setTimeout(() => schedulePerfFlush(), 125);
+    } else if (isPacketsVisible && !state.perf.detectionThrottleTimer) {
+      // Dùng 1 timer duy nhất thay vì tạo chồng nhiều setTimeout
+      state.perf.detectionThrottleTimer = setTimeout(() => {
+        state.perf.detectionThrottleTimer = null;
+        schedulePerfFlush();
+      }, 125);
     }
+  }
+
+  if (state.perf.dirtyAnalytics) {
+    state.perf.dirtyAnalytics = false;
+    renderAnalyticsDashboard();
+    updateKillChainUI(state.killChain);
   }
 
   // 2. Gom nhóm (Batching) toàn bộ bản tin HTTP/Attack log đến trong cùng frame
@@ -924,9 +1080,11 @@ function renderSynBarChart(history, currentVal) {
 
   const series = Array.isArray(history) && history.length > 0 ? history : Array(16).fill(0);
   const latest = typeof currentVal === 'number' ? currentVal : (series[series.length - 1] || 0);
+  const peakVal = Math.max(state.synPeak, latest, ...series.map((v) => (typeof v === 'number' ? v : 0)));
+  state.synPeak = peakVal;
 
   if (currentEl) currentEl.textContent = String(latest);
-  if (peakEl) peakEl.textContent = String(Math.max(state.synPeak, latest));
+  if (peakEl) peakEl.textContent = String(peakVal);
 
   if (latest >= 80) {
     badgeEl.className = 'badge badge-attack';
@@ -962,30 +1120,9 @@ function renderSynBarChart(history, currentVal) {
 }
 
 function renderRstMonitor(rst) {
-  if (!rst) return;
+  // Đã ẩn TCP RST (S6) khỏi FE theo phạm vi Demo chốt 3 Chính + 3 Backup
   const box = document.getElementById('rst-status-box');
-  const pill = document.getElementById('rst-state-pill');
-  const countEl = document.getElementById('rst-disrupted-count');
-  const seqEl = document.getElementById('rst-last-seq');
-  const timeEl = document.getElementById('rst-last-time');
-  const topBadge = document.getElementById('rst-badge-indicator');
-
-  if (countEl) countEl.textContent = String(rst.disrupted_sessions || 0);
-  if (seqEl) seqEl.textContent = rst.last_seq_num ? String(rst.last_seq_num) : '--';
-  if (timeEl) {
-    timeEl.textContent = rst.last_rst_at ? new Date(rst.last_rst_at).toTimeString().split(' ')[0] : '--:--:--';
-  }
-
-  if (rst.active && rst.disrupted_sessions > 0) {
-    box.classList.add('rst-alert');
-    pill.className = 'badge badge-attack';
-    pill.textContent = '⚡ RST INJECTED';
-  } else {
-    box.classList.remove('rst-alert');
-    pill.className = 'badge badge-normal';
-    pill.textContent = 'SESSION: INTACT';
-    topBadge.classList.add('hidden');
-  }
+  if (!rst || !box) return;
 }
 
 // ==========================================
@@ -1147,7 +1284,9 @@ function renderFdGauge(fdMetrics) {
   }
 
   if (filesListEl) {
-    const files = Array.isArray(fdMetrics.suspicious_files) ? fdMetrics.suspicious_files : [];
+    const files = (Array.isArray(fdMetrics.suspicious_files) ? fdMetrics.suspicious_files : []).filter(
+      (f) => !/\/etc\/passwd|\/proc\/self\/environ|reverse-shell/i.test(String(f)),
+    );
     if (files.length > 0) {
       filesListEl.textContent = files.join(' | ');
       filesListEl.style.color = '#DC2626';
@@ -1163,18 +1302,17 @@ function renderL7AlertsTable(alerts, counters) {
   const totalBadge = document.getElementById('l7-alert-total-badge');
   const card = document.getElementById('l7-alerts-card');
   const cntSqli = document.getElementById('cnt-sqli');
-  const cntBf = document.getElementById('cnt-bruteforce');
-  const cntCmd = document.getElementById('cnt-cmd');
-  const cntPath = document.getElementById('cnt-traversal');
+  const cntHeavyDos = document.getElementById('cnt-heavydos');
   if (!listEl) return;
 
   const c = counters || {};
   if (cntSqli) cntSqli.textContent = String(c.sqli_count || 0);
-  if (cntBf) cntBf.textContent = String(c.brute_force_count || 0);
-  if (cntCmd) cntCmd.textContent = String(c.cmd_injection_count || 0);
-  if (cntPath) cntPath.textContent = String(c.path_traversal_count || 0);
+  if (cntHeavyDos) cntHeavyDos.textContent = String(c.heavy_dos_count || 0);
 
-  const list = Array.isArray(alerts) ? alerts : [];
+  // Chỉ giữ lại cảnh báo L3 chốt trên FE: SQL_INJECTION (Chính) & HEAVY_DOS (Backup)
+  const list = (Array.isArray(alerts) ? alerts : []).filter(
+    (a) => a && (a.category === 'SQL_INJECTION' || a.category === 'HEAVY_DOS'),
+  );
   if (totalBadge) {
     totalBadge.textContent = `${list.length} alerts`;
     totalBadge.className = list.length > 0 ? 'badge badge-attack' : 'badge badge-normal';
@@ -1186,7 +1324,7 @@ function renderL7AlertsTable(alerts, counters) {
   if (list.length === 0) {
     listEl.innerHTML = `
       <div class="sniffer-empty">
-        Chưa phát hiện cảnh báo Tầng Ứng dụng (L7). Khi có đòn tấn công <strong>SQL Injection</strong>, <strong>Brute-force Login</strong>, <strong>OS Command Injection</strong> hoặc <strong>Path Traversal</strong>, chi tiết payload sẽ hiển thị tại đây.
+        Chưa phát hiện cảnh báo Tầng Ứng dụng (L7). Khi có đòn tấn công <strong>SQL Injection (Chính)</strong> hoặc <strong>Heavy CPU DoS [BACKUP]</strong>, chi tiết payload &amp; trạng thái chặn sẽ hiển thị tại đây.
       </div>
     `;
     return;
@@ -1283,7 +1421,7 @@ function resolveBlockingShieldLayer(tag) {
     return null;
   }
 
-  // 3. Tấn công Tài nguyên Hệ điều hành: FD Exhaustion (lsof) & Fork Bomb -> Chặn tại Vòng giữa L2 (ulimit / cgroups)
+  // 3. Tấn công Tài nguyên Hệ điều hành: FD Exhaustion (S3 Chính) & SSH Chain (S1 Backup) -> Chặn tại Vòng giữa L2
   if (tag === 'FD_EXHAUSTION' || tag === 'FORK_BOMB') {
     if (state.defenseL2Active) {
       return {
@@ -1291,6 +1429,26 @@ function resolveBlockingShieldLayer(tag) {
         radius: SHIELD_RADII.L2_OS,
         color: '#1D4ED8',
         label: '🛡️ CONTAINED [L2: ULIMIT / CGROUPS]',
+      };
+    }
+    return null;
+  }
+
+  if (tag === 'SSH_CHAIN') {
+    if (state.defenseL2Active) {
+      return {
+        layer: 'L2',
+        radius: SHIELD_RADII.L2_OS,
+        color: '#1D4ED8',
+        label: '🛡️ BLOCKED [L2: NOLOGIN / SSH POLICY]',
+      };
+    }
+    if (state.defenseL1Active) {
+      return {
+        layer: 'L1',
+        radius: SHIELD_RADII.L1_NETWORK,
+        color: '#1D4ED8',
+        label: '🛡️ DROPPED [L1: IPTABLES SSH]',
       };
     }
     return null;
@@ -1380,6 +1538,108 @@ function resolveBlockingShieldLayer(tag) {
   return null;
 }
 
+let bgCacheCanvas = null;
+let cachedTopologyLayout = null;
+
+function rebuildBlueprintBackgroundCache(w, h) {
+  if (!w || !h) return;
+  if (!bgCacheCanvas) {
+    bgCacheCanvas = document.createElement('canvas');
+  }
+  bgCacheCanvas.width = w;
+  bgCacheCanvas.height = h;
+  const bctx = bgCacheCanvas.getContext('2d');
+  if (!bctx) return;
+
+  bctx.fillStyle = '#FEFEFF';
+  bctx.fillRect(0, 0, w, h);
+
+  // 1. Lưới tọa độ vuông kỹ thuật mờ (Orthogonal Technical Grid #F1F5F9)
+  const sqStep = 20;
+  bctx.save();
+  bctx.beginPath();
+  bctx.strokeStyle = '#F1F5F9';
+  bctx.lineWidth = 1;
+  for (let x = 0; x <= w; x += sqStep) {
+    bctx.moveTo(x + 0.5, 0);
+    bctx.lineTo(x + 0.5, h);
+  }
+  for (let y = 0; y <= h; y += sqStep) {
+    bctx.moveTo(0, y + 0.5);
+    bctx.lineTo(w, y + 0.5);
+  }
+  bctx.stroke();
+
+  // 2. Lưới kim cương Isometric đặc trưng của Protocol Explorer (62.354 x 36, stroke #E4EAF5)
+  const isoW = 62.354;
+  const isoH = 36;
+  bctx.beginPath();
+  bctx.strokeStyle = '#E4EAF5';
+  bctx.lineWidth = 1;
+  const cols = Math.ceil(w / isoW) + 4;
+  const rows = Math.ceil(h / isoH) + 4;
+  for (let r = -2; r < rows; r++) {
+    for (let c = -2; c < cols; c++) {
+      const x0 = c * isoW;
+      const y0 = r * isoH;
+      bctx.moveTo(x0, y0);
+      bctx.lineTo(x0 + isoW, y0 + isoH);
+      bctx.moveTo(x0 + isoW, y0);
+      bctx.lineTo(x0, y0 + isoH);
+    }
+  }
+  bctx.stroke();
+
+  // 3. Hiệu ứng Radial Vignette mờ dần ở rìa vùng vẽ
+  const grad = bctx.createRadialGradient(
+    w * 0.5,
+    h * 0.5,
+    Math.min(w, h) * 0.22,
+    w * 0.5,
+    h * 0.5,
+    Math.max(w, h) * 0.72,
+  );
+  grad.addColorStop(0, 'rgba(254, 254, 255, 0)');
+  grad.addColorStop(0.65, 'rgba(254, 254, 255, 0.25)');
+  grad.addColorStop(1, 'rgba(254, 254, 255, 0.85)');
+  bctx.fillStyle = grad;
+  bctx.fillRect(0, 0, w, h);
+  bctx.restore();
+}
+
+function refreshTopologyLayoutCache() {
+  const clientNode = document.getElementById('node-client');
+  const serverNode = document.getElementById('node-server');
+  const hackerNode = document.getElementById('node-hacker');
+  const wrapper = document.getElementById('canvas-wrapper');
+  if (!clientNode || !serverNode || !hackerNode || !wrapper) return null;
+
+  const wrapRect = wrapper.getBoundingClientRect();
+  if (wrapRect.width === 0 || wrapRect.height === 0) {
+    cachedTopologyLayout = null;
+    return null;
+  }
+  const cR = clientNode.getBoundingClientRect();
+  const sR = serverNode.getBoundingClientRect();
+  const hR = hackerNode.getBoundingClientRect();
+  cachedTopologyLayout = {
+    clientPos: {
+      x: cR.left - wrapRect.left + cR.width / 2,
+      y: cR.top - wrapRect.top + cR.height / 2,
+    },
+    serverPos: {
+      x: sR.left - wrapRect.left + sR.width / 2,
+      y: sR.top - wrapRect.top + sR.height / 2,
+    },
+    hackerPos: {
+      x: hR.left - wrapRect.left + hR.width / 2,
+      y: hR.top - wrapRect.top + hR.height / 2,
+    },
+    wallX: sR.left - wrapRect.left - 18,
+  };
+  return cachedTopologyLayout;
+}
+
 function initCanvas() {
   canvas = document.getElementById('topology-canvas');
   ctx = canvas.getContext('2d');
@@ -1393,8 +1653,17 @@ function initCanvas() {
 
 function resizeCanvas() {
   const wrapper = document.getElementById('canvas-wrapper');
-  canvas.width = wrapper.clientWidth;
-  canvas.height = wrapper.clientHeight;
+  if (!wrapper || !canvas) return;
+  const nextW = wrapper.clientWidth;
+  const nextH = wrapper.clientHeight;
+  canvas.width = nextW;
+  canvas.height = nextH;
+  if (nextW > 0 && nextH > 0) {
+    rebuildBlueprintBackgroundCache(nextW, nextH);
+    refreshTopologyLayoutCache();
+  } else {
+    cachedTopologyLayout = null;
+  }
 }
 
 function clearParticles() {
@@ -1407,30 +1676,14 @@ function clearParticles() {
  * Tạo hạt di chuyển dựa trên bản tin Telemetry
  */
 function spawnPacketParticles(log) {
+  // Không tạo hạt khi tab ẩn hoặc Canvas Topology đang thu gọn (width/height = 0)
+  if (document.hidden || !canvas || canvas.width === 0 || canvas.height === 0) return;
+  const layout = cachedTopologyLayout || refreshTopologyLayoutCache();
+  if (!layout) return;
+
   const isAttack = Boolean(log.is_suspicious || (log.attack_tag && log.attack_tag !== 'NORMAL'));
-  const clientNode = document.getElementById('node-client');
-  const serverNode = document.getElementById('node-server');
   const hackerNode = document.getElementById('node-hacker');
-  const wrapper = document.getElementById('canvas-wrapper');
-
-  const wrapRect = wrapper.getBoundingClientRect();
-  const clientRect = clientNode.getBoundingClientRect();
-  const serverRect = serverNode.getBoundingClientRect();
-  const hackerRect = hackerNode.getBoundingClientRect();
-
-  // Tọa độ tâm các Node
-  const clientPos = {
-    x: clientRect.left - wrapRect.left + clientRect.width / 2,
-    y: clientRect.top - wrapRect.top + clientRect.height / 2,
-  };
-  const serverPos = {
-    x: serverRect.left - wrapRect.left + serverRect.width / 2,
-    y: serverRect.top - wrapRect.top + serverRect.height / 2,
-  };
-  const hackerPos = {
-    x: hackerRect.left - wrapRect.left + hackerRect.width / 2,
-    y: hackerRect.top - wrapRect.top + hackerRect.height / 2,
-  };
+  const { clientPos, serverPos, hackerPos } = layout;
 
   if (log.attack_tag === 'ARP_SPOOF') {
     // Hacker phát gói ARP Reply giả mạo sang cả Client và Server
@@ -1487,59 +1740,9 @@ function spawnPacketParticles(log) {
     return;
   }
 
+  if (!isVisibleAttackTag(log.attack_tag)) return;
+
   if (log.attack_tag === 'RST_INJECTION') {
-    // Nếu Khiên Mạng L1 tắt -> gói TCP RST đánh sập phiên Client-Server
-    if (!state.defenseL1Active) {
-      const rstBadge = document.getElementById('rst-badge-indicator');
-      const clientStatus = document.getElementById('client-status');
-      rstBadge.classList.remove('hidden');
-      clientStatus.textContent = '⚡ CONN RESET (RST)';
-      clientNode.classList.add('compromised');
-      if (state.rstBannerTimer) clearTimeout(state.rstBannerTimer);
-      state.rstBannerTimer = setTimeout(() => {
-        rstBadge.classList.add('hidden');
-        clientStatus.textContent = 'IDLE';
-        clientNode.classList.remove('compromised');
-      }, 4000);
-
-      // Hủy các hạt xanh đang bay trên đường truyền Client <-> Server (hiệu ứng đứt phiên)
-      for (let i = particles.length - 1; i >= 0; i--) {
-        if (particles[i].type === 'NORMAL') {
-          spawnShieldDeflection(particles[i].x, particles[i].y, '#DC2626', '⚡ TCP RST! SESSION DROPPED');
-          particles.splice(i, 1);
-        }
-      }
-    }
-
-    const midX = (clientPos.x + serverPos.x) / 2;
-    const midY = (clientPos.y + serverPos.y) / 2;
-    const rstTargets = state.defenseL1Active ? [serverPos, clientPos] : [clientPos, serverPos, { x: midX, y: midY }];
-    for (const dst of rstTargets) {
-      for (let i = 0; i < 5; i++) {
-        particles.push({
-          x: hackerPos.x,
-          y: hackerPos.y,
-          targetX: dst.x,
-          targetY: dst.y,
-          startX: hackerPos.x,
-          startY: hackerPos.y,
-          progress: 0,
-          speed: 0.025 + Math.random() * 0.015,
-          type: 'RST_INJECTION',
-          color: '#EF4444',
-          size: 4 + Math.random() * 1.5,
-          tag: 'RST_INJECTION',
-          spread: (Math.random() - 0.5) * 18,
-        });
-      }
-    }
-    floatingLabels.push({
-      x: midX - 65,
-      y: midY,
-      text: state.defenseL1Active ? '🛡️ L1 IPTABLES: FORGED RST DROPPED' : '⚡ TCP RST [CONN RESET]',
-      alpha: 1,
-      color: state.defenseL1Active ? '#1D4ED8' : '#DC2626',
-    });
     return;
   }
 
@@ -1759,53 +1962,13 @@ function renderCanvasLoop() {
 function drawBlueprintCanvasBackground() {
   const w = canvas.width;
   const h = canvas.height;
-  ctx.fillStyle = '#FEFEFF';
-  ctx.fillRect(0, 0, w, h);
-
-  // 1. Lưới tọa độ vuông kỹ thuật mờ (Orthogonal Technical Grid #F1F5F9)
-  const sqStep = 20;
-  ctx.save();
-  ctx.beginPath();
-  ctx.strokeStyle = '#F1F5F9';
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= w; x += sqStep) {
-    ctx.moveTo(x + 0.5, 0);
-    ctx.lineTo(x + 0.5, h);
+  if (!w || !h) return;
+  if (!bgCacheCanvas || bgCacheCanvas.width !== w || bgCacheCanvas.height !== h) {
+    rebuildBlueprintBackgroundCache(w, h);
   }
-  for (let y = 0; y <= h; y += sqStep) {
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(w, y + 0.5);
+  if (bgCacheCanvas) {
+    ctx.drawImage(bgCacheCanvas, 0, 0);
   }
-  ctx.stroke();
-
-  // 2. Lưới kim cương Isometric đặc trưng của Protocol Explorer (62.354 x 36, stroke #E4EAF5)
-  const isoW = 62.354;
-  const isoH = 36;
-  ctx.beginPath();
-  ctx.strokeStyle = '#E4EAF5';
-  ctx.lineWidth = 1;
-  const cols = Math.ceil(w / isoW) + 4;
-  const rows = Math.ceil(h / isoH) + 4;
-  for (let r = -2; r < rows; r++) {
-    for (let c = -2; c < cols; c++) {
-      const x0 = c * isoW;
-      const y0 = r * isoH;
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x0 + isoW, y0 + isoH);
-      ctx.moveTo(x0 + isoW, y0);
-      ctx.lineTo(x0, y0 + isoH);
-    }
-  }
-  ctx.stroke();
-
-  // 3. Hiệu ứng Radial Vignette mờ dần ở rìa vùng vẽ như Protocol Explorer (#grid-vignette)
-  const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.22, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
-  grad.addColorStop(0, 'rgba(254, 254, 255, 0)');
-  grad.addColorStop(0.65, 'rgba(254, 254, 255, 0.25)');
-  grad.addColorStop(1, 'rgba(254, 254, 255, 0.85)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
 }
 
 function drawDirectionalLane(x1, y1, x2, y2, strokeColor = '#BCCAE6', lineDash = [6, 5], lineWidth = 2) {
@@ -1850,24 +2013,15 @@ function drawDirectionalLane(x1, y1, x2, y2, strokeColor = '#BCCAE6', lineDash =
 }
 
 function drawNetworkLinks() {
-  const clientNode = document.getElementById('node-client');
-  const serverNode = document.getElementById('node-server');
-  const hackerNode = document.getElementById('node-hacker');
-  const wrapper = document.getElementById('canvas-wrapper');
+  const layout = cachedTopologyLayout || refreshTopologyLayoutCache();
+  if (!layout) return;
 
-  if (!clientNode || !serverNode || !hackerNode) return;
-
-  const wrapRect = wrapper.getBoundingClientRect();
-  const cR = clientNode.getBoundingClientRect();
-  const sR = serverNode.getBoundingClientRect();
-  const hR = hackerNode.getBoundingClientRect();
-
-  const cX = cR.left - wrapRect.left + cR.width / 2;
-  const cY = cR.top - wrapRect.top + cR.height / 2;
-  const sX = sR.left - wrapRect.left + sR.width / 2;
-  const sY = sR.top - wrapRect.top + sR.height / 2;
-  const hX = hR.left - wrapRect.left + hR.width / 2;
-  const hY = hR.top - wrapRect.top + hR.height / 2;
+  const cX = layout.clientPos.x;
+  const cY = layout.clientPos.y;
+  const sX = layout.serverPos.x;
+  const sY = layout.serverPos.y;
+  const hX = layout.hackerPos.x;
+  const hY = layout.hackerPos.y;
 
   if (state.networkState.mitm_active) {
     // Đường thẳng Client -> Server bị vô hiệu hóa khi bị ARP Spoofing
@@ -1930,7 +2084,7 @@ function drawNetworkLinks() {
     }
 
     // Bức tường chắn thẳng đứng nét liền màu xanh Cobalt #1D4ED8 ngay phía trước mặt Target Server
-    const wallX = sR.left - wrapRect.left - 18;
+    const wallX = layout.wallX;
     const wallTop = sY - 58;
     const wallBottom = sY + 58;
     ctx.beginPath();
@@ -2298,6 +2452,9 @@ function matchFilter(log) {
   const isAttack = Boolean(log.is_suspicious || (log.attack_tag && log.attack_tag !== 'NORMAL'));
   const tag = log.attack_tag || (isAttack ? 'ATTACK' : 'NORMAL');
 
+  // Ẩn hoàn toàn các tag tấn công dư thừa khỏi PACKET FLOW trên FE
+  if (!isVisibleAttackTag(tag)) return false;
+
   // Lọc theo dropdown tag
   if (state.filterTag === 'ATTACK_ONLY' && !isAttack) return false;
   if (state.filterTag === 'NORMAL' && isAttack) return false;
@@ -2496,6 +2653,21 @@ function initEventListeners() {
     clearBlBtn.addEventListener('click', clearAllBlockedIps);
   }
 
+  // Export Snapshot JSON / CSV
+  const exportJsonBtn = document.getElementById('btn-export-json');
+  if (exportJsonBtn) exportJsonBtn.addEventListener('click', exportSessionJson);
+  const exportCsvBtn = document.getElementById('btn-export-csv');
+  if (exportCsvBtn) exportCsvBtn.addEventListener('click', exportSessionCsv);
+
+  // Khi người dùng quay lại tab God-View từ tab nền (Attacker / ElectroShop) -> flush ngay toàn bộ state đang đợi
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      resizeCanvas();
+      schedulePerfFlush();
+      renderAnalyticsDashboard();
+    }
+  });
+
   // F4-T1: Khi chuyển sang tab PACKETS & RULES hoặc FULL VIEW -> render ngay dữ liệu đã buffer
   document.querySelectorAll('.pe-ws-tab[data-ws-target]').forEach((tab) => {
     tab.addEventListener('click', () => {
@@ -2509,6 +2681,12 @@ function initEventListeners() {
         renderLivePacketInspector();
         renderRuleAlertsFeed();
         renderRulesCatalogTable();
+      }
+      if (target === 'topology' || target === 'all') {
+        requestAnimationFrame(() => {
+          resizeCanvas();
+          renderAnalyticsDashboard();
+        });
       }
     });
   });
@@ -2628,7 +2806,7 @@ async function toggleDefense() {
 }
 
 function attackEventToTelemetryLog(event) {
-  if (!event || !event.scenario) return null;
+  if (!event || !event.scenario || !isVisibleAttackEvent(event)) return null;
   const p = event.payload || {};
   const step = String(p.state || p.type || event.event_type || '').toUpperCase();
   const visibleSteps = new Set([
@@ -2643,25 +2821,21 @@ function attackEventToTelemetryLog(event) {
   if (!visibleSteps.has(step)) return null;
 
   const scenarioTagMap = {
-    S1: 'COMMAND_INJECTION',
+    S1: 'SSH_CHAIN',
     S2: 'SYN_FLOOD',
     S3: 'FD_EXHAUSTION',
-    S4: 'PATH_TRAVERSAL',
     S5: 'ARP_SPOOF',
-    S6: 'RST_INJECTION',
   };
   const tag = scenarioTagMap[event.scenario] || 'ATTACK';
   const resultObj = p.result && typeof p.result === 'object' ? p.result : {};
   const srcIp = event.source_ip || state.nodes.attacker || '172.30.44.66';
   const isIpBlocked = Array.isArray(state.autoMitigation?.active_blocklist) &&
     state.autoMitigation.active_blocklist.some((b) => b.ip === srcIp);
-  const layers = state.defenseLayers || {};
   const shieldActive =
-    (event.scenario === 'S1' && Boolean(layers.l1_network || layers.l2_os)) ||
-    (event.scenario === 'S2' && Boolean(layers.l1_network || layers.l2_os)) ||
-    (event.scenario === 'S3' && Boolean(layers.l2_os)) ||
-    (event.scenario === 'S4' && Boolean(layers.l3_app)) ||
-    ((event.scenario === 'S5' || event.scenario === 'S6') && Boolean(layers.l1_network));
+    (event.scenario === 'S1' && Boolean(state.defenseL1Active || state.defenseL2Active)) ||
+    (event.scenario === 'S2' && Boolean(state.defenseL1Active || state.defenseL2Active)) ||
+    (event.scenario === 'S3' && Boolean(state.defenseL2Active)) ||
+    (event.scenario === 'S5' && Boolean(state.defenseL1Active));
   const isBlocked = Boolean(resultObj.outcome === 'BLOCKED' || isIpBlocked || shieldActive);
   const stageInfo = p.stage ? `${p.stage} (${step})` : step;
 
@@ -2690,18 +2864,19 @@ function attackEventToTelemetryLog(event) {
 function renderAttackEvents() {
   const container = document.getElementById('attack-events');
   const countBadge = document.getElementById('attack-events-count-badge');
+  const visibleEvents = (state.attackEvents || []).filter(isVisibleAttackEvent);
   if (countBadge) {
-    const n = state.attackEvents.length;
+    const n = visibleEvents.length;
     countBadge.textContent = `${n} EVENT${n === 1 ? '' : 'S'} · CLICK TO EXPAND`;
     countBadge.className = n > 0 ? 'badge badge-attack' : 'badge badge-shield inactive';
   }
   if (!container) return;
   container.replaceChildren();
-  if (!state.attackEvents.length) {
-    container.textContent = 'Chưa nhận sự kiện Attacker. Chạy kịch bản từ Attacker Lab để xem sự kiện.';
+  if (!visibleEvents.length) {
+    container.textContent = 'Chưa nhận sự kiện Attacker (S2, S3, S5, S1). Chạy kịch bản từ Attacker Lab để xem sự kiện.';
     return;
   }
-  for (const event of state.attackEvents.slice(-50).reverse()) {
+  for (const event of visibleEvents.slice(-50).reverse()) {
     const details = document.createElement('details');
     const summary = document.createElement('summary');
     const step = event.payload.state || event.payload.stage || event.payload.type || event.event_type;
@@ -2734,36 +2909,77 @@ function escapeHtml(str) {
 }
 
 // ==========================================
-// 7. W6-T1 & W6-ALL: 1-TOUCH LAB RESET & KILL CHAIN 5-STAGE STEPPER
+// 7. W6-T1 & W6-ALL: 1-TOUCH LAB RESET & 3-LAYER DEMO MATRIX STEPPER
 // ==========================================
 function updateKillChainUI(kcState) {
-  if (!kcState || !Array.isArray(kcState.stages)) return;
-  state.killChain = {
-    ...state.killChain,
-    ...kcState,
-  };
+  if (kcState && Array.isArray(kcState.stages)) {
+    state.killChain = {
+      ...state.killChain,
+      ...kcState,
+    };
+  }
 
   const badge = document.getElementById('killchain-status-badge');
+  const visibleHits = (state.ruleHits || []).filter((h) => isVisibleRuleId(h.rule_id));
+
+  // Tổng hợp trạng thái thực cho từng lớp phòng thủ (L1: S2/S5 | L2: S3/S1 | L3: SQLi/Heavy DoS)
+  const layerConfigs = [
+    { id: 'l1', code: 'L1_NETWORK', ruleIds: new Set(['L1-SYN-001', 'L1-ARP-001']), kcStages: [1, 5], shield: 'L1' },
+    { id: 'l2', code: 'L2_OS', ruleIds: new Set(['L2-FD-001', 'L1-SSH-001']), kcStages: [3, 5], shield: 'L2' },
+    { id: 'l3', code: 'L3_APP', ruleIds: new Set(['L7-SQLI-001', 'L7-DOS-001']), kcStages: [2], shield: 'L3' },
+  ];
+
   let compromisedCount = 0;
   let blockedCount = 0;
 
-  for (const s of state.killChain.stages) {
-    const stageEl = document.getElementById(`kc-stage-${s.stage}`);
-    const pillEl = document.getElementById(`kc-pill-${s.stage}`);
+  for (const cfg of layerConfigs) {
+    const stageEl = document.getElementById(`kc-stage-${cfg.id}`);
+    const pillEl = document.getElementById(`kc-pill-${cfg.id}`);
     if (!stageEl || !pillEl) continue;
 
+    // Ưu tiên lấy Rule Hit gần nhất thuộc lớp này (chính xác theo 6 kịch bản chốt)
+    let latestHit = null;
+    for (let i = visibleHits.length - 1; i >= 0; i--) {
+      if (cfg.ruleIds.has(visibleHits[i].rule_id)) {
+        latestHit = visibleHits[i];
+        break;
+      }
+    }
+
+    let derivedState = 'IDLE';
+    let blockedBy = cfg.shield;
+    if (latestHit) {
+      if (latestHit.mitigation_applied && latestHit.mitigation_applied !== 'NONE') {
+        derivedState = 'BLOCKED';
+        blockedBy = latestHit.mitigation_applied === 'AUTO_BLOCKED' ? 'AUTO' : cfg.shield;
+      } else {
+        derivedState = 'COMPROMISED';
+      }
+    } else if (Array.isArray(state.killChain.stages)) {
+      // Fallback theo killChain backend nếu chưa có rule hit trực tiếp
+      const matchedKc = state.killChain.stages.find(
+        (s) =>
+          cfg.kcStages.includes(s.stage) &&
+          s.state !== 'IDLE' &&
+          // Không để stage 5 bị nhầm giữa L1 SYN và L2 FD khi chỉ 1 lớp bị tác động
+          !(s.stage === 5 && cfg.id === 'l2' && s.blocked_by === 'L1_NETWORK_SHIELD') &&
+          !(s.stage === 5 && cfg.id === 'l1' && s.blocked_by === 'L2_OS_KERNEL_SHIELD'),
+      );
+      if (matchedKc) {
+        derivedState = matchedKc.state;
+        if (matchedKc.blocked_by) blockedBy = matchedKc.blocked_by.split('_')[0];
+      }
+    }
+
     stageEl.classList.remove('kc-running', 'kc-compromised', 'kc-blocked');
-    if (s.state === 'RUNNING') {
-      stageEl.classList.add('kc-running');
-      pillEl.textContent = '⏳ RUNNING';
-    } else if (s.state === 'COMPROMISED') {
+    if (derivedState === 'COMPROMISED') {
       compromisedCount += 1;
       stageEl.classList.add('kc-compromised');
-      pillEl.textContent = '💥 COMPROMISED';
-    } else if (s.state === 'BLOCKED') {
+      pillEl.textContent = '💥 EXPLOITED';
+    } else if (derivedState === 'BLOCKED') {
       blockedCount += 1;
       stageEl.classList.add('kc-blocked');
-      pillEl.textContent = `🛡️ BLOCKED (${s.blocked_by ? s.blocked_by.split('_')[0] : 'SHIELD'})`;
+      pillEl.textContent = `🛡️ BLOCKED (${blockedBy})`;
     } else {
       pillEl.textContent = 'IDLE';
     }
@@ -2772,16 +2988,16 @@ function updateKillChainUI(kcState) {
   if (badge) {
     if (compromisedCount > 0 && blockedCount === 0) {
       badge.className = 'badge badge-attack';
-      badge.textContent = `🔥 KILL CHAIN: ${compromisedCount}/5 STAGES EXPLOITED`;
+      badge.textContent = `🔥 ${compromisedCount}/3 LAYERS EXPLOITED`;
     } else if (blockedCount > 0 && compromisedCount === 0) {
       badge.className = 'badge badge-shield';
-      badge.textContent = `🛡️ KILL CHAIN: ${blockedCount}/5 STAGES MITIGATED`;
+      badge.textContent = `🛡️ ${blockedCount}/3 LAYERS DEFENDED`;
     } else if (compromisedCount > 0 || blockedCount > 0) {
       badge.className = 'badge badge-mitm';
-      badge.textContent = `⚡ KILL CHAIN: ${blockedCount} BLOCKED / ${compromisedCount} EXPLOITED`;
+      badge.textContent = `⚡ ${blockedCount} BLOCKED / ${compromisedCount} EXPLOITED`;
     } else {
       badge.className = 'badge badge-normal';
-      badge.textContent = 'KILL CHAIN: STANDBY';
+      badge.textContent = '3-LAYER STANDBY';
     }
   }
 }
@@ -2836,7 +3052,7 @@ async function triggerOneTouchLabReset() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = '<span class="btn-glow"></span>⚡ RESET LAB 1-CHẠM';
+      btn.innerHTML = '<span class="btn-glow"></span>RESET LAB';
     }
   }
 }
@@ -3010,7 +3226,8 @@ function updateLanHeartbeatUI(snapshot) {
   }
   const hackerStatus = document.getElementById('hacker-status');
   const attackerMachine = snapshot.machines.attacker;
-  if (hackerStatus && attackerMachine) {
+  // Không ghi đè trạng thái MITM INTERCEPTING khi S5 ARP Spoofing đang kích hoạt
+  if (hackerStatus && attackerMachine && !state.networkState.mitm_active) {
     hackerStatus.textContent =
       attackerMachine.status === 'ONLINE'
         ? 'ONLINE (READY)'
@@ -3246,6 +3463,8 @@ function applyDetectionSnapshot(snapshot) {
   renderLivePacketInspector();
   renderRuleAlertsFeed();
   renderRulesCatalogTable();
+  renderAnalyticsDashboard();
+  updateKillChainUI(state.killChain);
 }
 
 function handlePacketCaptureUpdate(payload) {
@@ -3271,11 +3490,18 @@ function handleRuleHitUpdate(payload) {
     if (state.ruleHits.length > 200) {
       state.ruleHits = state.ruleHits.slice(-200);
     }
+    for (const hit of payload.hits) {
+      if (isVisibleRuleId(hit.rule_id)) {
+        const isMit = Boolean(hit.mitigation_applied && hit.mitigation_applied !== 'NONE');
+        recordAnalyticsTrafficEvent(true, isMit);
+      }
+    }
   }
   if (payload.rule_stats) {
     state.ruleStats = payload.rule_stats;
   }
   state.perf.dirtyRules = true;
+  state.perf.dirtyAnalytics = true;
   schedulePerfFlush();
 }
 
@@ -3285,10 +3511,66 @@ function formatDefenseLayerLabel(layer) {
   return { cls: 'l3', label: 'L3 · APP (L7)' };
 }
 
+function computeDemoLayerAnalytics() {
+  const rs = state.ruleStats || {};
+  const byRule = rs.by_rule || {};
+  const visibleHits = (state.ruleHits || []).filter((h) => isVisibleRuleId(h.rule_id));
+
+  // Nhóm tổng số hit theo 3 lớp Demo chốt (S1 L1-SSH-001 quy về nhóm L2 OS theo bảng 1.1)
+  const l1Total = (byRule['L1-SYN-001'] || 0) + (byRule['L1-ARP-001'] || 0);
+  const l2Total = (byRule['L2-FD-001'] || 0) + (byRule['L1-SSH-001'] || 0);
+  const l3Total = (byRule['L7-SQLI-001'] || 0) + (byRule['L7-DOS-001'] || 0);
+
+  // Tính tỷ lệ mitigated/unmitigated từ backend ruleStats nếu có, đối chiếu thêm từ visibleHits
+  let l1Blocked = 0;
+  let l1Exploited = 0;
+  let l2Blocked = 0;
+  let l2Exploited = 0;
+  let l3Blocked = 0;
+  let l3Exploited = 0;
+
+  for (const h of visibleHits) {
+    const mit = Boolean(h.mitigation_applied && h.mitigation_applied !== 'NONE');
+    const demoLayer = getDemoLayerForRule({ rule_id: h.rule_id, defense_layer: h.defense_layer });
+    if (demoLayer === 'L1_NETWORK') {
+      if (mit) l1Blocked += 1;
+      else l1Exploited += 1;
+    } else if (demoLayer === 'L2_OS') {
+      if (mit) l2Blocked += 1;
+      else l2Exploited += 1;
+    } else {
+      if (mit) l3Blocked += 1;
+      else l3Exploited += 1;
+    }
+  }
+
+  // Nếu có suppressed_hits từ Adaptive Cooldown (tổng by_rule > visibleHits.length), scale nhẹ giữ nguyên tỷ lệ thực tế
+  const scaleLayer = (total, blocked, exploited) => {
+    const sample = blocked + exploited;
+    if (total <= sample) return { total: sample, blocked, exploited };
+    if (sample === 0) return { total, blocked: 0, exploited: total };
+    const ratio = blocked / sample;
+    const scaledBlocked = Math.round(total * ratio);
+    return { total, blocked: scaledBlocked, exploited: Math.max(0, total - scaledBlocked) };
+  };
+
+  const l1 = scaleLayer(l1Total, l1Blocked, l1Exploited);
+  const l2 = scaleLayer(l2Total, l2Blocked, l2Exploited);
+  const l3 = scaleLayer(l3Total, l3Blocked, l3Exploited);
+  const totalAttacks = l1.total + l2.total + l3.total;
+  const totalBlocked = l1.blocked + l2.blocked + l3.blocked;
+  const totalExploited = l1.exploited + l2.exploited + l3.exploited;
+  const blockRatePct = totalAttacks > 0 ? Math.round((totalBlocked / totalAttacks) * 1000) / 10 : 0;
+
+  return { l1, l2, l3, totalAttacks, totalBlocked, totalExploited, blockRatePct };
+}
+
 function renderDetectionKpis() {
   const ps = state.packetStats || {};
-  const rs = state.ruleStats || {};
-  const byLayer = rs.by_layer || {};
+  const analytics = computeDemoLayerAnalytics();
+  const visibleRules = (state.detectionRules || []).filter((r) => isVisibleRuleId(r.rule_id));
+  const activeVisibleCount = visibleRules.filter((r) => r.enabled).length;
+  const totalVisibleCount = visibleRules.length || 6;
 
   const setText = (id, text) => {
     const el = document.getElementById(id);
@@ -3303,20 +3585,16 @@ function renderDetectionKpis() {
   setText('pr-stat-flagged', String(ps.flagged_count || 0));
   setText(
     'pr-stat-layer-hits',
-    `L1 NET: ${byLayer.L1_NETWORK || 0} · L2 OS: ${byLayer.L2_OS || 0} · L3 APP: ${byLayer.L3_APP || 0}`,
+    `L1 NET: ${analytics.l1.total} · L2 OS: ${analytics.l2.total} · L3 APP: ${analytics.l3.total}`,
   );
   setText('pr-stat-dropped', String(ps.dropped_count || 0));
   setText('pr-stat-total-pkts', `Tổng gói tin đã đọc: ${ps.total_packets || 0}`);
-  setText('pr-stat-total-hits', String(rs.total_hits || 0));
-  setText(
-    'pr-active-rules-pill',
-    `${rs.active_rules_count ?? state.detectionRules.length} / ${rs.total_rules_count ?? state.detectionRules.length} ON`,
-  );
+  setText('pr-stat-total-hits', String(analytics.totalAttacks));
+  setText('pr-active-rules-pill', `${activeVisibleCount} / ${totalVisibleCount} ON`);
 
   const tabBadge = document.getElementById('pe-rules-hit-badge');
   if (tabBadge) {
-    const totalHits = rs.total_hits || 0;
-    tabBadge.textContent = `${totalHits} HITS`;
+    tabBadge.textContent = `${analytics.totalAttacks} HITS`;
   }
 }
 
@@ -3327,6 +3605,7 @@ function renderLivePacketInspector() {
 
   const { protocol, verdict, search } = state.packetFilters;
   const filtered = state.capturedPackets.filter((pkt) => {
+    if (!isVisiblePacket(pkt)) return false;
     if (protocol !== 'ALL' && String(pkt.protocol).toUpperCase() !== protocol) return false;
     if (verdict !== 'ALL' && pkt.verdict !== verdict) return false;
     if (search) {
@@ -3426,7 +3705,9 @@ function renderRuleAlertsFeed() {
 
   const layerFilter = state.packetFilters.alertLayer;
   const filtered = state.ruleHits.filter((hit) => {
-    if (layerFilter !== 'ALL' && hit.defense_layer !== layerFilter) return false;
+    if (!isVisibleRuleId(hit.rule_id)) return false;
+    const demoLayer = getDemoLayerForRule({ rule_id: hit.rule_id, defense_layer: hit.defense_layer });
+    if (layerFilter !== 'ALL' && demoLayer !== layerFilter) return false;
     return true;
   });
 
@@ -3447,7 +3728,8 @@ function renderRuleAlertsFeed() {
   const recent = filtered.slice(-60).reverse();
   container.innerHTML = recent
     .map((hit) => {
-      const layerInfo = formatDefenseLayerLabel(hit.defense_layer);
+      const demoLayer = getDemoLayerForRule({ rule_id: hit.rule_id, defense_layer: hit.defense_layer });
+      const layerInfo = formatDefenseLayerLabel(demoLayer);
       const mitigated = hit.mitigation_applied && hit.mitigation_applied !== 'NONE';
       const itemCls = mitigated
         ? 'is-mitigated'
@@ -3500,10 +3782,15 @@ function renderRulesCatalogTable() {
   if (!tbody) return;
 
   const layerFilter = state.packetFilters.catalogLayer;
-  const rules = (state.detectionRules || []).filter((r) => {
-    if (layerFilter !== 'ALL' && r.defense_layer !== layerFilter) return false;
-    return true;
-  });
+  // Chỉ hiển thị đúng 6 luật chốt (3 CHÍNH nằm trên cùng, 3 BACKUP gắn nhãn [BACKUP])
+  const rules = (state.detectionRules || [])
+    .filter((r) => {
+      if (!isVisibleRuleId(r.rule_id)) return false;
+      const demoLayer = getDemoLayerForRule(r);
+      if (layerFilter !== 'ALL' && demoLayer !== layerFilter) return false;
+      return true;
+    })
+    .sort((a, b) => DEMO_RULE_ORDER.indexOf(a.rule_id) - DEMO_RULE_ORDER.indexOf(b.rule_id));
 
   if (rules.length === 0) {
     tbody.innerHTML = `<tr class="empty-row"><td colspan="7">Không có luật nào trong lớp đã chọn.</td></tr>`;
@@ -3515,14 +3802,19 @@ function renderRulesCatalogTable() {
 
   for (const rule of rules) {
     const tr = document.createElement('tr');
-    const layerInfo = formatDefenseLayerLabel(rule.defense_layer);
+    const demoLayer = getDemoLayerForRule(rule);
+    const layerInfo = formatDefenseLayerLabel(demoLayer);
     const osiLabel = rule.osi_layer === 'OS' ? 'OS' : `L${rule.osi_layer}`;
     const hitCount = hitsByRule[rule.rule_id] || 0;
+    const isPrimary = PRIMARY_RULE_IDS.has(rule.rule_id);
+    const tierBadge = isPrimary
+      ? '<span class="demo-tier-badge primary">CHÍNH</span>'
+      : '<span class="demo-tier-badge backup">[BACKUP]</span>';
 
     tr.innerHTML = `
       <td><span class="pr-rule-id-chip">${escapeHtml(rule.rule_id)}</span></td>
       <td>
-        <strong>${escapeHtml(rule.name)}</strong>
+        <strong>${escapeHtml(rule.name)}</strong> ${tierBadge}
         <div class="pr-rule-desc">${escapeHtml(rule.description)}</div>
       </td>
       <td><span class="pr-layer-chip ${layerInfo.cls}">${layerInfo.label}</span></td>
@@ -3597,6 +3889,7 @@ function updateAutoMitigationUI(autoState) {
   }
 
   renderActiveIpBlocklist();
+  renderAnalyticsDashboard();
 }
 
 function renderActiveIpBlocklist() {
@@ -3642,8 +3935,10 @@ function showBlocklistFeedback(message, isError = false) {
   if (!el) return;
   el.textContent = message;
   el.className = `blocklist-feedback ${isError ? 'is-err' : 'is-ok'}`;
-  setTimeout(() => {
+  if (state.blocklistFeedbackTimer) clearTimeout(state.blocklistFeedbackTimer);
+  state.blocklistFeedbackTimer = setTimeout(() => {
     el.classList.add('hidden');
+    state.blocklistFeedbackTimer = null;
   }, 4500);
 }
 
@@ -3725,4 +4020,332 @@ async function clearAllBlockedIps() {
   } catch (err) {
     showBlocklistFeedback(`Lỗi xóa Blocklist: ${err.message}`, true);
   }
+}
+
+// ==========================================
+// 11. DASHBOARD ANALYTICS, BEFORE/AFTER CHARTS & EXPORT LOG/SNAPSHOT
+// ==========================================
+function recordAnalyticsTrafficEvent(isAttack, isBlocked) {
+  if (!isAttack) return;
+  state.analytics.currentSecondAttack += 1;
+  if (isBlocked) {
+    state.analytics.currentSecondBlocked += 1;
+  }
+}
+
+function startAnalyticsTimelineTicker() {
+  setInterval(() => {
+    state.analytics.timeline.push({
+      attack: state.analytics.currentSecondAttack,
+      blocked: state.analytics.currentSecondBlocked,
+    });
+    if (state.analytics.timeline.length > 30) {
+      state.analytics.timeline.shift();
+    }
+    state.analytics.currentSecondAttack = 0;
+    state.analytics.currentSecondBlocked = 0;
+    if (!document.hidden) {
+      drawAnalyticsTimelineChart();
+    }
+  }, 1000);
+}
+
+function renderAnalyticsDashboard() {
+  const analytics = computeDemoLayerAnalytics();
+  const autoEntries = Array.isArray(state.autoMitigation.active_blocklist)
+    ? state.autoMitigation.active_blocklist
+    : [];
+  const autoCount = autoEntries.filter((e) => e.source === 'AUTO_RULE').length;
+  const manualCount = autoEntries.length - autoCount;
+  const metrics = state.autoMitigation.metrics || {};
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+
+  setText('akpi-l1-total', String(analytics.l1.total));
+  setText('akpi-l1-sub', `Blocked: ${analytics.l1.blocked} · Exploited: ${analytics.l1.exploited}`);
+  setText('akpi-l2-total', String(analytics.l2.total));
+  setText('akpi-l2-sub', `Blocked: ${analytics.l2.blocked} · Exploited: ${analytics.l2.exploited}`);
+  setText('akpi-l3-total', String(analytics.l3.total));
+  setText('akpi-l3-sub', `Blocked: ${analytics.l3.blocked} · Exploited: ${analytics.l3.exploited}`);
+
+  setText('akpi-block-rate', `${analytics.blockRatePct}%`);
+  setText('akpi-blocklist-split', `IP Banned: ${autoEntries.length} (AUTO: ${autoCount} · MANUAL: ${manualCount})`);
+
+  const rateBadge = document.getElementById('analytics-block-rate-badge');
+  if (rateBadge) {
+    rateBadge.textContent = `BLOCK RATE: ${analytics.blockRatePct}%`;
+    rateBadge.className =
+      analytics.totalAttacks === 0
+        ? 'badge badge-normal'
+        : analytics.blockRatePct >= 70
+          ? 'badge badge-shield'
+          : 'badge badge-attack';
+  }
+
+  const lastLat = typeof metrics.last_reaction_ms === 'number' ? `${metrics.last_reaction_ms} ms` : '-- ms';
+  const avgLat = typeof metrics.avg_reaction_ms === 'number' ? `${metrics.avg_reaction_ms} ms` : '-- ms';
+  setText('akpi-auto-latency', lastLat);
+  setText('akpi-auto-latency-sub', `Avg: ${avgLat} · Actions: ${metrics.total_auto_actions || 0}`);
+
+  drawAnalyticsLayerChart(analytics);
+  drawAnalyticsTimelineChart();
+}
+
+function drawAnalyticsLayerChart(analytics) {
+  const svg = document.getElementById('analytics-layer-chart');
+  if (!svg) return;
+
+  const rows = [
+    { label: 'L1 · NET (S2/S5)', exploited: analytics.l1.exploited, blocked: analytics.l1.blocked },
+    { label: 'L2 · OS (S3/S1)', exploited: analytics.l2.exploited, blocked: analytics.l2.blocked },
+    { label: 'L3 · APP (SQLi/DoS)', exploited: analytics.l3.exploited, blocked: analytics.l3.blocked },
+  ];
+  const maxVal = Math.max(4, ...rows.map((r) => Math.max(r.exploited, r.blocked)));
+  const chartX = 128;
+  const maxBarW = 248;
+
+  let html = '';
+  // Grid lines dọc
+  for (let i = 0; i <= 4; i++) {
+    const gx = chartX + (maxBarW * i) / 4;
+    html += `<line x1="${gx}" y1="6" x2="${gx}" y2="118" stroke="#E3E9F3" stroke-width="1" stroke-dasharray="3 3"/>`;
+  }
+
+  rows.forEach((row, idx) => {
+    const yBase = 14 + idx * 37;
+    const expW = row.exploited > 0 ? Math.max(6, Math.round((row.exploited / maxVal) * maxBarW)) : 0;
+    const blkW = row.blocked > 0 ? Math.max(6, Math.round((row.blocked / maxVal) * maxBarW)) : 0;
+
+    html += `<text x="6" y="${yBase + 16}" font-size="10" font-weight="700" fill="#23458F" font-family="JetBrains Mono, monospace">${escapeHtml(row.label)}</text>`;
+    // Thanh Exploited (Trước khi bật khiên — đỏ)
+    html += `<rect x="${chartX}" y="${yBase}" width="${expW}" height="11" rx="2" fill="#EF4444"/>`;
+    html += `<text x="${chartX + expW + 5}" y="${yBase + 9}" font-size="9.5" font-weight="700" fill="#991B1B" font-family="JetBrains Mono, monospace">${row.exploited}</text>`;
+    // Thanh Blocked (Sau khi bật khiên / Auto-Mitigation — xanh cobalt)
+    html += `<rect x="${chartX}" y="${yBase + 14}" width="${blkW}" height="11" rx="2" fill="#1D4ED8"/>`;
+    html += `<text x="${chartX + blkW + 5}" y="${yBase + 23}" font-size="9.5" font-weight="700" fill="#0032A0" font-family="JetBrains Mono, monospace">${row.blocked}</text>`;
+  });
+
+  svg.innerHTML = html;
+}
+
+function drawAnalyticsTimelineChart() {
+  const c = document.getElementById('analytics-timeline-canvas');
+  if (!c) return;
+  const g = c.getContext('2d');
+  if (!g) return;
+
+  const w = c.width;
+  const h = c.height;
+  const padL = 28;
+  const padR = 10;
+  const padT = 12;
+  const padB = 18;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = '#FAFCFF';
+  g.fillRect(0, 0, w, h);
+
+  const series = state.analytics.timeline;
+  const maxY = Math.max(5, ...series.map((pt) => Math.max(pt.attack, pt.blocked)));
+
+  // Grid ngang
+  g.strokeStyle = '#E3E9F3';
+  g.lineWidth = 1;
+  g.font = '600 9px "JetBrains Mono", monospace';
+  g.fillStyle = '#7D96C6';
+  for (let i = 0; i <= 2; i++) {
+    const gy = padT + (plotH * i) / 2;
+    g.beginPath();
+    g.moveTo(padL, gy);
+    g.lineTo(w - padR, gy);
+    g.stroke();
+    const labelVal = Math.round(maxY * (1 - i / 2));
+    g.fillText(String(labelVal), 4, gy + 3);
+  }
+
+  const drawSeries = (key, stroke, fill) => {
+    const stepX = plotW / Math.max(1, series.length - 1);
+    g.beginPath();
+    series.forEach((pt, idx) => {
+      const px = padL + idx * stepX;
+      const py = padT + plotH - (pt[key] / maxY) * plotH;
+      if (idx === 0) g.moveTo(px, py);
+      else g.lineTo(px, py);
+    });
+    g.strokeStyle = stroke;
+    g.lineWidth = 2;
+    g.stroke();
+
+    // Fill area nhẹ dưới đường biểu đồ
+    g.lineTo(padL + (series.length - 1) * stepX, padT + plotH);
+    g.lineTo(padL, padT + plotH);
+    g.closePath();
+    g.fillStyle = fill;
+    g.fill();
+  };
+
+  drawSeries('attack', '#EF4444', 'rgba(239, 68, 68, 0.14)');
+  drawSeries('blocked', '#1D4ED8', 'rgba(29, 78, 216, 0.16)');
+
+  // Nhãn trục X
+  g.fillStyle = '#7D96C6';
+  g.fillText('-30s', padL, h - 4);
+  g.fillText('-15s', padL + plotW / 2 - 10, h - 4);
+  g.fillText('NOW', w - padR - 22, h - 4);
+}
+
+function buildExportTimestamp() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+function triggerFileDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function buildSessionExportPayload() {
+  const analytics = computeDemoLayerAnalytics();
+  const visibleLogs = state.logs.filter((l) => isVisibleAttackTag(l && l.attack_tag));
+  const visibleHits = state.ruleHits.filter((h) => isVisibleRuleId(h.rule_id));
+  const blocklist = Array.isArray(state.autoMitigation.active_blocklist)
+    ? state.autoMitigation.active_blocklist
+    : [];
+  const autoCount = blocklist.filter((b) => b.source === 'AUTO_RULE').length;
+  const manualCount = blocklist.length - autoCount;
+
+  return {
+    exported_at: new Date().toISOString(),
+    system: 'PBL4 God-View SIEM Hub (3-Layer Defense-in-Depth)',
+    kpi_summary: {
+      total_attacks: analytics.totalAttacks,
+      blocked_attacks: analytics.totalBlocked,
+      exploited_attacks: analytics.totalExploited,
+      block_rate_pct: analytics.blockRatePct,
+      by_layer: {
+        L1_NETWORK: analytics.l1,
+        L2_OS: analytics.l2,
+        L3_APP: analytics.l3,
+      },
+      active_blocklist_total: blocklist.length,
+      active_blocklist_auto: autoCount,
+      active_blocklist_manual: manualCount,
+      auto_mitigation_enabled: Boolean(state.autoMitigation.enabled),
+      auto_mitigation_last_latency_ms: state.autoMitigation.metrics?.last_reaction_ms ?? null,
+      auto_mitigation_avg_latency_ms: state.autoMitigation.metrics?.avg_reaction_ms ?? null,
+    },
+    defense_shields: {
+      l1_network: state.defenseL1Active,
+      l2_os: state.defenseL2Active,
+      l3_app: state.defenseL3Active,
+      l3_subflags: state.defenseL3Subflags,
+    },
+    active_blocklist: blocklist,
+    rule_stats: state.ruleStats,
+    rule_hits: visibleHits,
+    packet_flow_logs: visibleLogs,
+  };
+}
+
+function exportSessionJson() {
+  const payload = buildSessionExportPayload();
+  const filename = `godview-snapshot-${buildExportTimestamp()}.json`;
+  triggerFileDownload(filename, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+}
+
+function csvCell(value) {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function exportSessionCsv() {
+  const data = buildSessionExportPayload();
+  const k = data.kpi_summary;
+  const lines = [];
+
+  lines.push('=== KPI SUMMARY ===');
+  lines.push('Metric,Value');
+  lines.push(`Exported At,${csvCell(data.exported_at)}`);
+  lines.push(`Total Attacks,${k.total_attacks}`);
+  lines.push(`Blocked Attacks,${k.blocked_attacks}`);
+  lines.push(`Exploited Attacks,${k.exploited_attacks}`);
+  lines.push(`Block Rate (%),${k.block_rate_pct}`);
+  lines.push(`L1 Network (Total/Blocked/Exploited),${k.by_layer.L1_NETWORK.total}/${k.by_layer.L1_NETWORK.blocked}/${k.by_layer.L1_NETWORK.exploited}`);
+  lines.push(`L2 OS Kernel (Total/Blocked/Exploited),${k.by_layer.L2_OS.total}/${k.by_layer.L2_OS.blocked}/${k.by_layer.L2_OS.exploited}`);
+  lines.push(`L3 App L7 (Total/Blocked/Exploited),${k.by_layer.L3_APP.total}/${k.by_layer.L3_APP.blocked}/${k.by_layer.L3_APP.exploited}`);
+  lines.push(`Active IP Blocklist (Total/AUTO/MANUAL),${k.active_blocklist_total}/${k.active_blocklist_auto}/${k.active_blocklist_manual}`);
+  lines.push(`Auto-Mitigation Avg Latency (ms),${csvCell(k.auto_mitigation_avg_latency_ms ?? 'N/A')}`);
+  lines.push('');
+
+  lines.push('=== ACTIVE IP BLOCKLIST ===');
+  lines.push('IP,Source,Enforcement,Rule ID,Blocked At,Expires At,Reason');
+  for (const b of data.active_blocklist) {
+    lines.push(
+      [b.ip, b.source, b.enforcement, b.rule_id || '', b.blocked_at, b.expires_at || '', b.reason]
+        .map(csvCell)
+        .join(','),
+    );
+  }
+  lines.push('');
+
+  lines.push('=== RULE HITS ===');
+  lines.push('Timestamp,Rule ID,Layer,Source IP,Observed,Threshold,Mitigation,Payload');
+  for (const h of data.rule_hits) {
+    lines.push(
+      [
+        h.timestamp,
+        h.rule_id,
+        h.defense_layer,
+        h.src_ip,
+        h.observed_value,
+        h.threshold_value,
+        h.mitigation_applied,
+        h.payload_preview || '',
+      ]
+        .map(csvCell)
+        .join(','),
+    );
+  }
+  lines.push('');
+
+  lines.push('=== PACKET FLOW LOGS ===');
+  lines.push('Timestamp,Method,Endpoint,Status,Latency(ms),Source IP,Classification,Defense Action,Payload');
+  for (const l of data.packet_flow_logs) {
+    const payloadStr = typeof l.payload_summary === 'object' ? JSON.stringify(l.payload_summary) : String(l.payload_summary || '');
+    lines.push(
+      [
+        l.timestamp,
+        l.method,
+        l.endpoint,
+        l.status_code,
+        l.response_time ?? 0,
+        l.client_ip,
+        l.attack_tag || 'NORMAL',
+        l.defense_action || '',
+        payloadStr,
+      ]
+        .map(csvCell)
+        .join(','),
+    );
+  }
+
+  // Thêm UTF-8 BOM (\uFEFF) để Excel hiển thị đúng tiếng Việt
+  const filename = `godview-report-${buildExportTimestamp()}.csv`;
+  triggerFileDownload(filename, '\uFEFF' + lines.join('\r\n'), 'text/csv;charset=utf-8');
 }

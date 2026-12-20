@@ -554,7 +554,7 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
    LEFT SIDEBAR: KILL CHAIN 5-STAGE VERTICAL STEPPER (PROTOCOL EXPLORER .steps)
    ============================================================================== */
 .killchain-card {
-  height: 430px;
+  height: 505px;
   display: flex;
   flex-direction: column;
 }
@@ -761,7 +761,7 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
    CENTER STAGE: ISOMETRIC NETWORK TOPOLOGY (NO CARD BOXES AROUND NODES!)
    ============================================================================== */
 .topology-card {
-  height: 430px;
+  height: 505px;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -1027,7 +1027,7 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
    RIGHT PANEL: PROTOCOL OVERVIEW / 3-LAYER DEFENSE & TCP METRICS (FLAT FACTS)
    ============================================================================== */
 .side-panel-card {
-  height: 430px;
+  height: 505px;
   display: flex;
   flex-direction: column;
 }
@@ -2997,4 +2997,249 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
 .pr-quick-block-btn:hover {
   background: var(--danger-crimson);
   color: #FFFFFF;
+}
+
+/* ==============================================================================
+   3-LAYER DEMO BADGES (CHÍNH vs. [BACKUP]) & PRUNED PANEL POLISH
+   ============================================================================== */
+.demo-tier-badge {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 2px;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+  margin-left: 4px;
+}
+
+.demo-tier-badge.primary {
+  background: var(--cobalt-primary);
+  color: #FFFFFF;
+  border: 1px solid var(--cobalt-deep);
+}
+
+.demo-tier-badge.backup {
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
+  border: 1px solid var(--warn-badge-border);
+}
+
+.kc-backup-line {
+  margin-top: 3px;
+  padding: 2px 5px;
+  font-size: 9.5px;
+  line-height: 1.3;
+  color: var(--pe-ink-soft);
+  background: var(--pe-panel-subtle);
+  border: 1px dashed var(--pe-line-mid);
+  border-radius: 2px;
+}
+
+#killchain-card .killchain-stepper {
+  gap: 7px;
+  padding: 6px 10px 8px;
+}
+
+#killchain-card .kc-stage {
+  padding: 7px 8px;
+}
+
+#killchain-card .kc-stage-desc {
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+#killchain-card .kc-stage-footer {
+  margin-top: 4px;
+}
+
+.syn-defense-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  font-size: 10.5px;
+  color: var(--pe-ink-soft);
+  background: var(--pe-panel-subtle);
+  border: 1px solid var(--pe-line-soft);
+  border-radius: 2px;
+}
+
+.l7-counters-bar.l7-counters-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.l7-counter-pill.pill-dos {
+  border-left: 3px solid var(--warn-amber);
+}
+
+.tag-badge.tag-SSH_CHAIN {
+  background: var(--warn-badge-bg);
+  color: var(--warn-badge-text);
+  border: 1px solid var(--warn-badge-border);
+}
+
+/* ==============================================================================
+   DASHBOARD ANALYTICS, BEFORE/AFTER CHARTS & EXPORT SNAPSHOT MODULE
+   ============================================================================== */
+body[data-active-workspace="telemetry"] .analytics-card,
+body[data-active-workspace="packets"] .analytics-card {
+  display: none;
+}
+
+.analytics-card {
+  margin-bottom: 12px;
+}
+
+.analytics-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-export {
+  border-color: var(--cobalt-border);
+  background: var(--cobalt-bg);
+  color: var(--cobalt-deep);
+}
+
+.btn-export:hover {
+  background: var(--cobalt-primary);
+  color: #FFFFFF;
+  border-color: var(--cobalt-primary);
+}
+
+.analytics-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.analytics-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 1180px) {
+  .analytics-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 740px) {
+  .analytics-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.analytics-kpi-box {
+  background: var(--pe-panel-subtle);
+  border: 1px solid var(--pe-line-mid);
+  border-top: 3px solid var(--cobalt-primary);
+  border-radius: 3px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.analytics-kpi-box.kpi-l1 { border-top-color: #0284C7; }
+.analytics-kpi-box.kpi-l2 { border-top-color: var(--warn-amber); }
+.analytics-kpi-box.kpi-l3 { border-top-color: var(--danger-crimson); }
+.analytics-kpi-box.kpi-rate { border-top-color: var(--safe-emerald); }
+.analytics-kpi-box.kpi-latency { border-top-color: var(--cobalt-primary); }
+
+.akpi-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--pe-ink-soft);
+}
+
+.akpi-value {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--pe-ink-navy);
+  line-height: 1.15;
+}
+
+.akpi-sub {
+  font-size: 10px;
+  color: var(--pe-ink-muted);
+}
+
+.analytics-charts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 12px;
+}
+
+@media (max-width: 960px) {
+  .analytics-charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.analytics-chart-panel {
+  background: var(--pe-panel);
+  border: 1px solid var(--pe-line-soft);
+  border-radius: 3px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.achart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.achart-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--pe-ink-label);
+}
+
+.achart-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--pe-ink-soft);
+}
+
+.achart-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 3px;
+}
+
+.achart-dot.red { background: #EF4444; }
+.achart-dot.blue { background: #1D4ED8; }
+
+.analytics-svg-chart {
+  width: 100%;
+  height: 132px;
+  display: block;
+}
+
+.analytics-timeline-canvas {
+  width: 100%;
+  height: 128px;
+  display: block;
+  background: #FAFCFF;
+  border: 1px solid var(--pe-line-row);
+  border-radius: 2px;
 }
