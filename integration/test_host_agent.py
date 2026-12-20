@@ -120,5 +120,28 @@ class HostAgent(unittest.TestCase):
               patch.object(host_agent, "publish", side_effect=[ConnectionRefusedError(), None]),
               patch("sys.stderr")):
             host_agent.run("client", stop, latest)
+        self.assertEqual(stop.wait.call_args_list[0].args, (5,))
         self.assertEqual(observed, [{"timestamp": "old"}, sample])
         self.assertEqual(read.call_args.args[-1], cpu)
+
+
+class PollScheduleTests(unittest.TestCase):
+    def delay(self, schedule, now, elapsed=0, **metrics):
+        with patch("host_agent.time.monotonic", return_value=now):
+            return schedule.delay(metrics, now - elapsed)
+
+    def test_burst_and_recovery(self):
+        schedule = host_agent.PollSchedule()
+        self.assertEqual(self.delay(schedule, 0, open_fds=10), 2)
+        self.assertEqual(self.delay(schedule, 2, open_fds=18), 0.5)
+        self.assertEqual(self.delay(schedule, 4, open_fds=18), 0.5)
+        self.assertEqual(self.delay(schedule, 5, open_fds=18), 2)
+        self.assertEqual(self.delay(schedule, 7, tcp_syn_recv=1), 0.5)
+        self.assertEqual(self.delay(schedule, 11, open_fds=80, max_fds=100), 0.5)
+        self.assertEqual(self.delay(schedule, 15), 2)
+        self.assertEqual(self.delay(schedule, 17, open_fds=100), 2)
+
+    def test_deducts_work_and_avoids_catch_up_loop(self):
+        schedule = host_agent.PollSchedule()
+        self.assertEqual(self.delay(schedule, 2, elapsed=0.25), 1.75)
+        self.assertEqual(self.delay(schedule, 9, elapsed=6), 0.25)
