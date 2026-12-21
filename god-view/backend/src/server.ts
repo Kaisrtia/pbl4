@@ -64,14 +64,16 @@ function broadcastAutoMitigation() {
 }
 
 async function processRuleHitsWithAutoMitigation(hits: DetectionRuleHitEvent[]) {
-  if (!hits.length) return;
+  if (!hits.length || isResettingLab) return;
   let anyTriggered = false;
   let shieldChanged = false;
   for (const hit of hits) {
+    const prevMitigation = hit.mitigation_applied;
     const rule = detectionEngine.getRule(hit.rule_id);
     const outcome = await defense.handleRuleHitAutoMitigation(hit, rule);
     if (outcome.triggered) {
       anyTriggered = true;
+      detectionEngine.markHitMitigated(hit, prevMitigation);
       if (outcome.shield_enabled === 'l1' || outcome.shield_enabled === 'l2') {
         applyLayerSideEffects(outcome.shield_enabled, true);
         shieldChanged = true;
@@ -80,6 +82,7 @@ async function processRuleHitsWithAutoMitigation(hits: DetectionRuleHitEvent[]) 
       }
     }
   }
+  if (isResettingLab) return;
   io.emit('RULE_HIT_UPDATE', {
     hits,
     rule_stats: detectionEngine.getRuleStats(),
@@ -770,19 +773,35 @@ function updateTcpMetrics(log: TelemetryLog) {
   socketMetrics.last_updated = new Date().toISOString();
 }
 
-// Giảm dần các kết nối SYN_RECV theo chu kỳ nếu không có bão gói tin tiếp diễn
-setInterval(() => {
+let isResettingLab = false;
+
+// Giảm dần các kết nối SYN_RECV theo chu kỳ nếu không có bão gói tin tiếp diễn (chỉ áp dụng ở chế độ simulated)
+const synDecayInterval = setInterval(() => {
+  if (isResettingLab || socketMetrics.source === 'host_agent') return;
+  let changed = false;
   if (socketMetrics.syn_recv > 0) {
     socketMetrics.syn_recv = Math.max(0, socketMetrics.syn_recv - 4);
     recordSynHistory(socketMetrics.syn_recv);
+    changed = true;
   }
   if (socketMetrics.time_wait > 4) {
     socketMetrics.time_wait = Math.max(4, socketMetrics.time_wait - 1);
+    changed = true;
   }
   if (socketMetrics.established > 12) {
     socketMetrics.established = Math.max(12, socketMetrics.established - 1);
+    changed = true;
   }
-}, 1500).unref();
+  if (changed) {
+    socketMetrics.last_updated = new Date().toISOString();
+    io.emit('NETWORK_STATE_UPDATE', {
+      network_state: networkState,
+      metrics: socketMetrics,
+    });
+  }
+}, 1500);
+synDecayInterval.unref();
+server.on('close', () => clearInterval(synDecayInterval));
 
 // ==========================================
 // REST API ENDPOINTS
@@ -973,8 +992,7 @@ app.delete('/api/telemetry/clear', (req: Request, res: Response) => {
  * W6-T1 & W6-ALL: Nút bấm "Reset Lab 1-Chạm" (1-Touch Clean State Reset)
  * Khôi phục đồng bộ toàn hệ thống (Mạng L1/L2/L4 + HĐH pstree/lsof + Target App SQLite/Rate-Limit + 3 Lớp Khiên + Telemetry Buffer) trong < 3 giây
  */
-async function performFullLabReset(): Promise<LabResetSummary> {
-  const startTime = performance.now();
+function clearLocalTelemetryState() {
   telemetryBuffer.clear();
   attackEvents.clear();
   socketMetrics.syn_recv = 0;
@@ -985,8 +1003,22 @@ async function performFullLabReset(): Promise<LabResetSummary> {
   resetOsL7State();
   resetKillChainState();
   detectionEngine.reset();
+}
 
-  const targetResetResult = await defense.resetTargetAndLayers();
+async function performFullLabReset(): Promise<LabResetSummary> {
+  const startTime = performance.now();
+  isResettingLab = true;
+  clearLocalTelemetryState();
+
+  let targetResetResult;
+  try {
+    targetResetResult = await defense.resetTargetAndLayers();
+  } finally {
+    // Dọn lại một lần nữa sau khi các lệnh stop-all / reset từ 3 máy hoàn tất để loại bỏ hoàn toàn gói tin đến trễ trong lúc reset
+    clearLocalTelemetryState();
+    isResettingLab = false;
+  }
+
   const elapsedMs = Math.max(1, Math.round(performance.now() - startTime));
   const now = new Date().toISOString();
 
@@ -1365,12 +1397,30 @@ function broadcastDefense() {
 
 // Changes made in ElectroShop/Swagger must reach already connected dashboards.
 let defensePollBusy = false;
+let defensePollTicks = 0;
 const defensePoll = setInterval(async () => {
-  if (defensePollBusy) return;
+  if (defensePollBusy || isResettingLab) return;
   defensePollBusy = true;
+  defensePollTicks += 1;
   const previous = JSON.stringify(defense.currentState);
-  try { await defense.read(); } catch { /* null state is broadcast below */ }
-  finally {
+  try {
+    await defense.read();
+  } catch {
+    /* null state is broadcast below */
+  }
+  try {
+    const expiredRemoved = defense.pruneExpiredBlocklist();
+    let blocklistChanged = expiredRemoved.length > 0;
+    if (defensePollTicks % 3 === 0) {
+      const synced = await defense.syncBlocklistFromTarget();
+      if (synced) blocklistChanged = true;
+    }
+    if (blocklistChanged && !isResettingLab) {
+      broadcastAutoMitigation();
+    }
+  } catch {
+    // Ignore transient blocklist sync errors
+  } finally {
     if (previous !== JSON.stringify(defense.currentState)) broadcastDefense();
     defensePollBusy = false;
   }
@@ -1518,18 +1568,24 @@ app.post('/api/events/attack', (req: Request, res: Response) => {
     io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
     io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
   } else if (event.scenario === 'S2') {
-    // Đồng bộ biểu đồ SYN_RECV khi nhận sự kiện kịch bản S2 (TCP SYN Flood) từ Attacker
+    // Đồng bộ biểu đồ SYN_RECV khi nhận sự kiện kịch bản S2 (TCP SYN Flood) từ Attacker (tôn trọng Khiên L1/L2)
     if (p.state === 'STARTING' || p.state === 'RUNNING' || p.type === 'progress') {
-      socketMetrics.syn_recv = Math.min(250, Math.max(socketMetrics.syn_recv + 35, 95));
-      recordSynHistory(socketMetrics.syn_recv);
       const blocked = Boolean(defense.l1Network || defense.l2Os || outcomeBlocked);
+      if (defense.l1Network || outcomeBlocked) {
+        socketMetrics.syn_recv = Math.min(socketMetrics.syn_recv + 2, 18);
+      } else if (defense.l2Os) {
+        socketMetrics.syn_recv = Math.min(socketMetrics.syn_recv + 6, 32);
+      } else {
+        socketMetrics.syn_recv = Math.min(250, Math.max(socketMetrics.syn_recv + 35, 95));
+      }
+      recordSynHistory(socketMetrics.syn_recv);
       const shield = defense.l1Network ? 'L1_NETWORK_SHIELD' : defense.l2Os ? 'L2_OS_KERNEL_SHIELD' : null;
       updateKillChainStageFromTag('SYN_FLOOD', blocked, shield);
       io.emit('NETWORK_STATE_UPDATE', { network_state: networkState, metrics: socketMetrics });
       io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
     }
   } else if (event.scenario === 'S3') {
-    // Đồng bộ đồng hồ File Descriptors (lsof) khi nhận sự kiện kịch bản S3 (FD Exhaustion)
+    // Đồng bộ đồng hồ File Descriptors (lsof) khi nhận sự kiện kịch bản S3 (FD Exhaustion) — tôn trọng Khiên L2 OS
     const measurements = typeof p.measurements === 'object' && p.measurements !== null
       ? (p.measurements as Record<string, unknown>)
       : {};
@@ -1538,24 +1594,28 @@ app.post('/api/events/attack', (req: Request, res: Response) => {
       : {};
 
     if (isActiveOrDone) {
-      const opened = typeof resultMeasurements.opened_fds === 'number'
-        ? resultMeasurements.opened_fds
-        : typeof measurements.requested_fds === 'number'
-          ? measurements.requested_fds
-          : typeof p.opened_count === 'number'
-            ? p.opened_count
-            : typeof p.max_fds === 'number'
-              ? p.max_fds
-              : 920;
-      const limitVal = typeof resultMeasurements.soft_limit === 'number'
-        ? resultMeasurements.soft_limit
-        : typeof p.soft_limit === 'number'
-          ? p.soft_limit
-          : osL7State.fd_metrics.max_fds;
-      const hitEmfile = Boolean(resultMeasurements.hit_emfile);
-      const effectiveOpen = hitEmfile ? limitVal : Math.max(opened, Math.round(limitVal * 0.9));
-      updateFdMetrics(effectiveOpen, limitVal, '/tmp/pbl4_fd_exhaust_*');
       const blocked = Boolean(defense.l2Os || outcomeBlocked);
+      if (blocked) {
+        updateFdMetrics(Math.min(180, osL7State.fd_metrics.open_fds + 24), 512);
+      } else {
+        const opened = typeof resultMeasurements.opened_fds === 'number'
+          ? resultMeasurements.opened_fds
+          : typeof measurements.requested_fds === 'number'
+            ? measurements.requested_fds
+            : typeof p.opened_count === 'number'
+              ? p.opened_count
+              : typeof p.max_fds === 'number'
+                ? p.max_fds
+                : 920;
+        const limitVal = typeof resultMeasurements.soft_limit === 'number'
+          ? resultMeasurements.soft_limit
+          : typeof p.soft_limit === 'number'
+            ? p.soft_limit
+            : osL7State.fd_metrics.max_fds;
+        const hitEmfile = Boolean(resultMeasurements.hit_emfile);
+        const effectiveOpen = hitEmfile ? limitVal : Math.max(opened, Math.round(limitVal * 0.9));
+        updateFdMetrics(effectiveOpen, limitVal, '/tmp/pbl4_fd_exhaust_*');
+      }
       updateKillChainStageFromTag('FD_EXHAUSTION', blocked, blocked ? 'L2_OS_KERNEL_SHIELD' : null);
       io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
       io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
@@ -1933,14 +1993,54 @@ function syncLanConfigToRuntimeState() {
 
   if (targetChanged) {
     void defense.read().then(broadcastDefense).catch(broadcastDefense);
-  void defense
-    .syncBlocklistFromTarget()
-    .then((changed) => {
-      if (changed) broadcastAutoMitigation();
-    })
-    .catch(() => {});
+    void defense
+      .syncBlocklistFromTarget()
+      .then((changed) => {
+        if (changed) broadcastAutoMitigation();
+      })
+      .catch(() => {});
   }
 }
+
+/**
+ * GET /api/analytics/summary
+ * Thống kê tổng hợp phục vụ Dashboard Analytics & Xuất Snapshot báo cáo
+ */
+app.get('/api/analytics/summary', (_req: Request, res: Response) => {
+  const ruleStats = detectionEngine.getRuleStats();
+  const packetStats = detectionEngine.getPacketStats();
+  const autoState = defense.getAutoMitigationState();
+  const totalAttackHits = ruleStats.total_hits;
+  const blockRatePct =
+    totalAttackHits > 0
+      ? Math.round((ruleStats.mitigated_hits / totalAttackHits) * 1000) / 10
+      : 0;
+
+  res.status(200).json({
+    success: true,
+    generated_at: new Date().toISOString(),
+    kpi: {
+      total_attacks: totalAttackHits,
+      mitigated_attacks: ruleStats.mitigated_hits,
+      unmitigated_attacks: ruleStats.unmitigated_hits,
+      block_rate_pct: blockRatePct,
+      suppressed_alerts: ruleStats.suppressed_hits,
+      by_layer: ruleStats.by_layer,
+      mitigated_by_layer: ruleStats.mitigated_by_layer,
+      unmitigated_by_layer: ruleStats.unmitigated_by_layer,
+      active_blocked_ips: autoState.active_blocklist.length,
+      auto_blocked_ips: autoState.metrics.auto_blocked_count,
+      manual_blocked_ips: autoState.metrics.manual_blocked_count,
+      last_auto_reaction_ms: autoState.metrics.last_reaction_ms,
+      avg_auto_reaction_ms: autoState.metrics.avg_reaction_ms,
+      total_auto_actions: autoState.metrics.total_auto_actions,
+    },
+    defense_layers: defense.getLayersState(),
+    packet_stats: packetStats,
+    rule_stats: ruleStats,
+    auto_mitigation: autoState,
+  });
+});
 
 lanConfigManager.onChange(() => {
   syncLanConfigToRuntimeState();
