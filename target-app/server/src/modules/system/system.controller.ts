@@ -24,7 +24,10 @@ import { DatabaseService } from '../../database/database.service';
 import { DynamicRateLimitGuard } from '../defense/guards/dynamic-rate-limit.guard';
 import { IpBlocklistService } from '../defense/ip-blocklist.service';
 import { envConfig, getLanIpv4Addresses } from '../../config/env.config';
-import { getTelemetryDeliveryStats } from '../../common/interceptors/telemetry.interceptor';
+import {
+  extractClientIp,
+  getTelemetryDeliveryStats,
+} from '../../common/interceptors/telemetry.interceptor';
 import { resetL7RuleTrackers } from '../../common/rules/l7-rule-matcher';
 
 const execAsync = promisify(exec);
@@ -75,17 +78,14 @@ export class SystemController {
       }
     }
 
-    const clientIp =
-      req?.headers['x-forwarded-for'] ||
-      req?.socket.remoteAddress ||
-      '127.0.0.1';
+    const clientIp = extractClientIp(req);
 
     return {
       status: 'success',
       message: 'pong',
       server_time: serverTime,
       server_iso: new Date(serverTime).toISOString(),
-      client_ip: String(clientIp).replace('::ffff:', ''),
+      client_ip: clientIp,
       echo: echoMsg,
       latency_ms: estimatedLatencyMs,
     };

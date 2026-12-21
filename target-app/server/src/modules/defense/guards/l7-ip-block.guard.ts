@@ -29,7 +29,15 @@ const CONTROL_PLANE_PREFIXES = [
   '/api/defense',
   '/api/system/health',
   '/api/system/reset',
+  '/api/system/ping',
 ];
+
+function isControlPlanePath(endpoint: string): boolean {
+  const pathname = endpoint.split('?')[0].replace(/\/+$/, '') || '/';
+  return CONTROL_PLANE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
 
 @Injectable()
 export class L7IpBlockGuard implements CanActivate {
@@ -43,9 +51,7 @@ export class L7IpBlockGuard implements CanActivate {
     const endpoint = String(req?.originalUrl || req?.url || '');
 
     // Không bao giờ khóa các endpoint điều khiển/giám sát của Máy 3 (God-View) & Admin
-    if (
-      CONTROL_PLANE_PREFIXES.some((prefix) => endpoint.startsWith(prefix))
-    ) {
+    if (isControlPlanePath(endpoint)) {
       return true;
     }
 

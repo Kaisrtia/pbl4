@@ -187,10 +187,11 @@ describe('IpBlocklistService & L7IpBlockGuard (Task F3-T3)', () => {
       };
     };
 
-    // Control plane routes must NEVER be locked out
+    // Control plane routes must NEVER be locked out (including /api/system/ping for Lab Drawer status)
     expect(guard.canActivate(makeCtx('/api/defense/blocklist').ctx)).toBe(true);
     expect(guard.canActivate(makeCtx('/api/system/health').ctx)).toBe(true);
     expect(guard.canActivate(makeCtx('/api/system/reset').ctx)).toBe(true);
+    expect(guard.canActivate(makeCtx('/api/system/ping?t=12345').ctx)).toBe(true);
 
     // Business routes must return 403 L3_IP_BLOCKLIST_ACTIVE
     const blockedReq = makeCtx('/api/products');

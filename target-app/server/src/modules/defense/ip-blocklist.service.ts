@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { envConfig } from '../../config/env.config';
 import { DEFENSE_SERVICE_TOKEN, IDefenseService } from './defense.constants';
+import { normalizeClientIp } from '../../common/utils/client-ip.util';
 
 export type IpBlockMode = 'AUTO' | 'MANUAL';
 
@@ -85,8 +86,7 @@ export class IpBlocklistService {
   }
 
   private normalizeIp(ip: string): string {
-    const cleaned = String(ip || '').trim().replace(/^::ffff:/, '');
-    return cleaned === '::1' ? '127.0.0.1' : cleaned;
+    return normalizeClientIp(ip) || String(ip || '').trim();
   }
 
   private pruneExpired(nowMs = Date.now()): number {

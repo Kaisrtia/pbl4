@@ -13,6 +13,12 @@ import https from 'https';
 import { envConfig } from '../../config/env.config';
 import { evaluateL7Rules } from '../rules/l7-rule-matcher';
 import { IpBlocklistService } from '../../modules/defense/ip-blocklist.service';
+import {
+  extractClientIp,
+  normalizeClientIp,
+} from '../utils/client-ip.util';
+
+export { extractClientIp, normalizeClientIp };
 
 export interface TelemetryDeliveryStats {
   target_url: string;
@@ -38,17 +44,6 @@ export function getTelemetryDeliveryStats(): TelemetryDeliveryStats {
     target_url:
       process.env.GODVIEW_TELEMETRY_URL || envConfig.godviewTelemetryUrl,
   };
-}
-
-export function extractClientIp(req: any): string {
-  const forwarded = req?.headers?.['x-forwarded-for'];
-  const rawIp = Array.isArray(forwarded)
-    ? forwarded[0]
-    : typeof forwarded === 'string' && forwarded.trim().length > 0
-      ? forwarded.split(',')[0]
-      : req?.ip || req?.socket?.remoteAddress || '127.0.0.1';
-  const cleaned = String(rawIp).trim().replace(/^::ffff:/, '');
-  return cleaned === '::1' ? '127.0.0.1' : cleaned;
 }
 
 export function sendTelemetryPayload(payload: Record<string, unknown>): void {
