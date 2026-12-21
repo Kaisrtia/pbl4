@@ -4,6 +4,24 @@ import { DEFENSE_SERVICE_TOKEN, IDefenseService } from './defense.constants';
 
 export type IpBlockMode = 'AUTO' | 'MANUAL';
 
+export const L7_RULE_RISK_WEIGHTS: Readonly<Record<string, number>> = {
+  'L7-SQLI-001': 12,
+  'L7-CMDI-001': 12,
+  'L7-EXFIL-001': 12,
+  'L7-DOS-001': 11,
+  'L7-TRAV-001': 9,
+  'L7-BRUTE-001': 6,
+};
+
+const DEFAULT_RULE_RISK_WEIGHT = 10;
+const SCORE_POINTS_PER_THRESHOLD_UNIT = 10;
+
+interface ViolationEvent {
+  timestamp: number;
+  ruleId: string;
+  weight: number;
+}
+
 export interface BlockedIpEntry {
   ip: string;
   mode: IpBlockMode;
@@ -12,6 +30,7 @@ export interface BlockedIpEntry {
   blocked_at: string;
   expires_at: string | null;
   violation_count: number;
+  risk_score?: number;
   hits_blocked: number;
 }
 
@@ -19,6 +38,9 @@ export interface RecordViolationResult {
   ip: string;
   violation_count: number;
   threshold: number;
+  weight_applied: number;
+  risk_score: number;
+  score_threshold: number;
   auto_block_enabled: boolean;
   auto_blocked: boolean;
   entry?: BlockedIpEntry;
@@ -28,18 +50,37 @@ export interface RecordViolationResult {
 export class IpBlocklistService {
   private readonly logger = new Logger(IpBlocklistService.name);
   private readonly blockedIps = new Map<string, BlockedIpEntry>();
-  private readonly violationWindows = new Map<string, number[]>();
+  private readonly violationWindows = new Map<string, ViolationEvent[]>();
 
   constructor(
     @Inject(DEFENSE_SERVICE_TOKEN)
     private readonly defenseService: IDefenseService,
   ) {}
 
+  getRuleWeight(ruleId: string): number {
+    return L7_RULE_RISK_WEIGHTS[ruleId] ?? DEFAULT_RULE_RISK_WEIGHT;
+  }
+
+  getScoreThreshold(): number {
+    return (
+      Math.max(1, envConfig.autoBlock.violationThreshold) *
+      SCORE_POINTS_PER_THRESHOLD_UNIT
+    );
+  }
+
+  getDecayHalfLifeMs(): number {
+    return Math.max(1000, Math.floor(envConfig.autoBlock.windowMs / 2));
+  }
+
   getConfig() {
     return {
+      scoring_mode: 'WEIGHTED_EXPONENTIAL_DECAY',
       violation_threshold: envConfig.autoBlock.violationThreshold,
+      score_threshold: this.getScoreThreshold(),
       window_ms: envConfig.autoBlock.windowMs,
+      decay_half_life_ms: this.getDecayHalfLifeMs(),
       ban_duration_ms: envConfig.autoBlock.banDurationMs,
+      rule_weights: { ...L7_RULE_RISK_WEIGHTS },
     };
   }
 
@@ -55,6 +96,20 @@ export class IpBlocklistService {
         this.logger.log(`[L7 BLOCKLIST] Expired IP ban removed: ${ip}`);
       }
     }
+  }
+
+  private computeDecayedRiskScore(
+    events: ViolationEvent[],
+    nowMs: number,
+  ): number {
+    const halfLifeMs = this.getDecayHalfLifeMs();
+    let total = 0;
+    for (const ev of events) {
+      const elapsedMs = Math.max(0, nowMs - ev.timestamp);
+      const decayFactor = Math.pow(0.5, elapsedMs / halfLifeMs);
+      total += ev.weight * decayFactor;
+    }
+    return Math.round(total * 100) / 100;
   }
 
   isBlocked(ip: string, nowMs = Date.now()): BlockedIpEntry | null {
@@ -80,6 +135,7 @@ export class IpBlocklistService {
       ruleId?: string;
       durationMs?: number | null;
       violationCount?: number;
+      riskScore?: number;
       nowMs?: number;
     },
   ): BlockedIpEntry {
@@ -103,12 +159,15 @@ export class IpBlocklistService {
           ? new Date(nowMs + duration).toISOString()
           : null,
       violation_count: options.violationCount ?? 1,
+      ...(options.riskScore !== undefined
+        ? { risk_score: options.riskScore }
+        : {}),
       hits_blocked: 0,
     };
 
     this.blockedIps.set(normIp, entry);
     this.logger.warn(
-      `[L7 IP BAN - ${entry.mode}] Blocked IP ${normIp} (rule=${entry.rule_id || 'MANUAL'}, expires=${entry.expires_at || 'never'}): ${entry.reason}`,
+      `[L7 IP BAN - ${entry.mode}] Blocked IP ${normIp} (rule=${entry.rule_id || 'MANUAL'}, score=${entry.risk_score ?? 'N/A'}, expires=${entry.expires_at || 'never'}): ${entry.reason}`,
     );
     return { ...entry };
   }
@@ -136,30 +195,37 @@ export class IpBlocklistService {
   ): RecordViolationResult {
     const normIp = this.normalizeIp(ip);
     const threshold = envConfig.autoBlock.violationThreshold;
+    const scoreThreshold = this.getScoreThreshold();
     const windowMs = envConfig.autoBlock.windowMs;
+    const weight = this.getRuleWeight(ruleId);
     const autoBlockEnabled = this.defenseService.isAutoBlockEnabled();
 
     const prev = this.violationWindows.get(normIp) || [];
-    const active = prev.filter((ts) => nowMs - ts <= windowMs);
-    active.push(nowMs);
+    const active = prev.filter((ev) => nowMs - ev.timestamp <= windowMs);
+    active.push({ timestamp: nowMs, ruleId, weight });
     this.violationWindows.set(normIp, active);
 
     const violationCount = active.length;
+    const riskScore = this.computeDecayedRiskScore(active, nowMs);
     const existing = this.isBlocked(normIp, nowMs);
 
-    if (autoBlockEnabled && !existing && violationCount >= threshold) {
+    if (autoBlockEnabled && !existing && riskScore >= scoreThreshold) {
       const entry = this.blockIp(normIp, {
         mode: 'AUTO',
-        reason: `Auto-blocked after ${violationCount} L7 violations (${reason})`,
+        reason: `Auto-blocked after ${violationCount} L7 violations (risk=${riskScore}/${scoreThreshold}, ${reason})`,
         ruleId,
         durationMs: envConfig.autoBlock.banDurationMs,
         violationCount,
+        riskScore,
         nowMs,
       });
       return {
         ip: normIp,
         violation_count: violationCount,
         threshold,
+        weight_applied: weight,
+        risk_score: riskScore,
+        score_threshold: scoreThreshold,
         auto_block_enabled: true,
         auto_blocked: true,
         entry,
@@ -170,6 +236,9 @@ export class IpBlocklistService {
       ip: normIp,
       violation_count: violationCount,
       threshold,
+      weight_applied: weight,
+      risk_score: riskScore,
+      score_threshold: scoreThreshold,
       auto_block_enabled: autoBlockEnabled,
       auto_blocked: false,
       entry: existing || undefined,
