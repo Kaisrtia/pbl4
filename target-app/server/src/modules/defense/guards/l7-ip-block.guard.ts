@@ -12,6 +12,19 @@ import {
 import { envConfig } from '../../../config/env.config';
 import { IpBlocklistService } from '../ip-blocklist.service';
 
+const RULE_ID_TO_ATTACK_TAG: Readonly<Record<string, string>> = {
+  'L7-SQLI-001': 'SQL_INJECTION',
+  'L7-DOS-001': 'HEAVY_DOS',
+  'L7-CMDI-001': 'COMMAND_INJECTION',
+  'L7-TRAV-001': 'PATH_TRAVERSAL',
+  'L7-EXFIL-001': 'DATA_EXFILTRATION',
+  'L7-BRUTE-001': 'BRUTE_FORCE',
+};
+
+export function resolveAttackTagFromRuleId(ruleId: string): string {
+  return RULE_ID_TO_ATTACK_TAG[ruleId] || 'BRUTE_FORCE';
+}
+
 const CONTROL_PLANE_PREFIXES = [
   '/api/defense',
   '/api/system/health',
@@ -55,6 +68,7 @@ export class L7IpBlockGuard implements CanActivate {
       updated.rule_id && /^L[127]-[A-Z]+-\d+$/.test(updated.rule_id)
         ? updated.rule_id
         : 'L7-BRUTE-001';
+    const resolvedAttackTag = resolveAttackTagFromRuleId(resolvedRuleId);
 
     // Đẩy ngay telemetry về God-View vì NestJS Guard chạy trước Interceptor
     sendTelemetryPayload({
@@ -73,7 +87,7 @@ export class L7IpBlockGuard implements CanActivate {
         offending_payload: `IP ${clientIp} blocked (${updated.reason})`,
       },
       is_suspicious: true,
-      attack_tag: 'BRUTE_FORCE',
+      attack_tag: resolvedAttackTag,
       defense_action: 'blocked',
       rule_id: resolvedRuleId,
       metadata: {

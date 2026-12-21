@@ -1,6 +1,9 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { IpBlocklistService } from './ip-blocklist.service';
-import { L7IpBlockGuard } from './guards/l7-ip-block.guard';
+import {
+  L7IpBlockGuard,
+  resolveAttackTagFromRuleId,
+} from './guards/l7-ip-block.guard';
 import { IDefenseService } from './defense.constants';
 
 describe('IpBlocklistService & L7IpBlockGuard (Task F3-T3)', () => {
@@ -72,6 +75,46 @@ describe('IpBlocklistService & L7IpBlockGuard (Task F3-T3)', () => {
     });
     expect(service.isBlocked('192.168.1.88', baseMs + 500)).not.toBeNull();
     expect(service.isBlocked('192.168.1.88', baseMs + 1500)).toBeNull();
+    expect(service.recordBlockedHit('192.168.1.88', baseMs + 1600)).toBeNull();
+  });
+
+  it('clears stale violation history when a short ban expires so IP is not re-banned on 1st post-expiry event', () => {
+    autoBlockEnabled = true;
+    const baseMs = 1_700_000_350_000;
+
+    // Accumulate 2 SQLi violations (score ~24) then apply a short 2s ban
+    service.recordViolation('192.168.1.55', 'L7-SQLI-001', 'SQLi', baseMs);
+    service.recordViolation('192.168.1.55', 'L7-SQLI-001', 'SQLi', baseMs + 200);
+    service.blockIp('192.168.1.55', {
+      mode: 'AUTO',
+      reason: 'Short ban',
+      ruleId: 'L7-SQLI-001',
+      durationMs: 2000,
+      nowMs: baseMs + 300,
+    });
+
+    // After ban expires (+2500ms, still inside 30s window), listBlocked prunes ban & old violations
+    expect(service.listBlocked(baseMs + 2500)).toHaveLength(0);
+
+    // Next single violation starts fresh (risk_score = 12 < 30, NOT immediately re-banned)
+    const afterExpiry = service.recordViolation(
+      '192.168.1.55',
+      'L7-SQLI-001',
+      'SQLi',
+      baseMs + 2600,
+    );
+    expect(afterExpiry.violation_count).toBe(1);
+    expect(afterExpiry.risk_score).toBe(12);
+    expect(afterExpiry.auto_blocked).toBe(false);
+  });
+
+  it('maps rule IDs accurately to attack tags in L7IpBlockGuard telemetry', () => {
+    expect(resolveAttackTagFromRuleId('L7-SQLI-001')).toBe('SQL_INJECTION');
+    expect(resolveAttackTagFromRuleId('L7-DOS-001')).toBe('HEAVY_DOS');
+    expect(resolveAttackTagFromRuleId('L7-CMDI-001')).toBe('COMMAND_INJECTION');
+    expect(resolveAttackTagFromRuleId('L7-TRAV-001')).toBe('PATH_TRAVERSAL');
+    expect(resolveAttackTagFromRuleId('L7-EXFIL-001')).toBe('DATA_EXFILTRATION');
+    expect(resolveAttackTagFromRuleId('L7-BRUTE-001')).toBe('BRUTE_FORCE');
   });
 
   it('weights CRITICAL SQLi/DoS higher than low-weight brute-force typos and decays risk score over time', () => {
