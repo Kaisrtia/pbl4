@@ -30,7 +30,26 @@ let appState = {
   defense: {},
   currentUser: null,
   serverStatus: { online: false, rttMs: null },
-  activeLabSimState: 'normal', // 'normal', 'syn', 'rst', 'arp'
+  wireStats: {
+    allowed: 0,
+    denied: 0,
+    rateLimited: 0,
+    banned: 0,
+    total: 0,
+  },
+  dosRun: {
+    running: false,
+    total: 15,
+    completed: 0,
+    allowed: 0,
+    rateLimited: 0,
+    banned: 0,
+    errors: 0,
+    latencies: [],
+    totalMs: 0,
+    lastBanInfo: null,
+  },
+  activeBanTimer: null,
 };
 
 // ------------------------------------------------------------------------------
@@ -50,15 +69,21 @@ function getAuthToken() {
 }
 
 /**
- * Universal API Fetcher with Automatic Wire Logging & Error Tracking
+ * Universal API Fetcher with Automatic Wire Logging, L7 Header Capture & Error Tracking
  */
 async function apiFetch(endpoint, options = {}) {
   const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint}`;
   const method = options.method || 'GET';
+  const timeoutMs = options.timeoutMs || 8000;
+  const trackWireStats = options.trackWireStats !== false;
+  const fetchOptions = { ...options };
+  delete fetchOptions.timeoutMs;
+  delete fetchOptions.trackWireStats;
+
   const headers = {
     'Accept': 'application/json, text/plain, */*',
     'x-session-id': getSessionId(),
-    ...(options.headers || {}),
+    ...(fetchOptions.headers || {}),
   };
 
   const token = getAuthToken();
@@ -66,20 +91,33 @@ async function apiFetch(endpoint, options = {}) {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  if (options.body && typeof options.body === 'object' && !(options.body instanceof FormData)) {
+  if (
+    fetchOptions.body &&
+    typeof fetchOptions.body === 'object' &&
+    !(fetchOptions.body instanceof FormData)
+  ) {
     headers['Content-Type'] = 'application/json';
-    options.body = JSON.stringify(options.body);
+    fetchOptions.body = JSON.stringify(fetchOptions.body);
   }
 
   const startTime = performance.now();
   let status = 0;
   let responseData = null;
-  let isError = false;
 
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...options, headers });
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      ...fetchOptions,
+      headers,
+    });
     status = res.status;
-    const duration = Math.round(performance.now() - startTime);
+    const durationMs = Math.round(performance.now() - startTime);
+
+    const capturedHeaders = {
+      l7RuleId: res.headers.get('x-l7-rule-id') || null,
+      l7BlockedBy: res.headers.get('x-l7-blocked-by') || null,
+      securityWarning: res.headers.get('x-security-warning') || null,
+    };
 
     const contentType = res.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
@@ -88,63 +126,267 @@ async function apiFetch(endpoint, options = {}) {
       responseData = await res.text();
     }
 
-    logWirePacket(method, endpoint, status, duration, options.body, responseData);
+    logWirePacket({
+      method,
+      endpoint,
+      status,
+      durationMs,
+      resData: responseData,
+      headers: capturedHeaders,
+      trackWireStats,
+    });
 
     if (!res.ok) {
-      isError = true;
       const errorMsg =
         (responseData && responseData.message) ||
         (responseData && responseData.error) ||
         `HTTP ${status}`;
-      return { ok: false, status, data: responseData, error: errorMsg };
+      return {
+        ok: false,
+        status,
+        data: responseData,
+        error: errorMsg,
+        durationMs,
+        headers: capturedHeaders,
+      };
     }
 
-    return { ok: true, status, data: responseData };
+    return {
+      ok: true,
+      status,
+      data: responseData,
+      durationMs,
+      headers: capturedHeaders,
+    };
   } catch (err) {
-    const duration = Math.round(performance.now() - startTime);
-    logWirePacket(method, endpoint, 'NET_ERR', duration, options.body, err.message);
-    return { ok: false, status: 0, error: err.message };
+    const durationMs = Math.round(performance.now() - startTime);
+    const emptyHeaders = {
+      l7RuleId: null,
+      l7BlockedBy: null,
+      securityWarning: null,
+    };
+    logWirePacket({
+      method,
+      endpoint,
+      status: 'NET_ERR',
+      durationMs,
+      resData: err.message,
+      headers: emptyHeaders,
+      trackWireStats,
+    });
+    return {
+      ok: false,
+      status: 0,
+      error: err.message,
+      durationMs,
+      headers: emptyHeaders,
+    };
   }
 }
 
 /**
- * Appends formatted HTTP packets to the Lab Drawer Wire Log
+ * Escapes HTML special characters for safe DOM rendering
  */
 function escapeText(value) {
-  return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+  return String(value).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[c]);
 }
-function logWirePacket(method, endpoint, status, durationMs, reqBody, resData) {
+
+function isIpBanResponse(res) {
+  if (!res) return false;
+  return (
+    res.status === 403 &&
+    (res.data?.shield === 'L3_IP_BLOCKLIST_ACTIVE' ||
+      Boolean(res.headers?.l7BlockedBy))
+  );
+}
+
+function extractBanDetails(res) {
+  const body = res?.data && typeof res.data === 'object' ? res.data : {};
+  return {
+    mode:
+      body.block_mode ||
+      (res?.headers?.l7BlockedBy?.includes('MANUAL') ? 'MANUAL' : 'AUTO'),
+    clientIp: body.client_ip || 'client',
+    reason: body.reason || body.message || 'Blocked by L3 IP Blocklist',
+    ruleId: res?.headers?.l7RuleId || body.rule_id || 'L7-IP-BAN',
+    blockedBy:
+      res?.headers?.l7BlockedBy ||
+      `L7_IP_BAN_${body.block_mode || 'AUTO'}`,
+    expiresAt: body.expires_at || null,
+    hitsBlocked: body.hits_blocked ?? null,
+  };
+}
+
+function formatBanExpiryText(expiresAt) {
+  if (!expiresAt) {
+    return 'Vô thời hạn (Manual Ban — gỡ từ God-View / Reset Lab)';
+  }
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) {
+    return String(expiresAt);
+  }
+  const remainSec = Math.max(0, Math.ceil((expMs - Date.now()) / 1000));
+  const timeStr = new Date(expMs).toLocaleTimeString('vi-VN', {
+    hour12: false,
+  });
+  if (remainSec <= 0) {
+    return `Đã hết hạn lúc ${timeStr} (thử lại để kiểm tra)`;
+  }
+  return `Còn ${remainSec}s (hết hạn lúc ${timeStr})`;
+}
+
+function renderWireStatsUI() {
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(val);
+  };
+  setVal('wire-stat-allowed', appState.wireStats.allowed);
+  setVal('wire-stat-denied', appState.wireStats.denied);
+  setVal('wire-stat-ratelimited', appState.wireStats.rateLimited);
+  setVal('wire-stat-banned', appState.wireStats.banned);
+}
+
+function clearWireLogAndStats() {
+  appState.wireStats = {
+    allowed: 0,
+    denied: 0,
+    rateLimited: 0,
+    banned: 0,
+    total: 0,
+  };
+  renderWireStatsUI();
+
+  const summary = document.getElementById('dos-burst-summary');
+  if (summary) summary.classList.add('hidden');
+
+  const wireBox = document.getElementById('drawer-wire-box');
+  if (wireBox) {
+    wireBox.innerHTML =
+      '<p class="text-emerald-400 text-[11px]">&gt; Wire Log đã được làm sạch — sẵn sàng ghi nhận phiên mới</p>';
+  }
+}
+
+/**
+ * Appends formatted HTTP packets to the Lab Drawer Mini Wire Log
+ */
+function logWirePacket({
+  method,
+  endpoint,
+  status,
+  durationMs,
+  resData,
+  headers,
+  trackWireStats = true,
+}) {
+  const cleanEndpoint = String(endpoint || '').replace(/^https?:\/\/[^/]+/, '');
+  const isInternalControl =
+    cleanEndpoint.startsWith('/defense/') ||
+    cleanEndpoint.startsWith('/system/ping') ||
+    cleanEndpoint.startsWith('/system/health');
+
+  if (trackWireStats && !isInternalControl) {
+    appState.wireStats.total += 1;
+    if (typeof status === 'number' && status >= 200 && status < 300) {
+      appState.wireStats.allowed += 1;
+    } else if (status === 401 || status === 400) {
+      appState.wireStats.denied += 1;
+    } else if (status === 429) {
+      appState.wireStats.rateLimited += 1;
+    } else if (status === 403) {
+      appState.wireStats.banned += 1;
+    }
+    renderWireStatsUI();
+  }
+
   const wireBox = document.getElementById('drawer-wire-box');
   if (!wireBox) return;
 
   const now = new Date().toLocaleTimeString('vi-VN', { hour12: false });
-  let statusColor = 'text-emerald-400';
-  if (status === 429) statusColor = 'text-amber-400';
-  else if (status >= 400 || status === 'NET_ERR') statusColor = 'text-rose-400';
+  let statusBadgeClass =
+    'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
+  let methodColor = 'text-emerald-300';
 
-  const entry = document.createElement('div');
-  entry.className = 'py-1 border-b border-slate-800/60 font-mono text-[11px] leading-tight';
-
-  const cleanEndpoint = endpoint.replace(/^http:\/\/[^/]+/, '');
-  let preview = '';
-  if (resData && typeof resData === 'object') {
-    preview = resData.message || (resData.status ? `status: ${resData.status}` : '');
+  if (status === 429) {
+    statusBadgeClass = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+    methodColor = 'text-amber-300';
+  } else if (status === 403) {
+    statusBadgeClass = 'bg-rose-500/25 text-rose-200 border-rose-500/50';
+    methodColor = 'text-rose-300';
+  } else if (status === 401 || status === 400) {
+    statusBadgeClass = 'bg-sky-500/20 text-sky-300 border-sky-500/40';
+    methodColor = 'text-sky-300';
+  } else if (status >= 400 || status === 'NET_ERR') {
+    statusBadgeClass = 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+    methodColor = 'text-rose-300';
   }
 
+  let latencyClass = 'text-slate-400';
+  if (durationMs >= 400) latencyClass = 'text-rose-400 font-bold';
+  else if (durationMs >= 150) latencyClass = 'text-amber-300 font-semibold';
+
+  const ruleId =
+    headers?.l7RuleId ||
+    (resData && typeof resData === 'object' ? resData.rule_id : null);
+  const blockedBy =
+    headers?.l7BlockedBy ||
+    (status === 429 && resData?.shield ? resData.shield : null);
+
+  let preview = '';
+  if (resData && typeof resData === 'object') {
+    preview =
+      resData.reason ||
+      resData.message ||
+      (resData.server_load ? `load: ${resData.server_load}` : '') ||
+      (resData.status ? `status: ${resData.status}` : '');
+  } else if (typeof resData === 'string' && status === 'NET_ERR') {
+    preview = resData;
+  }
+
+  const headerBadges = [];
+  if (ruleId) {
+    headerBadges.push(
+      `<span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/35 text-[9px]">X-L7-Rule-Id: ${escapeText(ruleId)}</span>`,
+    );
+  }
+  if (blockedBy) {
+    headerBadges.push(
+      `<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-500/35 text-[9px]">X-L7-Blocked-By: ${escapeText(blockedBy)}</span>`,
+    );
+  }
+
+  const entry = document.createElement('div');
+  entry.className =
+    'py-1.5 border-b border-slate-800/70 font-mono text-[11px] leading-tight space-y-1';
+
   entry.innerHTML = `
-    <div class="flex items-center justify-between">
-      <span class="${statusColor} font-semibold">${escapeText(method)} ${escapeText(cleanEndpoint)}</span>
-      <span class="text-slate-500 text-[10px]">${durationMs}ms [${now}]</span>
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span class="px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 ${statusBadgeClass}">${escapeText(status)}</span>
+        <span class="${methodColor} font-semibold truncate">${escapeText(method)} ${escapeText(cleanEndpoint)}</span>
+      </div>
+      <span class="shrink-0 text-[10px] ${latencyClass}">${durationMs}ms <span class="text-slate-600 font-normal">[${now}]</span></span>
     </div>
-    <div class="text-slate-400 text-[10px] flex items-center justify-between mt-0.5">
-      <span>Status: <strong class="${statusColor}">${status}</strong></span>
-      <span class="truncate max-w-[180px] text-slate-500">${escapeText(preview)}</span>
-    </div>
+    ${
+      headerBadges.length > 0
+        ? `<div class="flex flex-wrap gap-1">${headerBadges.join('')}</div>`
+        : ''
+    }
+    ${
+      preview
+        ? `<div class="text-[10px] text-slate-400 truncate">${escapeText(preview)}</div>`
+        : ''
+    }
   `;
 
-  // Prepend to top and limit to 20 entries
+  // Prepend to top and limit to 30 entries
   wireBox.insertBefore(entry, wireBox.firstChild);
-  while (wireBox.children.length > 20) {
+  while (wireBox.children.length > 30) {
     wireBox.removeChild(wireBox.lastChild);
   }
 }
@@ -152,8 +394,8 @@ function logWirePacket(method, endpoint, status, durationMs, reqBody, resData) {
 // ------------------------------------------------------------------------------
 // 2. PRODUCTS & CATEGORIES CONTROLLER
 // ------------------------------------------------------------------------------
-async function fetchCategories() {
-  const res = await apiFetch('/products/categories');
+async function fetchCategories(options = {}) {
+  const res = await apiFetch('/products/categories', options);
   if (!res.ok || !res.data) return;
 
   const categories = res.data.data?.categories || [];
@@ -184,7 +426,7 @@ async function fetchCategories() {
   container.innerHTML = html;
 }
 
-async function fetchProducts() {
+async function fetchProducts(options = {}) {
   const grid = document.getElementById('product-grid');
   if (!grid) return;
 
@@ -216,9 +458,21 @@ async function fetchProducts() {
   }
 
   const queryStr = params.toString() ? `?${params.toString()}` : '';
-  const res = await apiFetch(`/products${queryStr}`);
+  const res = await apiFetch(`/products${queryStr}`, options);
 
   if (!res.ok || !res.data) {
+    if (isIpBanResponse(res)) {
+      const ban = extractBanDetails(res);
+      grid.innerHTML = `
+        <div class="col-span-full py-14 px-6 text-center rounded-2xl border border-rose-200 bg-rose-50/70 text-rose-900">
+          <span class="material-symbols-outlined text-4xl text-rose-500 mb-2">gpp_bad</span>
+          <p class="font-bold text-rose-900">403 Forbidden — L7 IP Blocklist (${escapeText(ban.mode)})</p>
+          <p class="text-[13px] text-rose-700 mt-1">${escapeText(ban.reason)}</p>
+          <p class="text-[11px] font-mono text-rose-600 mt-2">Rule: ${escapeText(ban.ruleId)} · ${escapeText(formatBanExpiryText(ban.expiresAt))}</p>
+        </div>
+      `;
+      return;
+    }
     grid.innerHTML = `
       <div class="col-span-full py-16 text-center text-slate-500">
         <span class="material-symbols-outlined text-4xl text-rose-400 mb-2">cloud_off</span>
@@ -330,8 +584,8 @@ function handleSortChange(sortValue) {
 // ------------------------------------------------------------------------------
 // 3. CART API OPERATIONS & CART DRAWER
 // ------------------------------------------------------------------------------
-async function fetchCart() {
-  const res = await apiFetch('/cart');
+async function fetchCart(options = {}) {
+  const res = await apiFetch('/cart', options);
   if (res.ok && res.data && res.data.data) {
     appState.cart = res.data.data;
     updateCartBadge(appState.cart.total_items || 0);
@@ -344,12 +598,6 @@ function updateCartBadge(count) {
 }
 
 async function handleAddToCart(productId, name, price) {
-  // Check for simulated SYN Flood error
-  if (appState.activeLabSimState === 'syn') {
-    showToast('Lỗi 504 Gateway Timeout', 'Không thể thêm sản phẩm: Máy chủ đang bị tấn công SYN Flood');
-    return;
-  }
-
   const res = await apiFetch('/cart', {
     method: 'POST',
     body: { productId, quantity: 1 },
@@ -360,6 +608,12 @@ async function handleAddToCart(productId, name, price) {
     updateCartBadge(appState.cart.total_items || 0);
     const formatted = new Intl.NumberFormat('vi-VN').format(price) + ' ₫';
     showToast('Đã thêm vào giỏ hàng', `${name} • ${formatted}`);
+  } else if (isIpBanResponse(res)) {
+    const ban = extractBanDetails(res);
+    showToast(
+      `403 Forbidden (${ban.mode} IP Ban)`,
+      `${ban.reason} • ${formatBanExpiryText(ban.expiresAt)}`,
+    );
   } else if (res.status === 429) {
     showToast('429 Too Many Requests', 'Khiên Rate Limit L3 chặn thao tác quá nhanh');
   } else {
@@ -475,7 +729,32 @@ function renderCartModal() {
 // ------------------------------------------------------------------------------
 // 4. AUTHENTICATION & USER PROFILE CONTROLLER (JWT AUTHORIZATION)
 // ------------------------------------------------------------------------------
+function clearAuthFeedback() {
+  const box = document.getElementById('auth-feedback-box');
+  if (box) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+  }
+}
+
+function renderAuthFeedback(variant, title, detailsHtml) {
+  const box = document.getElementById('auth-feedback-box');
+  if (!box) return;
+  const styles = {
+    vulnerable: 'bg-rose-50 border-rose-300 text-rose-900',
+    blocked: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+    banned: 'bg-rose-950 border-rose-600 text-rose-100',
+    ratelimit: 'bg-amber-50 border-amber-300 text-amber-900',
+  };
+  box.className = `rounded-2xl border p-3.5 text-[12px] leading-relaxed space-y-1 ${styles[variant] || styles.blocked}`;
+  box.innerHTML = `
+    <div class="font-bold font-mono text-[11px] uppercase tracking-wide">${escapeText(title)}</div>
+    <div class="text-[11px] space-y-0.5">${detailsHtml}</div>
+  `;
+}
+
 function openAuthModal() {
+  clearAuthFeedback();
   const modal = document.getElementById('auth-modal');
   const card = document.getElementById('auth-modal-card');
   if (modal && card) {
@@ -535,6 +814,7 @@ async function handleAuthSubmit(e) {
   e.preventDefault();
   const username = document.getElementById('modal-username').value;
   const password = document.getElementById('modal-password').value;
+  const isSqliPayload = username.includes("'") || username.includes('--');
 
   const res = await apiFetch('/auth/login', {
     method: 'POST',
@@ -548,24 +828,97 @@ async function handleAuthSubmit(e) {
     appState.currentUser = payload.user;
 
     updateHeaderAuthUI();
-    closeAuthModal();
 
     if (payload.warning || payload.sqli_bypassed) {
-      showToast('⚠️ SQLi Bypass Thành Công', payload.message || 'Đăng nhập không cần mật khẩu thành công!');
+      const ruleId = res.headers?.l7RuleId || 'L7-SQLI-001';
+      renderLabScenarioResult({
+        state: 'vulnerable',
+        scenario: 'SQL Injection (Chính · L3)',
+        badge: 'KHIÊN L3 TẮT · AUTH BYPASS (200)',
+        summary: `Đăng nhập vượt xác thực thành công quyền ${payload.user?.role?.toUpperCase() || 'ADMIN'} (${payload.user?.username || 'admin'}) trong ${res.durationMs}ms.`,
+        meta: [
+          `HTTP 200 OK`,
+          `Mode: ${payload.defense_mode || 'VULNERABLE_RAW_SQL'}`,
+          `X-L7-Rule-Id: ${ruleId}`,
+        ],
+      });
+      closeAuthModal();
+      showToast(
+        '⚠️ SQLi Bypass Thành Công (200 OK)',
+        `Chiếm quyền ${payload.user?.username} (${payload.user?.role}) — Khiên L3 đang TẮT!`,
+      );
     } else {
-      showToast('Đăng nhập thành công', `Chào mừng ${payload.user.fullName || payload.user.username} (JWT 30 ngày)`);
+      closeAuthModal();
+      showToast(
+        'Đăng nhập thành công',
+        `Chào mừng ${payload.user.fullName || payload.user.username} (JWT 30 ngày)`,
+      );
     }
 
-    // Refresh cart with authenticated context
     fetchCart();
-  } else if (res.status === 401) {
+  } else if (isIpBanResponse(res)) {
+    const ban = extractBanDetails(res);
+    renderAuthFeedback(
+      'banned',
+      `403 FORBIDDEN — L7 IP BAN (${ban.mode})`,
+      `
+        <p>${escapeText(ban.reason)}</p>
+        <p class="font-mono text-[10px] opacity-90">IP: ${escapeText(ban.clientIp)} · Rule: ${escapeText(ban.ruleId)} · ${escapeText(ban.blockedBy)}</p>
+        <p class="font-mono text-[10px] text-amber-300" data-ban-expiry="${escapeText(ban.expiresAt || '')}">Hết hạn: ${escapeText(formatBanExpiryText(ban.expiresAt))}</p>
+      `,
+    );
+    renderLabScenarioResult({
+      state: 'banned',
+      scenario: 'SQL Injection (Chính · L3)',
+      badge: `AUTO-BLOCK / BLOCKLIST · 403 (${ban.mode})`,
+      summary: `L7IpBlockGuard chặn thẳng IP ${ban.clientIp} ngay trước Controller (${res.durationMs}ms).`,
+      meta: [
+        `HTTP 403 Forbidden`,
+        `X-L7-Blocked-By: ${ban.blockedBy}`,
+        `X-L7-Rule-Id: ${ban.ruleId}`,
+      ],
+      banInfo: ban,
+    });
     showToast(
-      '401 Unauthorized',
-      appState.defense.l3_master
+      `403 Forbidden — IP Bị Chặn (${ban.mode})`,
+      `${ban.reason} • ${formatBanExpiryText(ban.expiresAt)}`,
+    );
+  } else if (res.status === 401 || res.status === 400) {
+    const ruleId = res.headers?.l7RuleId || (isSqliPayload ? 'L7-SQLI-001' : null);
+    const blockedByShield = isSqliPayload || appState.defense.l3_master || appState.defense.anti_sqli;
+    renderAuthFeedback(
+      'blocked',
+      `HTTP ${res.status} — ${blockedByShield ? 'KHIÊN L3 BẬT · PREPARED STATEMENT CHẶN SQLi' : 'SAI TÀI KHOẢN / MẬT KHẨU'}`,
+      `
+        <p>${escapeText(res.error || 'Tài khoản hoặc mật khẩu không chính xác')}</p>
+        ${ruleId ? `<p class="font-mono text-[10px]">Header X-L7-Rule-Id: ${escapeText(ruleId)} · Latency: ${res.durationMs}ms</p>` : ''}
+      `,
+    );
+    if (isSqliPayload) {
+      renderLabScenarioResult({
+        state: 'blocked',
+        scenario: 'SQL Injection (Chính · L3)',
+        badge: `KHIÊN L3 BẬT · CHẶN BỞI PREPARED STATEMENT (${res.status})`,
+        summary: `Payload "admin' --" bị vô hiệu hóa hoàn toàn bằng Parameterized Query trong ${res.durationMs}ms.`,
+        meta: [
+          `HTTP ${res.status}`,
+          ...(ruleId ? [`X-L7-Rule-Id: ${ruleId}`] : []),
+          ...(res.headers?.l7BlockedBy ? [`X-L7-Blocked-By: ${res.headers.l7BlockedBy}`] : []),
+        ],
+      });
+    }
+    showToast(
+      `${res.status} Unauthorized`,
+      blockedByShield
         ? 'Khiên L3 BẬT: Đã chặn đứng SQL Injection bằng Prepared Statement!'
         : 'Sai tài khoản hoặc mật khẩu',
     );
   } else if (res.status === 429) {
+    renderAuthFeedback(
+      'ratelimit',
+      '429 TOO MANY REQUESTS — RATE LIMITER L3',
+      `<p>Gửi request đăng nhập quá nhanh! Khiên Rate Limit L3 đã chặn tạm thời (${res.durationMs}ms).</p>`,
+    );
     showToast('429 Rate Limit', 'Gửi request đăng nhập quá nhanh! Khiên Rate Limit đang kích hoạt');
   } else {
     showToast('Lỗi đăng nhập', res.error || 'Không thể đăng nhập');
@@ -823,22 +1176,34 @@ function renderDefenseStatusUI() {
   const sqliPill = document.getElementById('defense-flag-sqli');
   const ratePill = document.getElementById('defense-flag-rate');
   const sanitPill = document.getElementById('defense-flag-sanit');
+  const autoBlockPill = document.getElementById('defense-flag-autoblock');
 
   const isMasterOn = appState.defense.l3_master;
   if (typeof isMasterOn !== 'boolean') {
     if (badge) badge.textContent = 'L3: CHƯA XÁC NHẬN';
     if (masterBtn) masterBtn.textContent = 'Chưa kết nối được Target — thử lại';
-    for (const pill of [sqliPill, ratePill, sanitPill]) {
+    for (const pill of [sqliPill, ratePill, sanitPill, autoBlockPill]) {
       if (pill) pill.textContent = 'UNKNOWN';
     }
     return;
   }
 
+  const isAutoBlockOn = Boolean(appState.defense.auto_block);
+
   if (badge) {
-    badge.textContent = isMasterOn ? 'L3 ON (BẢO VỆ)' : 'L3 OFF (LỖ HỔNG)';
-    badge.className = isMasterOn
-      ? 'bg-emerald-950 text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-800'
-      : 'bg-rose-950 text-rose-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-rose-800';
+    if (isMasterOn) {
+      badge.textContent = isAutoBlockOn ? 'L3 ON + AUTO-BAN' : 'L3 ON (BẢO VỆ)';
+      badge.className =
+        'bg-emerald-950 text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-800';
+    } else if (isAutoBlockOn) {
+      badge.textContent = 'L3 OFF · AUTO-BAN ON';
+      badge.className =
+        'bg-amber-950 text-amber-300 text-[10px] font-mono px-2 py-0.5 rounded-full border border-amber-700';
+    } else {
+      badge.textContent = 'L3 OFF (LỖ HỔNG)';
+      badge.className =
+        'bg-rose-950 text-rose-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-rose-800';
+    }
   }
 
   if (masterBtn) {
@@ -854,23 +1219,28 @@ function renderDefenseStatusUI() {
       : 'w-full p-3 rounded-xl border flex items-center justify-between transition-all bg-rose-950/40 border-rose-500/50 text-rose-300 hover:bg-rose-950/60';
   }
 
-  const updateSubPill = (elem, isOn, label) => {
+  const updateSubPill = (elem, isOn, label, activeTheme = 'emerald') => {
     if (!elem) return;
+    const onClasses =
+      activeTheme === 'amber'
+        ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+    const dotClass =
+      activeTheme === 'amber' ? 'bg-amber-400' : 'bg-emerald-400';
     elem.className = `px-2.5 py-1 rounded-lg font-mono text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-      isOn
-        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-        : 'bg-slate-800 text-slate-400 border border-slate-700'
+      isOn ? onClasses : 'bg-slate-800 text-slate-400 border border-slate-700'
     }`;
-    elem.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isOn ? 'bg-emerald-400' : 'bg-slate-500'}"></span> ${label}: ${isOn ? 'ON' : 'OFF'}`;
+    elem.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isOn ? dotClass : 'bg-slate-500'}"></span> ${label}: ${isOn ? 'ON' : 'OFF'}`;
   };
 
   updateSubPill(sqliPill, appState.defense.anti_sqli, 'Anti-SQLi');
   updateSubPill(ratePill, appState.defense.rate_limit, 'Rate Limit');
   updateSubPill(sanitPill, appState.defense.input_sanitization, 'Sanitize');
+  updateSubPill(autoBlockPill, isAutoBlockOn, 'Auto-Block', 'amber');
 }
 
 // ------------------------------------------------------------------------------
-// 6. TECHNICAL DOCUMENTS MODAL & EXFILTRATION LAB
+// 6. TECHNICAL DOCUMENTS MODAL (PUBLIC DATASHEETS ONLY ON STOREFRONT FE)
 // ------------------------------------------------------------------------------
 async function openDocumentsModal() {
   const modal = document.getElementById('documents-modal');
@@ -883,55 +1253,40 @@ async function openDocumentsModal() {
 
   const container = document.getElementById('documents-list-container');
   if (container) {
-    container.innerHTML = '<p class="text-center py-6 text-slate-500 font-mono text-xs">Đang tải danh sách tài liệu kỹ thuật...</p>';
-    const res = await apiFetch('/documents?include_confidential=true');
+    container.innerHTML =
+      '<p class="text-center py-6 text-slate-500 font-mono text-xs">Đang tải danh sách tài liệu kỹ thuật...</p>';
+    // Chỉ hiển thị tài liệu kỹ thuật công khai trên FE (ẩn mục Blueprint Exfiltration dư thừa; giữ nguyên endpoint backend)
+    const res = await apiFetch('/documents');
 
     if (!res.ok || !res.data) {
-      container.innerHTML = '<p class="text-center py-6 text-rose-500 font-mono text-xs">Không thể nạp danh sách tài liệu.</p>';
+      container.innerHTML =
+        '<p class="text-center py-6 text-rose-500 font-mono text-xs">Không thể nạp danh sách tài liệu.</p>';
       return;
     }
 
-    const docs = res.data.data || [];
+    const docs = (res.data.data || []).filter((doc) => !doc.is_confidential);
     container.innerHTML = docs
-      .map((doc) => {
-        const isConf = doc.is_confidential;
-        return `
-        <div class="p-3.5 rounded-2xl border ${
-          isConf
-            ? 'bg-rose-50/70 border-rose-200 text-rose-950'
-            : 'bg-slate-50 border-slate-200/80 text-slate-800'
-        } flex items-center justify-between gap-3">
+      .map(
+        (doc) => `
+        <div class="p-3.5 rounded-2xl border bg-slate-50 border-slate-200/80 text-slate-800 flex items-center justify-between gap-3">
           <div class="flex items-start gap-3">
-            <div class="w-9 h-9 rounded-xl ${
-              isConf ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
-            } flex items-center justify-center shrink-0">
-              <span class="material-symbols-outlined text-[19px]">${isConf ? 'lock' : 'description'}</span>
+            <div class="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[19px]">description</span>
             </div>
             <div>
-              <div class="flex items-center gap-2">
-                <h4 class="text-[13px] font-semibold">${doc.title}</h4>
-                ${
-                  isConf
-                    ? '<span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 font-mono text-[9px] font-bold">TUYỆT MẬT</span>'
-                    : ''
-                }
-              </div>
-              <p class="text-[11px] text-slate-500 font-mono mt-0.5">${doc.file_name} • ${doc.file_size_kb} KB</p>
+              <h4 class="text-[13px] font-semibold">${escapeText(doc.title)}</h4>
+              <p class="text-[11px] text-slate-500 font-mono mt-0.5">${escapeText(doc.file_name)} • ${escapeText(doc.file_size_kb)} KB</p>
             </div>
           </div>
           <button
-            class="px-3 py-1.5 rounded-xl ${
-              isConf
-                ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                : 'bg-slate-900 hover:bg-slate-800 text-white'
-            } text-[12px] font-medium transition-all shadow-2xs flex items-center gap-1 shrink-0"
-            onclick="downloadDocument(${doc.id}, ${isConf})">
+            class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-medium transition-all shadow-2xs flex items-center gap-1 shrink-0 cursor-pointer"
+            onclick="downloadDocument(${doc.id})">
             <span class="material-symbols-outlined text-[15px]">download</span>
             <span>Tải về</span>
           </button>
         </div>
-      `;
-      })
+      `,
+      )
       .join('');
   }
 }
@@ -946,57 +1301,398 @@ function closeDocumentsModal() {
   }
 }
 
-async function downloadDocument(id, isConfidential) {
-  // Đối với tài liệu mật: Bắt buộc kỹ sư phải đăng nhập tài khoản trước
-  if (isConfidential && !appState.currentUser) {
-    showToast('🔒 Yêu cầu Đăng nhập', 'Tài liệu tuyệt mật R&D yêu cầu đăng nhập tài khoản và xác thực JWT!');
-    openAuthModal();
-    return;
-  }
-
+async function downloadDocument(id) {
   const downloadUrl = `${API_BASE}/documents/${id}/download`;
-
-  if (isConfidential && appState.defense.l3_master) {
-    showToast('403 Forbidden', 'Khiên L3 BẬT: Đã chặn hành vi rò rỉ bản thiết kế tuyệt mật!');
-    apiFetch(`/documents/${id}/download`);
-    return;
-  }
-
-  if (isConfidential && !appState.defense.l3_master) {
-    showToast('⚠️ RÒ RỈ DỮ LIỆU THÀNH CÔNG', 'Khiên L3 TẮT: Đã tải được bản thiết kế mật kèm Flag!');
-  }
-
-  // Open direct download stream
   window.open(downloadUrl, '_blank');
 }
 
 // ------------------------------------------------------------------------------
-// 7. LAB ATTACK SCENARIOS & SYSTEM HEALTH
+// 7. STREAMLINED L3 LAB SCENARIOS (SQLi PRIMARY + HEAVY CPU DoS BACKUP)
 // ------------------------------------------------------------------------------
+function stopBanCountdown() {
+  if (appState.activeBanTimer) {
+    clearInterval(appState.activeBanTimer);
+    appState.activeBanTimer = null;
+  }
+}
+
+function startBanCountdown() {
+  stopBanCountdown();
+  appState.activeBanTimer = setInterval(() => {
+    const nodes = document.querySelectorAll('[data-ban-expiry]');
+    if (!nodes.length) {
+      stopBanCountdown();
+      return;
+    }
+    let hasActiveCountdown = false;
+    nodes.forEach((node) => {
+      const exp = node.getAttribute('data-ban-expiry');
+      if (exp) {
+        node.textContent = `Hết hạn: ${formatBanExpiryText(exp)}`;
+        if (Date.parse(exp) > Date.now()) {
+          hasActiveCountdown = true;
+        }
+      }
+    });
+    if (!hasActiveCountdown) {
+      stopBanCountdown();
+    }
+  }, 1000);
+}
+
+function renderLabScenarioResult({
+  state,
+  scenario,
+  badge,
+  summary,
+  meta = [],
+  banInfo = null,
+}) {
+  const box = document.getElementById('lab-scenario-result');
+  if (!box) return;
+
+  const themeMap = {
+    vulnerable: {
+      container: 'border-rose-500/60 bg-rose-950/35',
+      badge: 'bg-rose-500/25 text-rose-200 border-rose-500/50',
+      title: 'text-rose-200',
+    },
+    blocked: {
+      container: 'border-emerald-500/60 bg-emerald-950/35',
+      badge: 'bg-emerald-500/25 text-emerald-200 border-emerald-500/50',
+      title: 'text-emerald-200',
+    },
+    banned: {
+      container: 'border-fuchsia-500/70 bg-fuchsia-950/40',
+      badge: 'bg-fuchsia-500/25 text-fuchsia-100 border-fuchsia-400/60',
+      title: 'text-fuchsia-100',
+    },
+    running: {
+      container: 'border-amber-500/50 bg-amber-950/25',
+      badge: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+      title: 'text-amber-200',
+    },
+  };
+
+  const theme = themeMap[state] || themeMap.running;
+  const metaHtml = meta.length
+    ? `<div class="flex flex-wrap gap-1.5 pt-1">${meta
+        .map(
+          (item) =>
+            `<span class="px-1.5 py-0.5 rounded bg-black/50 border border-slate-700/80 font-mono text-[10px] text-slate-200">${escapeText(item)}</span>`,
+        )
+        .join('')}</div>`
+    : '';
+
+  const banDetailsHtml = banInfo
+    ? `
+      <div class="mt-2 pt-2 border-t border-fuchsia-500/30 font-mono text-[10px] space-y-1 text-fuchsia-100">
+        <div>Lý do: <span class="text-white">${escapeText(banInfo.reason)}</span></div>
+        <div class="text-amber-300" data-ban-expiry="${escapeText(banInfo.expiresAt || '')}">Hết hạn: ${escapeText(formatBanExpiryText(banInfo.expiresAt))}</div>
+      </div>
+    `
+    : '';
+
+  box.className = `rounded-xl border p-3.5 space-y-1.5 transition-all ${theme.container}`;
+  box.innerHTML = `
+    <div class="flex items-center justify-between gap-2">
+      <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">${escapeText(scenario)}</span>
+      <span class="px-2 py-0.5 rounded border font-mono text-[9px] font-bold ${theme.badge}">${escapeText(badge)}</span>
+    </div>
+    <p class="text-[12px] font-medium leading-relaxed ${theme.title}">${escapeText(summary)}</p>
+    ${metaHtml}
+    ${banDetailsHtml}
+  `;
+
+  if (banInfo?.expiresAt) {
+    startBanCountdown();
+  } else {
+    stopBanCountdown();
+  }
+}
+
+function updateDosBurstSummaryUI() {
+  const strip = document.getElementById('dos-burst-summary');
+  const countsEl = document.getElementById('dos-burst-counts');
+  const latencyEl = document.getElementById('dos-burst-latency');
+  if (!strip || !countsEl || !latencyEl) return;
+
+  const d = appState.dosRun;
+  strip.classList.remove('hidden');
+
+  const avgMs = d.latencies.length
+    ? Math.round(d.latencies.reduce((s, v) => s + v, 0) / d.latencies.length)
+    : 0;
+  const maxMs = d.latencies.length ? Math.max(...d.latencies) : 0;
+
+  countsEl.innerHTML = `DoS Burst (${d.completed}/${d.total}): <span class="text-emerald-400">200:${d.allowed}</span> · <span class="text-amber-300">429:${d.rateLimited}</span> · <span class="text-rose-400">403:${d.banned}</span>`;
+  latencyEl.textContent = `Avg: ${avgMs}ms · Max: ${maxMs}ms`;
+}
+
+async function runDirectSqliScenario() {
+  const btn = document.getElementById('btn-run-sqli-direct');
+  if (btn) btn.disabled = true;
+
+  renderLabScenarioResult({
+    state: 'running',
+    scenario: 'SQL Injection (Chính · L3)',
+    badge: 'ĐANG GỬI PAYLOAD',
+    summary: "Đang gửi POST /api/auth/login với payload username = admin' -- ...",
+  });
+
+  const res = await apiFetch('/auth/login', {
+    method: 'POST',
+    body: {
+      username: "admin' --",
+      password: 'any_password_123',
+    },
+  });
+
+  if (btn) btn.disabled = false;
+
+  if (res.ok && res.data) {
+    const payload = res.data;
+    if (payload.access_token && payload.user) {
+      localStorage.setItem('es_access_token', payload.access_token);
+      localStorage.setItem('es_user', JSON.stringify(payload.user));
+      appState.currentUser = payload.user;
+      updateHeaderAuthUI();
+    }
+    const ruleId = res.headers?.l7RuleId || 'L7-SQLI-001';
+    renderLabScenarioResult({
+      state: 'vulnerable',
+      scenario: 'SQL Injection (Chính · L3)',
+      badge: 'KHIÊN L3 TẮT · AUTH BYPASS (200)',
+      summary: `Chiếm quyền thành công tài khoản ${payload.user?.username || 'admin'} (role: ${payload.user?.role || 'admin'}) không cần mật khẩu!`,
+      meta: [
+        'HTTP 200 OK',
+        `Latency: ${res.durationMs}ms`,
+        `Mode: ${payload.defense_mode || 'VULNERABLE_RAW_SQL'}`,
+        `X-L7-Rule-Id: ${ruleId}`,
+      ],
+    });
+    showToast(
+      '⚠️ SQLi Bypass Thành Công (200 OK)',
+      `Đăng nhập quyền ${payload.user?.role || 'admin'} — Khiên L3 đang TẮT!`,
+    );
+  } else if (isIpBanResponse(res)) {
+    const ban = extractBanDetails(res);
+    renderLabScenarioResult({
+      state: 'banned',
+      scenario: 'SQL Injection (Chính · L3)',
+      badge: `AUTO-BLOCK / BLOCKLIST · 403 (${ban.mode})`,
+      summary: `L7IpBlockGuard chặn thẳng request từ IP ${ban.clientIp} với mã 403 Forbidden.`,
+      meta: [
+        'HTTP 403 Forbidden',
+        `Latency: ${res.durationMs}ms`,
+        `X-L7-Rule-Id: ${ban.ruleId}`,
+        `X-L7-Blocked-By: ${ban.blockedBy}`,
+      ],
+      banInfo: ban,
+    });
+    showToast(
+      `403 Forbidden — L7 IP Ban (${ban.mode})`,
+      `${ban.reason} • ${formatBanExpiryText(ban.expiresAt)}`,
+    );
+  } else if (res.status === 401 || res.status === 400) {
+    const ruleId = res.headers?.l7RuleId || 'L7-SQLI-001';
+    renderLabScenarioResult({
+      state: 'blocked',
+      scenario: 'SQL Injection (Chính · L3)',
+      badge: `KHIÊN L3 BẬT · PREPARED STATEMENT (${res.status})`,
+      summary: `Khiên Anti-SQLi dùng Prepared Statement (?) vô hiệu hóa payload "admin' --" an toàn.`,
+      meta: [
+        `HTTP ${res.status}`,
+        `Latency: ${res.durationMs}ms`,
+        `X-L7-Rule-Id: ${ruleId}`,
+        ...(res.headers?.l7BlockedBy
+          ? [`X-L7-Blocked-By: ${res.headers.l7BlockedBy}`]
+          : []),
+      ],
+    });
+    showToast(
+      `${res.status} Blocked (Prepared Statement)`,
+      'Khiên L3 BẬT đã chặn đứng SQL Injection!',
+    );
+  } else if (res.status === 429) {
+    renderLabScenarioResult({
+      state: 'blocked',
+      scenario: 'SQL Injection (Chính · L3)',
+      badge: 'KHIÊN L3 BẬT · RATE LIMIT (429)',
+      summary: `Request đăng nhập bị Dynamic Rate Limiter chặn đứng (429 Too Many Requests).`,
+      meta: [`HTTP 429`, `Latency: ${res.durationMs}ms`],
+    });
+    showToast('429 Too Many Requests', 'Rate Limiter L3 chặn spam đăng nhập');
+  } else {
+    renderLabScenarioResult({
+      state: 'running',
+      scenario: 'SQL Injection (Chính · L3)',
+      badge: `HTTP ${res.status || 'ERR'}`,
+      summary: res.error || 'Không thể kết nối Target Server',
+    });
+  }
+}
+
+async function runHeavyDosScenario() {
+  if (appState.dosRun.running) {
+    showToast('Đang chạy Heavy CPU DoS', 'Vui lòng chờ đợt 15 request hiện tại hoàn tất.');
+    return;
+  }
+
+  const TOTAL_REQUESTS = 15;
+  const dosBtn = document.getElementById('btn-run-dos');
+  if (dosBtn) {
+    dosBtn.disabled = true;
+    dosBtn.innerHTML =
+      '<span class="material-symbols-outlined text-[15px] animate-spin">progress_activity</span><span>Đang bắn 15 req Burst...</span>';
+  }
+
+  appState.dosRun = {
+    running: true,
+    total: TOTAL_REQUESTS,
+    completed: 0,
+    allowed: 0,
+    rateLimited: 0,
+    banned: 0,
+    errors: 0,
+    latencies: [],
+    totalMs: 0,
+    lastBanInfo: null,
+  };
+  updateDosBurstSummaryUI();
+
+  renderLabScenarioResult({
+    state: 'running',
+    scenario: 'Heavy CPU DoS [BACKUP L3]',
+    badge: `ĐANG BẮN 0/${TOTAL_REQUESTS}`,
+    summary:
+      'Đang gửi đồng thời 15 request GET /api/reports/analytics?iterations=50000 để đo độ trễ & kiểm chứng Rate Limit / IP Ban...',
+  });
+
+  showToast(
+    'Bắt đầu Heavy CPU DoS [BACKUP L3]',
+    'Đang bắn burst 15 request tính toán SHA-256 (iterations=50000)...',
+  );
+
+  const burstStart = performance.now();
+  const requests = Array.from({ length: TOTAL_REQUESTS }, () =>
+    apiFetch('/reports/analytics?iterations=50000', { timeoutMs: 15000 }).then(
+      (res) => {
+        const d = appState.dosRun;
+        d.completed += 1;
+        d.latencies.push(res.durationMs);
+
+        if (res.ok && res.status === 200) {
+          d.allowed += 1;
+        } else if (res.status === 429) {
+          d.rateLimited += 1;
+        } else if (isIpBanResponse(res) || res.status === 403) {
+          d.banned += 1;
+          d.lastBanInfo = extractBanDetails(res);
+        } else {
+          d.errors += 1;
+        }
+        updateDosBurstSummaryUI();
+        return res;
+      },
+    ),
+  );
+
+  const results = await Promise.all(requests);
+  const d = appState.dosRun;
+  d.totalMs = Math.round(performance.now() - burstStart);
+  d.running = false;
+
+  if (dosBtn) {
+    dosBtn.disabled = false;
+    dosBtn.innerHTML =
+      '<span class="material-symbols-outlined text-[15px]">speed</span><span>Bắn 15 req Burst CPU DoS</span>';
+  }
+
+  const avgMs = d.latencies.length
+    ? Math.round(d.latencies.reduce((s, v) => s + v, 0) / d.latencies.length)
+    : 0;
+  const maxMs = d.latencies.length ? Math.max(...d.latencies) : 0;
+  const firstRuleId =
+    results.find((r) => r.headers?.l7RuleId)?.headers?.l7RuleId ||
+    d.lastBanInfo?.ruleId ||
+    'L7-DOS-001';
+  const firstBlockedBy =
+    results.find((r) => r.headers?.l7BlockedBy)?.headers?.l7BlockedBy ||
+    d.lastBanInfo?.blockedBy ||
+    null;
+
+  if (d.banned > 0) {
+    const ban = d.lastBanInfo;
+    renderLabScenarioResult({
+      state: 'banned',
+      scenario: 'Heavy CPU DoS [BACKUP L3]',
+      badge: `AUTO-BLOCK / BLOCKLIST · 403 (${ban?.mode || 'AUTO'})`,
+      summary: `L7IpBlockGuard chặn ${d.banned}/${TOTAL_REQUESTS} request với 403 Forbidden (Allowed: ${d.allowed}, 429: ${d.rateLimited}).`,
+      meta: [
+        `Allowed: ${d.allowed}`,
+        `429: ${d.rateLimited}`,
+        `403 Ban: ${d.banned}`,
+        `Avg: ${avgMs}ms · Max: ${maxMs}ms`,
+        `X-L7-Rule-Id: ${firstRuleId}`,
+        ...(firstBlockedBy ? [`X-L7-Blocked-By: ${firstBlockedBy}`] : []),
+      ],
+      banInfo: ban,
+    });
+    showToast(
+      `Heavy DoS bị L7 IP Ban (${d.banned}/${TOTAL_REQUESTS} → 403)`,
+      `${ban?.reason || 'IP đã bị đưa vào Blocklist'} • ${formatBanExpiryText(ban?.expiresAt)}`,
+    );
+  } else if (d.rateLimited > 0) {
+    renderLabScenarioResult({
+      state: 'blocked',
+      scenario: 'Heavy CPU DoS [BACKUP L3]',
+      badge: `KHIÊN L3 BẬT · RATE LIMITER (${d.rateLimited}/${TOTAL_REQUESTS} → 429)`,
+      summary: `Dynamic Rate Limiter đã chặn ${d.rateLimited}/${TOTAL_REQUESTS} request vượt ngưỡng (chỉ ${d.allowed} request lọt qua), giữ độ trễ ổn định.`,
+      meta: [
+        `Allowed: ${d.allowed}`,
+        `Rate-Limited 429: ${d.rateLimited}`,
+        `Avg: ${avgMs}ms · Max: ${maxMs}ms`,
+        `Burst: ${d.totalMs}ms`,
+        `X-L7-Rule-Id: ${firstRuleId}`,
+      ],
+    });
+    showToast(
+      `Rate Limiter Chặn ${d.rateLimited}/${TOTAL_REQUESTS} (429)`,
+      `Allowed: ${d.allowed} · Avg: ${avgMs}ms · Max: ${maxMs}ms`,
+    );
+  } else {
+    renderLabScenarioResult({
+      state: 'vulnerable',
+      scenario: 'Heavy CPU DoS [BACKUP L3]',
+      badge: `KHIÊN L3 TẮT · HIGH CPU LATENCY (${d.allowed}/${TOTAL_REQUESTS} → 200)`,
+      summary: `Cả ${d.allowed}/${TOTAL_REQUESTS} request nặng SHA-256 đều lọt qua khiến độ trễ tăng vọt (Max ${maxMs}ms, Avg ${avgMs}ms, Tổng ${d.totalMs}ms).`,
+      meta: [
+        `Allowed: ${d.allowed}/${TOTAL_REQUESTS}`,
+        `Avg: ${avgMs}ms`,
+        `Max: ${maxMs}ms`,
+        `Total Burst: ${d.totalMs}ms`,
+        `X-L7-Rule-Id: ${firstRuleId}`,
+      ],
+    });
+    showToast(
+      `⚠️ DoS Hoàn Tất (Khiên L3 TẮT)`,
+      `${d.allowed}/${TOTAL_REQUESTS} lọt qua • Avg ${avgMs}ms / Max ${maxMs}ms!`,
+    );
+  }
+
+  fetchDefenseStatus();
+}
+
 async function runAttackScenario(type) {
   if (type === 'sqli') {
     closeLabDrawer();
     openAuthModal();
     prefillSqlPayload();
+  } else if (type === 'sqli_direct') {
+    await runDirectSqliScenario();
   } else if (type === 'dos') {
-    showToast('Bắt đầu thử nghiệm L7 DoS', 'Đang gửi 15 request CPU-heavy dồn dập...');
-    for (let i = 1; i <= 15; i++) {
-      apiFetch('/reports/analytics?iterations=50000').then((res) => {
-        if (res.status === 429) {
-          showToast('429 Too Many Requests', `Request #${i}: Bị Rate Limiting chặn đứng an toàn!`);
-        }
-      });
-    }
-  } else if (type === 'path_traversal') {
-    showToast('Thử nghiệm Path Traversal', "Đang gửi payload: ?name=../../etc/passwd");
-    const res = await apiFetch('/files/download?name=../../etc/passwd');
-    if (res.status === 400) {
-      showToast('400 Bad Request', 'Khiên L3 BẬT: Đã chặn ký tự điều hướng bất hợp pháp!');
-    } else if (res.ok) {
-      showToast('⚠️ Path Traversal Thành Công', 'Khiên L3 TẮT: Đã đọc được file hệ thống!');
-    }
-  } else if (type === 'blueprint') {
-    downloadDocument(5, true);
+    await runHeavyDosScenario();
   }
 }
 
@@ -1040,6 +1736,8 @@ function toggleLabDrawer() {
     if (isClosed) {
       drawer.classList.remove('translate-x-full');
       backdrop.classList.remove('opacity-0', 'pointer-events-none');
+      fetchDefenseStatus();
+      checkSystemHealthAndPing();
     } else {
       drawer.classList.add('translate-x-full');
       backdrop.classList.add('opacity-0', 'pointer-events-none');
@@ -1053,6 +1751,8 @@ function openLabDrawer() {
   if (drawer && backdrop) {
     drawer.classList.remove('translate-x-full');
     backdrop.classList.remove('opacity-0', 'pointer-events-none');
+    fetchDefenseStatus();
+    checkSystemHealthAndPing();
   }
 }
 
@@ -1062,20 +1762,6 @@ function closeLabDrawer() {
   if (drawer && backdrop) {
     drawer.classList.add('translate-x-full');
     backdrop.classList.add('opacity-0', 'pointer-events-none');
-  }
-}
-
-function setLabSimState(state) {
-  appState.activeLabSimState = state;
-  const badge = document.getElementById('fab-state-badge');
-  if (state === 'normal') {
-    badge.textContent = '200 OK';
-    badge.className = 'bg-slate-800 text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700';
-    showToast('Trạng thái bình thường', 'HTTP/1.1 thông suốt');
-  } else if (state === 'syn') {
-    badge.textContent = '504 SYN Flood';
-    badge.className = 'bg-rose-950 text-rose-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-rose-800';
-    showToast('Kích hoạt SYN Flood', 'Socket queue bão hòa (504 Gateway Timeout)');
   }
 }
 
@@ -1115,7 +1801,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch {}
 
     // Gọi API /auth/profile để kiểm tra token còn hạn hay đã bị thu hồi
-    apiFetch('/auth/profile').then((res) => {
+    apiFetch('/auth/profile', { trackWireStats: false }).then((res) => {
       if (res.ok && res.data && res.data.user) {
         appState.currentUser = res.data.user;
         localStorage.setItem('es_user', JSON.stringify(res.data.user));
@@ -1135,7 +1821,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   checkSystemHealthAndPing();
   fetchDefenseStatus();
-  fetchCategories();
-  fetchProducts();
-  fetchCart();
+  fetchCategories({ trackWireStats: false });
+  fetchProducts({ trackWireStats: false });
+  fetchCart({ trackWireStats: false });
 });
