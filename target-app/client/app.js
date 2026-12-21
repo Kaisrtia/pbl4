@@ -30,7 +30,6 @@ let appState = {
   defense: {},
   currentUser: null,
   serverStatus: { online: false, rttMs: null },
-  activeLabSimState: 'normal', // 'normal', 'syn', 'rst', 'arp'
 };
 
 // ------------------------------------------------------------------------------
@@ -344,12 +343,6 @@ function updateCartBadge(count) {
 }
 
 async function handleAddToCart(productId, name, price) {
-  // Check for simulated SYN Flood error
-  if (appState.activeLabSimState === 'syn') {
-    showToast('Lỗi 504 Gateway Timeout', 'Không thể thêm sản phẩm: Máy chủ đang bị tấn công SYN Flood');
-    return;
-  }
-
   const res = await apiFetch('/cart', {
     method: 'POST',
     body: { productId, quantity: 1 },
@@ -823,22 +816,34 @@ function renderDefenseStatusUI() {
   const sqliPill = document.getElementById('defense-flag-sqli');
   const ratePill = document.getElementById('defense-flag-rate');
   const sanitPill = document.getElementById('defense-flag-sanit');
+  const autoBlockPill = document.getElementById('defense-flag-autoblock');
 
   const isMasterOn = appState.defense.l3_master;
   if (typeof isMasterOn !== 'boolean') {
     if (badge) badge.textContent = 'L3: CHƯA XÁC NHẬN';
     if (masterBtn) masterBtn.textContent = 'Chưa kết nối được Target — thử lại';
-    for (const pill of [sqliPill, ratePill, sanitPill]) {
+    for (const pill of [sqliPill, ratePill, sanitPill, autoBlockPill]) {
       if (pill) pill.textContent = 'UNKNOWN';
     }
     return;
   }
 
+  const isAutoBlockOn = Boolean(appState.defense.auto_block);
+
   if (badge) {
-    badge.textContent = isMasterOn ? 'L3 ON (BẢO VỆ)' : 'L3 OFF (LỖ HỔNG)';
-    badge.className = isMasterOn
-      ? 'bg-emerald-950 text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-800'
-      : 'bg-rose-950 text-rose-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-rose-800';
+    if (isMasterOn) {
+      badge.textContent = isAutoBlockOn ? 'L3 ON + AUTO-BAN' : 'L3 ON (BẢO VỆ)';
+      badge.className =
+        'bg-emerald-950 text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-800';
+    } else if (isAutoBlockOn) {
+      badge.textContent = 'L3 OFF · AUTO-BAN ON';
+      badge.className =
+        'bg-amber-950 text-amber-300 text-[10px] font-mono px-2 py-0.5 rounded-full border border-amber-700';
+    } else {
+      badge.textContent = 'L3 OFF (LỖ HỔNG)';
+      badge.className =
+        'bg-rose-950 text-rose-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-rose-800';
+    }
   }
 
   if (masterBtn) {
@@ -854,23 +859,28 @@ function renderDefenseStatusUI() {
       : 'w-full p-3 rounded-xl border flex items-center justify-between transition-all bg-rose-950/40 border-rose-500/50 text-rose-300 hover:bg-rose-950/60';
   }
 
-  const updateSubPill = (elem, isOn, label) => {
+  const updateSubPill = (elem, isOn, label, activeTheme = 'emerald') => {
     if (!elem) return;
+    const onClasses =
+      activeTheme === 'amber'
+        ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+    const dotClass =
+      activeTheme === 'amber' ? 'bg-amber-400' : 'bg-emerald-400';
     elem.className = `px-2.5 py-1 rounded-lg font-mono text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-      isOn
-        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-        : 'bg-slate-800 text-slate-400 border border-slate-700'
+      isOn ? onClasses : 'bg-slate-800 text-slate-400 border border-slate-700'
     }`;
-    elem.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isOn ? 'bg-emerald-400' : 'bg-slate-500'}"></span> ${label}: ${isOn ? 'ON' : 'OFF'}`;
+    elem.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isOn ? dotClass : 'bg-slate-500'}"></span> ${label}: ${isOn ? 'ON' : 'OFF'}`;
   };
 
   updateSubPill(sqliPill, appState.defense.anti_sqli, 'Anti-SQLi');
   updateSubPill(ratePill, appState.defense.rate_limit, 'Rate Limit');
   updateSubPill(sanitPill, appState.defense.input_sanitization, 'Sanitize');
+  updateSubPill(autoBlockPill, isAutoBlockOn, 'Auto-Block', 'amber');
 }
 
 // ------------------------------------------------------------------------------
-// 6. TECHNICAL DOCUMENTS MODAL & EXFILTRATION LAB
+// 6. TECHNICAL DOCUMENTS MODAL (PUBLIC DATASHEETS ONLY ON STOREFRONT FE)
 // ------------------------------------------------------------------------------
 async function openDocumentsModal() {
   const modal = document.getElementById('documents-modal');
@@ -883,55 +893,40 @@ async function openDocumentsModal() {
 
   const container = document.getElementById('documents-list-container');
   if (container) {
-    container.innerHTML = '<p class="text-center py-6 text-slate-500 font-mono text-xs">Đang tải danh sách tài liệu kỹ thuật...</p>';
-    const res = await apiFetch('/documents?include_confidential=true');
+    container.innerHTML =
+      '<p class="text-center py-6 text-slate-500 font-mono text-xs">Đang tải danh sách tài liệu kỹ thuật...</p>';
+    // Chỉ hiển thị tài liệu kỹ thuật công khai trên FE (ẩn mục Blueprint Exfiltration dư thừa; giữ nguyên endpoint backend)
+    const res = await apiFetch('/documents');
 
     if (!res.ok || !res.data) {
-      container.innerHTML = '<p class="text-center py-6 text-rose-500 font-mono text-xs">Không thể nạp danh sách tài liệu.</p>';
+      container.innerHTML =
+        '<p class="text-center py-6 text-rose-500 font-mono text-xs">Không thể nạp danh sách tài liệu.</p>';
       return;
     }
 
-    const docs = res.data.data || [];
+    const docs = (res.data.data || []).filter((doc) => !doc.is_confidential);
     container.innerHTML = docs
-      .map((doc) => {
-        const isConf = doc.is_confidential;
-        return `
-        <div class="p-3.5 rounded-2xl border ${
-          isConf
-            ? 'bg-rose-50/70 border-rose-200 text-rose-950'
-            : 'bg-slate-50 border-slate-200/80 text-slate-800'
-        } flex items-center justify-between gap-3">
+      .map(
+        (doc) => `
+        <div class="p-3.5 rounded-2xl border bg-slate-50 border-slate-200/80 text-slate-800 flex items-center justify-between gap-3">
           <div class="flex items-start gap-3">
-            <div class="w-9 h-9 rounded-xl ${
-              isConf ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
-            } flex items-center justify-center shrink-0">
-              <span class="material-symbols-outlined text-[19px]">${isConf ? 'lock' : 'description'}</span>
+            <div class="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[19px]">description</span>
             </div>
             <div>
-              <div class="flex items-center gap-2">
-                <h4 class="text-[13px] font-semibold">${doc.title}</h4>
-                ${
-                  isConf
-                    ? '<span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 font-mono text-[9px] font-bold">TUYỆT MẬT</span>'
-                    : ''
-                }
-              </div>
-              <p class="text-[11px] text-slate-500 font-mono mt-0.5">${doc.file_name} • ${doc.file_size_kb} KB</p>
+              <h4 class="text-[13px] font-semibold">${escapeText(doc.title)}</h4>
+              <p class="text-[11px] text-slate-500 font-mono mt-0.5">${escapeText(doc.file_name)} • ${escapeText(doc.file_size_kb)} KB</p>
             </div>
           </div>
           <button
-            class="px-3 py-1.5 rounded-xl ${
-              isConf
-                ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                : 'bg-slate-900 hover:bg-slate-800 text-white'
-            } text-[12px] font-medium transition-all shadow-2xs flex items-center gap-1 shrink-0"
-            onclick="downloadDocument(${doc.id}, ${isConf})">
+            class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-medium transition-all shadow-2xs flex items-center gap-1 shrink-0 cursor-pointer"
+            onclick="downloadDocument(${doc.id})">
             <span class="material-symbols-outlined text-[15px]">download</span>
             <span>Tải về</span>
           </button>
         </div>
-      `;
-      })
+      `,
+      )
       .join('');
   }
 }
@@ -946,32 +941,13 @@ function closeDocumentsModal() {
   }
 }
 
-async function downloadDocument(id, isConfidential) {
-  // Đối với tài liệu mật: Bắt buộc kỹ sư phải đăng nhập tài khoản trước
-  if (isConfidential && !appState.currentUser) {
-    showToast('🔒 Yêu cầu Đăng nhập', 'Tài liệu tuyệt mật R&D yêu cầu đăng nhập tài khoản và xác thực JWT!');
-    openAuthModal();
-    return;
-  }
-
+async function downloadDocument(id) {
   const downloadUrl = `${API_BASE}/documents/${id}/download`;
-
-  if (isConfidential && appState.defense.l3_master) {
-    showToast('403 Forbidden', 'Khiên L3 BẬT: Đã chặn hành vi rò rỉ bản thiết kế tuyệt mật!');
-    apiFetch(`/documents/${id}/download`);
-    return;
-  }
-
-  if (isConfidential && !appState.defense.l3_master) {
-    showToast('⚠️ RÒ RỈ DỮ LIỆU THÀNH CÔNG', 'Khiên L3 TẮT: Đã tải được bản thiết kế mật kèm Flag!');
-  }
-
-  // Open direct download stream
   window.open(downloadUrl, '_blank');
 }
 
 // ------------------------------------------------------------------------------
-// 7. LAB ATTACK SCENARIOS & SYSTEM HEALTH
+// 7. STREAMLINED L3 LAB SCENARIOS (SQLi PRIMARY + HEAVY CPU DoS BACKUP)
 // ------------------------------------------------------------------------------
 async function runAttackScenario(type) {
   if (type === 'sqli') {
@@ -987,16 +963,6 @@ async function runAttackScenario(type) {
         }
       });
     }
-  } else if (type === 'path_traversal') {
-    showToast('Thử nghiệm Path Traversal', "Đang gửi payload: ?name=../../etc/passwd");
-    const res = await apiFetch('/files/download?name=../../etc/passwd');
-    if (res.status === 400) {
-      showToast('400 Bad Request', 'Khiên L3 BẬT: Đã chặn ký tự điều hướng bất hợp pháp!');
-    } else if (res.ok) {
-      showToast('⚠️ Path Traversal Thành Công', 'Khiên L3 TẮT: Đã đọc được file hệ thống!');
-    }
-  } else if (type === 'blueprint') {
-    downloadDocument(5, true);
   }
 }
 
@@ -1040,6 +1006,8 @@ function toggleLabDrawer() {
     if (isClosed) {
       drawer.classList.remove('translate-x-full');
       backdrop.classList.remove('opacity-0', 'pointer-events-none');
+      fetchDefenseStatus();
+      checkSystemHealthAndPing();
     } else {
       drawer.classList.add('translate-x-full');
       backdrop.classList.add('opacity-0', 'pointer-events-none');
@@ -1053,6 +1021,8 @@ function openLabDrawer() {
   if (drawer && backdrop) {
     drawer.classList.remove('translate-x-full');
     backdrop.classList.remove('opacity-0', 'pointer-events-none');
+    fetchDefenseStatus();
+    checkSystemHealthAndPing();
   }
 }
 
@@ -1062,20 +1032,6 @@ function closeLabDrawer() {
   if (drawer && backdrop) {
     drawer.classList.add('translate-x-full');
     backdrop.classList.add('opacity-0', 'pointer-events-none');
-  }
-}
-
-function setLabSimState(state) {
-  appState.activeLabSimState = state;
-  const badge = document.getElementById('fab-state-badge');
-  if (state === 'normal') {
-    badge.textContent = '200 OK';
-    badge.className = 'bg-slate-800 text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700';
-    showToast('Trạng thái bình thường', 'HTTP/1.1 thông suốt');
-  } else if (state === 'syn') {
-    badge.textContent = '504 SYN Flood';
-    badge.className = 'bg-rose-950 text-rose-400 text-[10px] font-mono px-2 py-0.5 rounded-full border border-rose-800';
-    showToast('Kích hoạt SYN Flood', 'Socket queue bão hòa (504 Gateway Timeout)');
   }
 }
 
