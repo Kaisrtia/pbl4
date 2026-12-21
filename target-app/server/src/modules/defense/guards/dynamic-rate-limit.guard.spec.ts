@@ -1,0 +1,115 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
+import { DynamicRateLimitGuard } from './dynamic-rate-limit.guard';
+import { IDefenseService } from '../defense.constants';
+
+describe('DynamicRateLimitGuard (Token Bucket)', () => {
+  let rateLimitEnabled = true;
+  let guard: DynamicRateLimitGuard;
+
+  beforeEach(() => {
+    rateLimitEnabled = true;
+    const mockDefense: Partial<IDefenseService> = {
+      isRateLimitEnabled: () => rateLimitEnabled,
+    };
+    guard = new DynamicRateLimitGuard(mockDefense as IDefenseService);
+  });
+
+  const makeCtx = (url: string, ip = '192.168.1.66', query: Record<string, string> = {}) => {
+    const setHeader = vi.fn();
+    return {
+      setHeader,
+      ctx: {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            originalUrl: url,
+            url,
+            query,
+            body: {},
+            headers: { 'x-forwarded-for': ip },
+            socket: { remoteAddress: ip },
+          }),
+          getResponse: () => ({
+            headersSent: false,
+            setHeader,
+          }),
+        }),
+      } as any,
+    };
+  };
+
+  it('allows all requests when rate_limit shield is disabled', () => {
+    rateLimitEnabled = false;
+    for (let i = 0; i < 20; i++) {
+      expect(
+        guard.canActivate(
+          makeCtx('/api/reports/analytics?iterations=100000', '192.168.1.66', {
+            iterations: '100000',
+          }).ctx,
+        ),
+      ).toBe(true);
+    }
+    expect(guard.getRecordCount()).toBe(0);
+  });
+
+  it('applies cost-weighted token bucket on Heavy CPU DoS burst and sets L7 headers on 429', () => {
+    const baseMs = 1_700_000_000_000;
+    // capacity = 10, iterations=50000 => cost = 2 => allows 5 requests, blocks 6th
+    for (let i = 0; i < 5; i++) {
+      const dec = guard.consume('192.168.1.66', 'reports', 2, baseMs, 'L7-DOS-001');
+      expect(dec.allowed).toBe(true);
+    }
+    const blocked = guard.consume('192.168.1.66', 'reports', 2, baseMs, 'L7-DOS-001');
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterMs).toBeGreaterThan(0);
+
+    // Verify guard throws 429 with Retry-After and X-L7-* headers
+    let blockedCount = 0;
+    let lastHeaders: ReturnType<typeof vi.fn> | null = null;
+    for (let i = 0; i < 10; i++) {
+      const req = makeCtx('/api/reports/analytics?iterations=50000', '10.0.0.66', {
+        iterations: '50000',
+      });
+      try {
+        guard.canActivate(req.ctx);
+      } catch (err) {
+        blockedCount += 1;
+        lastHeaders = req.setHeader;
+        expect(err).toBeInstanceOf(HttpException);
+        const httpErr = err as HttpException;
+        expect(httpErr.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+        expect((httpErr.getResponse() as any).shield).toBe('L3_RATE_LIMIT_ACTIVE');
+        expect((httpErr.getResponse() as any).algorithm).toBe('TOKEN_BUCKET');
+      }
+    }
+    expect(blockedCount).toBe(5);
+    expect(lastHeaders).toHaveBeenCalledWith('X-L7-Rule-Id', 'L7-DOS-001');
+    expect(lastHeaders).toHaveBeenCalledWith('X-L7-Blocked-By', 'L3_RATE_LIMIT_ACTIVE');
+  });
+
+  it('refills tokens smoothly over time and prevents fixed-window boundary burst', () => {
+    const baseMs = 1_700_000_100_000;
+    // Exhaust all 10 tokens at t=0
+    for (let i = 0; i < 10; i++) {
+      expect(guard.consume('192.168.1.77', 'auth', 1, baseMs).allowed).toBe(true);
+    }
+    expect(guard.consume('192.168.1.77', 'auth', 1, baseMs + 100).allowed).toBe(false);
+
+    // After 1000ms (1/5 of 5000ms window), exactly 2 tokens refill (smooth, not full 10)
+    expect(guard.consume('192.168.1.77', 'auth', 1, baseMs + 1000).allowed).toBe(true);
+    expect(guard.consume('192.168.1.77', 'auth', 1, baseMs + 1000).allowed).toBe(true);
+    expect(guard.consume('192.168.1.77', 'auth', 1, baseMs + 1000).allowed).toBe(false);
+  });
+
+  it('isolates bucket scopes so Heavy CPU DoS on reports does not starve auth or other clients', () => {
+    const baseMs = 1_700_000_200_000;
+    // Exhaust reports bucket for attacker IP
+    for (let i = 0; i < 5; i++) {
+      guard.consume('192.168.1.66', 'reports', 2, baseMs);
+    }
+    expect(guard.consume('192.168.1.66', 'reports', 2, baseMs).allowed).toBe(false);
+
+    // Separate scope & separate legitimate client IP remain completely unaffected
+    expect(guard.consume('192.168.1.66', 'auth', 1, baseMs).allowed).toBe(true);
+    expect(guard.consume('192.168.1.10', 'reports', 1, baseMs).allowed).toBe(true);
+  });
+});
