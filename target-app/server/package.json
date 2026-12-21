@@ -21,6 +21,8 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.mts",
     "attack:l7": "node ../../scripts/attack-l7.mjs",
     "attack:l7:compare": "node ../../scripts/attack-l7.mjs --compare",
+    "attack:l7:demo": "node ../../scripts/attack-l7.mjs --demo",
+    "verify:demo:3layers": "node ../../scripts/verify-demo-3layers.mjs",
     "reset": "node ../../scripts/reset-target.mjs"
   },
   "dependencies": {

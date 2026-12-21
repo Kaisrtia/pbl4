@@ -86,7 +86,8 @@ ${C.bold}KIỂM SOÁT PHÒNG THỦ KHIÊN L3 & L7 IP BLOCKLIST:${C.reset}
   --blocklist          Xem danh sách IP đang bị chặn tại tầng L7
   --block-ip <ip>      Chặn thủ công một địa chỉ IP tại tầng L7
   --unblock-ip <ip>    Gỡ chặn một địa chỉ IP tại tầng L7
-  --compare            ${C.yellow}Chạy đòn đánh so sánh 2 vòng: Khiên TẮT vs Khiên BẬT (Demo hội đồng)${C.reset}
+  --compare            ${C.yellow}Chạy đòn đánh so sánh 2 vòng: Khiên TẮT vs Khiên BẬT (4 kịch bản đầy đủ)${C.reset}
+  --demo               ${C.yellow}Chạy so sánh tinh gọn L3 cho hội đồng: SQLi (Chính) + Heavy CPU DoS [BACKUP]${C.reset}
 
 ${C.bold}VÍ DỤ:${C.reset}
   node scripts/attack-l7.mjs --all
@@ -665,6 +666,36 @@ async function runCompareMode(target) {
 }
 
 // ----------------------------------------------------------------------------
+// CHẾ ĐỘ SO SÁNH TINH GỌN L3 CHO HỘI ĐỒNG (SQLi CHÍNH + HEAVY CPU DoS BACKUP)
+// ----------------------------------------------------------------------------
+async function runDemoCompareMode(target) {
+  console.log(`\n${C.magenta}${C.bold}══════════════════════════════════════════════════════════════════════${C.reset}`);
+  console.log(`${C.magenta}${C.bold}      DEMO L3 TINH GỌN: SQL INJECTION (CHÍNH) + HEAVY CPU DoS (BACKUP)  ${C.reset}`);
+  console.log(`${C.magenta}${C.bold}══════════════════════════════════════════════════════════════════════${C.reset}`);
+
+  console.log(`\n${C.bgRed}${C.white} >>> VÒNG 1: KHIÊN L3 TẮT (VULNERABLE) <<< ${C.reset}`);
+  await setDefenseShield(target, false);
+  displayShieldStatus(await getDefenseStatus(target));
+  const offSqli = await attackSqli(target);
+  const offDos = await attackHeavyDos(target);
+
+  console.log(`\n${C.bgGreen}${C.white} >>> VÒNG 2: KHIÊN L3 BẬT (SECURED) <<< ${C.reset}`);
+  await setDefenseShield(target, true);
+  displayShieldStatus(await getDefenseStatus(target));
+  const onSqli = await attackSqli(target);
+  const onDos = await attackHeavyDos(target);
+
+  console.log(`\n${C.bold}══════════════════════════════════════════════════════════════════════${C.reset}`);
+  console.log(`${C.bold}              BẢNG ĐỐI CHIẾU DEMO L3 (CHÍNH + BACKUP)                 ${C.reset}`);
+  console.log(`══════════════════════════════════════════════════════════════════════`);
+  console.log(`Kịch Bản L3                  | Khiên L3 TẮT (OFF)      | Khiên L3 BẬT (ON)`);
+  console.log(`─────────────────────────────┼─────────────────────────┼──────────────────────`);
+  console.log(`1. SQL Injection [CHÍNH]     | ${offSqli.bypassed ? C.red + 'VULNERABLE (200 OK)' : 'N/A'}    ${C.reset}| ${!onSqli.bypassed ? C.green + 'BLOCKED (401/403)' : 'FAIL'} ${C.reset}`);
+  console.log(`2. Heavy CPU DoS [BACKUP L3] | ${offDos.bypassed ? C.red + 'VULNERABLE (12/12 200)' : 'N/A'} ${C.reset}| ${!onDos.bypassed ? C.green + `BLOCKED (${onDos.blockedCount || 0}x 429)` : 'FAIL'} ${C.reset}`);
+  console.log(`══════════════════════════════════════════════════════════════════════\n`);
+}
+
+// ----------------------------------------------------------------------------
 // HÀM ĐIỀU PHỐI CHÍNH
 // ----------------------------------------------------------------------------
 async function main() {
@@ -831,6 +862,12 @@ async function main() {
       scenarios,
       withClientBot: !args.includes('--no-client-bot'),
     });
+    return;
+  }
+
+  // Chế độ so sánh tinh gọn L3 cho hội đồng (SQLi chính + Heavy CPU DoS backup)
+  if (args.includes('--demo') || args.includes('--demo-compare')) {
+    await runDemoCompareMode(target);
     return;
   }
 
