@@ -437,7 +437,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     documents: number;
     cart_items: number;
   } {
-    this.db.exec('BEGIN TRANSACTION;');
+    // Sử dụng BEGIN IMMEDIATE để tránh tranh chấp nâng cấp read->write lock trên SQLite WAL khi chạy đồng thời
+    this.db.exec('BEGIN IMMEDIATE TRANSACTION;');
     try {
       this.db.exec('DELETE FROM order_items;');
       this.db.exec('DELETE FROM orders;');
@@ -490,7 +491,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         cart_items: cartCount,
       };
     } catch (err) {
-      this.db.exec('ROLLBACK;');
+      try {
+        this.db.exec('ROLLBACK;');
+      } catch {
+        // Bỏ qua nếu SQLite đã tự rollback transaction trước đó
+      }
       this.logger.error('Failed to reset database, rolled back transaction.', err);
       throw err;
     }

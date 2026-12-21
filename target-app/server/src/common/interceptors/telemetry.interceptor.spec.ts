@@ -31,6 +31,29 @@ describe('TelemetryInterceptor (F1-T3 LAN Delivery)', () => {
       });
       expect(ip).toBe('192.168.1.66');
     });
+
+    it('should handle empty/unknown X-Forwarded-For entries, array headers, ports, and Docker NAT IPs', () => {
+      expect(
+        extractClientIp({
+          headers: { 'x-forwarded-for': ' , unknown, ::FFFF:172.30.44.1:54321' },
+          socket: { remoteAddress: '127.0.0.1' },
+        }),
+      ).toBe('172.30.44.1');
+
+      expect(
+        extractClientIp({
+          headers: { 'x-forwarded-for': ['172.30.44.66, 172.30.44.1'] },
+          socket: { remoteAddress: '172.30.44.1' },
+        }),
+      ).toBe('172.30.44.66');
+
+      expect(
+        extractClientIp({
+          headers: { 'x-forwarded-for': '   ', 'x-real-ip': '[::1]:8080' },
+          socket: { remoteAddress: '172.30.44.1' },
+        }),
+      ).toBe('127.0.0.1');
+    });
   });
 
   it('should push L7 telemetry payload with server_ip to God-View over HTTP and update delivery stats', async () => {

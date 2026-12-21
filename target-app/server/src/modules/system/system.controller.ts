@@ -23,8 +23,12 @@ import {
 import { DatabaseService } from '../../database/database.service';
 import { DynamicRateLimitGuard } from '../defense/guards/dynamic-rate-limit.guard';
 import { IpBlocklistService } from '../defense/ip-blocklist.service';
+import { ReportsService } from '../reports/reports.service';
 import { envConfig, getLanIpv4Addresses } from '../../config/env.config';
-import { getTelemetryDeliveryStats } from '../../common/interceptors/telemetry.interceptor';
+import {
+  extractClientIp,
+  getTelemetryDeliveryStats,
+} from '../../common/interceptors/telemetry.interceptor';
 import { resetL7RuleTrackers } from '../../common/rules/l7-rule-matcher';
 
 const execAsync = promisify(exec);
@@ -41,6 +45,8 @@ export class SystemController {
     private readonly rateLimitGuard: DynamicRateLimitGuard,
     @Optional()
     private readonly ipBlocklistService?: IpBlocklistService,
+    @Optional()
+    private readonly reportsService?: ReportsService,
   ) {}
 
   @Get('ping')
@@ -75,17 +81,14 @@ export class SystemController {
       }
     }
 
-    const clientIp =
-      req?.headers['x-forwarded-for'] ||
-      req?.socket.remoteAddress ||
-      '127.0.0.1';
+    const clientIp = extractClientIp(req);
 
     return {
       status: 'success',
       message: 'pong',
       server_time: serverTime,
       server_iso: new Date(serverTime).toISOString(),
-      client_ip: String(clientIp).replace('::ffff:', ''),
+      client_ip: clientIp,
       echo: echoMsg,
       latency_ms: estimatedLatencyMs,
     };
@@ -226,6 +229,7 @@ export class SystemController {
       'Hệ thống Target App đã được khôi phục trạng thái sạch ban đầu thành công',
   })
   reset() {
+    const cancelledHeavyJobs = this.reportsService?.cancelActiveJobs() ?? 0;
     const dbResult = this.databaseService.resetDatabase();
     this.rateLimitGuard.resetRecords();
     resetL7RuleTrackers();
@@ -245,6 +249,7 @@ export class SystemController {
         'Target App đã được khôi phục về trạng thái sạch ban đầu (Reset 1-chạm)',
       reset_summary: {
         database: dbResult,
+        cancelled_heavy_jobs: cancelledHeavyJobs,
         rate_limit_cleared: true,
         l7_blocklist_cleared: true,
         l7_blocklist_reset: blocklistReset,

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { envConfig } from '../../config/env.config';
 import { DEFENSE_SERVICE_TOKEN, IDefenseService } from './defense.constants';
+import { normalizeClientIp } from '../../common/utils/client-ip.util';
 
 export type IpBlockMode = 'AUTO' | 'MANUAL';
 
@@ -85,17 +86,33 @@ export class IpBlocklistService {
   }
 
   private normalizeIp(ip: string): string {
-    const cleaned = String(ip || '').trim().replace(/^::ffff:/, '');
-    return cleaned === '::1' ? '127.0.0.1' : cleaned;
+    return normalizeClientIp(ip) || String(ip || '').trim();
   }
 
-  private pruneExpired(nowMs = Date.now()): void {
+  private pruneExpired(nowMs = Date.now()): number {
+    let pruned = 0;
     for (const [ip, entry] of this.blockedIps.entries()) {
       if (entry.expires_at && new Date(entry.expires_at).getTime() <= nowMs) {
         this.blockedIps.delete(ip);
+        // Xóa sạch lịch sử vi phạm cũ của IP vừa mãn hạn ban để tránh tái ban ngay lập tức ở request kế tiếp
+        this.violationWindows.delete(ip);
+        pruned += 1;
         this.logger.log(`[L7 BLOCKLIST] Expired IP ban removed: ${ip}`);
       }
     }
+
+    // Dọn các tracker vi phạm đã quá cửa sổ windowMs để tránh phình RAM
+    const windowMs = envConfig.autoBlock.windowMs;
+    for (const [ip, events] of this.violationWindows.entries()) {
+      const active = events.filter((ev) => nowMs - ev.timestamp <= windowMs);
+      if (active.length === 0) {
+        this.violationWindows.delete(ip);
+      } else if (active.length !== events.length) {
+        this.violationWindows.set(ip, active);
+      }
+    }
+
+    return pruned;
   }
 
   private computeDecayedRiskScore(
@@ -119,8 +136,9 @@ export class IpBlocklistService {
     return entry ? { ...entry } : null;
   }
 
-  recordBlockedHit(ip: string): BlockedIpEntry | null {
+  recordBlockedHit(ip: string, nowMs = Date.now()): BlockedIpEntry | null {
     const normIp = this.normalizeIp(ip);
+    this.pruneExpired(nowMs);
     const entry = this.blockedIps.get(normIp);
     if (!entry) return null;
     entry.hits_blocked += 1;
