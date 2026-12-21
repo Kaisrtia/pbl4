@@ -128,22 +128,29 @@ export const L7_RULE_CATALOG: readonly L7RuleDefinition[] = [
   },
 ];
 
-const SQLI_PATTERNS: Array<{ label: string; regex: RegExp }> = [
-  { label: 'sql_quote_comment', regex: /'\s*(--|#|\/\*)/i },
+const SQLI_PATTERNS: Array<{ label: string; regex: RegExp; checkCollapsed?: boolean }> = [
+  { label: 'sql_quote_comment', regex: /['"]\s*(?:--|#|\/\*)/i },
   {
     label: 'sql_boolean_tautology',
-    regex: /\b(?:or|and)\b\s+(?:['"]?\w+['"]?\s*=\s*['"]?\w+['"]?|true\b)/i,
+    regex:
+      /(?:\b(?:or|and)\b\s+(?:(['"]?)(\w+)\1\s*=\s*(['"]?)\2\3|true\b|1\b(?=\s*(?:--|#|\/\*|$)))|['"]\s*\b(?:or|and)\b\s+['"]?\w+['"]?\s*=\s*['"]?\w+['"]?)/i,
+    checkCollapsed: true,
   },
   {
     label: 'sql_union_select',
     regex: /\bunion\b\s+(?:all\s+)?\bselect\b/i,
+    checkCollapsed: true,
   },
   {
     label: 'sql_destructive_keyword',
     regex: /;\s*(?:drop|delete|insert|update|alter|exec)\b/i,
+    checkCollapsed: true,
   },
-  { label: 'sql_inline_comment', regex: /--|\/\*|\*\// },
 ];
+
+const SQL_INLINE_COMMENT_REGEX = /--|\/\*|\*\//;
+const SQL_SEARCH_CONTEXT_REGEX =
+  /['";]|\b(?:select|union|from|where|drop|delete|insert|update|or|and)\b/i;
 
 const SHELL_METACHAR_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: 'shell_semicolon', regex: /;/ },
@@ -186,12 +193,69 @@ export function resetL7RuleTrackers(): void {
   dosWindows.clear();
 }
 
-function safeDecode(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
+export interface NormalizedL7Input {
+  raw: string;
+  decoded: string;
+  collapsed: string;
+  decodeDepth: number;
+  hasNullByte: boolean;
+}
+
+// Chuẩn hóa input qua multi-pass URL decoding (chống double/triple encoding),
+// phát hiện NUL byte và thu gọn SQL block comment để chống bypass.
+export function normalizeInputForL7(
+  value: string,
+  options?: { decodePlusAsSpace?: boolean; maxDepth?: number },
+): NormalizedL7Input {
+  const raw = String(value ?? '');
+  const maxDepth = options?.maxDepth ?? 3;
+  const decodePlusAsSpace = options?.decodePlusAsSpace ?? false;
+
+  let current = decodePlusAsSpace ? raw.replace(/\+/g, ' ') : raw;
+  let decodeDepth = 0;
+
+  for (let pass = 0; pass < maxDepth; pass += 1) {
+    let next = current;
+    try {
+      next = decodeURIComponent(current);
+    } catch {
+      // Fallback: decode từng chuỗi %XX hợp lệ nếu payload cố tình chèn % lỗi
+      next = current.replace(/%[0-9a-fA-F]{2}/g, (hex) => {
+        try {
+          return decodeURIComponent(hex);
+        } catch {
+          return hex;
+        }
+      });
+    }
+    if (decodePlusAsSpace && next !== current) {
+      next = next.replace(/\+/g, ' ');
+    }
+    if (next === current) {
+      break;
+    }
+    current = next;
+    decodeDepth += 1;
   }
+
+  const hasNullByte = current.includes('\0') || /%00/i.test(raw);
+  const decoded = current.replace(/\0/g, '');
+  const collapsed = decoded
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    raw,
+    decoded,
+    collapsed,
+    decodeDepth,
+    hasNullByte,
+  };
+}
+
+function safeDecode(value: string): string {
+  return normalizeInputForL7(value, { decodePlusAsSpace: true }).decoded;
 }
 
 function truncatePayload(value: string, maxLen = 180): string {
@@ -239,16 +303,37 @@ export function evaluateL7Rules(input: L7EvaluationInput): L7EvaluationResult {
   const bodyStr = JSON.stringify(body);
 
   // 1. L7-SQLI-001: SQL Injection (ưu tiên kiểm tra trước Brute Force trên /auth/login)
-  const sqliCandidates: Array<{ field: string; value: string }> = [];
+  const isProductCatalogRoute = endpoint.includes('/products');
+  const sqliCandidates: Array<{
+    field: string;
+    normalized: NormalizedL7Input;
+    isProductSearch: boolean;
+  }> = [];
   if (typeof body.username === 'string') {
-    sqliCandidates.push({ field: 'username', value: body.username });
+    sqliCandidates.push({
+      field: 'username',
+      normalized: normalizeInputForL7(body.username, {
+        decodePlusAsSpace: false,
+      }),
+      isProductSearch: false,
+    });
   }
   if (typeof body.password === 'string') {
-    sqliCandidates.push({ field: 'password', value: body.password });
+    sqliCandidates.push({
+      field: 'password',
+      normalized: normalizeInputForL7(body.password, {
+        decodePlusAsSpace: false,
+      }),
+      isProductSearch: false,
+    });
   }
   for (const [k, v] of Object.entries(query)) {
     if (typeof v === 'string') {
-      sqliCandidates.push({ field: `query.${k}`, value: safeDecode(v) });
+      sqliCandidates.push({
+        field: `query.${k}`,
+        normalized: normalizeInputForL7(v, { decodePlusAsSpace: true }),
+        isProductSearch: isProductCatalogRoute && k === 'search',
+      });
     }
   }
 
@@ -256,19 +341,39 @@ export function evaluateL7Rules(input: L7EvaluationInput): L7EvaluationResult {
   const sqliOffendingParts: string[] = [];
 
   for (const cand of sqliCandidates) {
+    const { decoded, collapsed, decodeDepth, hasNullByte } = cand.normalized;
     let matched = false;
     for (const p of SQLI_PATTERNS) {
-      if (p.regex.test(cand.value)) {
+      if (
+        p.regex.test(decoded) ||
+        (p.checkCollapsed && p.regex.test(collapsed))
+      ) {
         sqliMatchedPatterns.add(p.label);
         matched = true;
       }
     }
-    if (endpoint.includes('/auth/login') && cand.field === 'username' && cand.value.includes("'")) {
+    if (SQL_INLINE_COMMENT_REGEX.test(decoded)) {
+      if (!cand.isProductSearch || SQL_SEARCH_CONTEXT_REGEX.test(decoded)) {
+        sqliMatchedPatterns.add('sql_inline_comment');
+        matched = true;
+      }
+    }
+    if (
+      endpoint.includes('/auth/login') &&
+      cand.field === 'username' &&
+      decoded.includes("'")
+    ) {
       sqliMatchedPatterns.add('sql_single_quote');
       matched = true;
     }
     if (matched) {
-      sqliOffendingParts.push(`${cand.field}="${cand.value}"`);
+      if (decodeDepth >= 2) {
+        sqliMatchedPatterns.add('encoding_bypass_detected');
+      }
+      if (hasNullByte) {
+        sqliMatchedPatterns.add('null_byte_injection');
+      }
+      sqliOffendingParts.push(`${cand.field}="${decoded}"`);
     }
   }
 
@@ -304,10 +409,14 @@ export function evaluateL7Rules(input: L7EvaluationInput): L7EvaluationResult {
 
   // 2. L7-CMDI-001: OS Command Injection trên /system/network-ping
   if (endpoint.includes('/system/network-ping')) {
-    const hostRaw =
+    const rawHostParam =
       typeof query.host === 'string'
-        ? safeDecode(query.host)
-        : decodedEndpoint.split('host=')[1] || '';
+        ? query.host
+        : endpoint.split('host=')[1]?.split('&')[0] || '';
+    const hostNorm = normalizeInputForL7(rawHostParam, {
+      decodePlusAsSpace: true,
+    });
+    const hostRaw = hostNorm.decoded;
     const cmdPatterns = new Set<string>();
     for (const p of SHELL_METACHAR_PATTERNS) {
       if (p.regex.test(hostRaw)) {
@@ -315,6 +424,12 @@ export function evaluateL7Rules(input: L7EvaluationInput): L7EvaluationResult {
       }
     }
     if (cmdPatterns.size > 0) {
+      if (hostNorm.decodeDepth >= 2) {
+        cmdPatterns.add('encoding_bypass_detected');
+      }
+      if (hostNorm.hasNullByte) {
+        cmdPatterns.add('null_byte_injection');
+      }
       for (const h of SHELL_CMD_HINTS) {
         if (h.regex.test(hostRaw)) {
           cmdPatterns.add(h.label);
@@ -352,8 +467,11 @@ export function evaluateL7Rules(input: L7EvaluationInput): L7EvaluationResult {
     const rawName =
       typeof query.name === 'string'
         ? query.name
-        : decodedEndpoint.split('name=')[1] || '';
-    const decodedName = safeDecode(rawName);
+        : endpoint.split('name=')[1]?.split('&')[0] || '';
+    const nameNorm = normalizeInputForL7(rawName, {
+      decodePlusAsSpace: false,
+    });
+    const decodedName = nameNorm.decoded;
     const travPatterns = new Set<string>();
     for (const p of TRAVERSAL_PATTERNS) {
       if (p.regex.test(rawName) || p.regex.test(decodedName)) {
@@ -361,6 +479,12 @@ export function evaluateL7Rules(input: L7EvaluationInput): L7EvaluationResult {
       }
     }
     if (travPatterns.size > 0) {
+      if (nameNorm.decodeDepth >= 2) {
+        travPatterns.add('encoding_bypass_detected');
+      }
+      if (nameNorm.hasNullByte) {
+        travPatterns.add('null_byte_injection');
+      }
       const def = findRuleDef('L7-TRAV-001');
       return {
         is_suspicious: true,

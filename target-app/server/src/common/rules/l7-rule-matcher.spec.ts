@@ -162,4 +162,79 @@ describe('L7RuleMatcher (Task F2-T3)', () => {
       'repeated_attempts_window_10s',
     );
   });
+
+  it('detects double URL-encoded and inline-comment obfuscated SQLi, CMDi, and Path Traversal bypasses', () => {
+    const sqliDoubleEncoded = evaluateL7Rules({
+      method: 'POST',
+      endpoint: '/api/auth/login',
+      clientIp: '192.168.1.66',
+      statusCode: 401,
+      body: { username: 'admin%2527%2520--', password: 'x' },
+    });
+    expect(sqliDoubleEncoded.rule_match?.rule_id).toBe('L7-SQLI-001');
+    expect(sqliDoubleEncoded.rule_match?.matched_patterns).toContain(
+      'encoding_bypass_detected',
+    );
+
+    const sqliCommentObfuscated = evaluateL7Rules({
+      method: 'GET',
+      endpoint: '/api/products?search=1%20UNION/**/SELECT%20username%20FROM%20users',
+      clientIp: '192.168.1.66',
+      statusCode: 200,
+      query: { search: '1 UNION/**/SELECT username FROM users' },
+    });
+    expect(sqliCommentObfuscated.rule_match?.rule_id).toBe('L7-SQLI-001');
+    expect(sqliCommentObfuscated.rule_match?.matched_patterns).toContain(
+      'sql_union_select',
+    );
+
+    const cmdiDoubleEncoded = evaluateL7Rules({
+      method: 'GET',
+      endpoint: '/api/system/network-ping?host=127.0.0.1%253B%2520id',
+      clientIp: '192.168.1.66',
+      statusCode: 400,
+      query: { host: '127.0.0.1%253B%2520id' },
+    });
+    expect(cmdiDoubleEncoded.rule_match?.rule_id).toBe('L7-CMDI-001');
+    expect(cmdiDoubleEncoded.rule_match?.matched_patterns).toContain(
+      'encoding_bypass_detected',
+    );
+
+    const travDoubleEncoded = evaluateL7Rules({
+      method: 'GET',
+      endpoint: '/api/files/download?name=%252e%252e%252f%252e%252e%252fpackage.json',
+      clientIp: '192.168.1.66',
+      statusCode: 400,
+      query: { name: '%252e%252e%252f%252e%252e%252fpackage.json' },
+    });
+    expect(travDoubleEncoded.rule_match?.rule_id).toBe('L7-TRAV-001');
+    expect(travDoubleEncoded.rule_match?.matched_patterns).toContain(
+      'encoding_bypass_detected',
+    );
+  });
+
+  it('does NOT produce false positives on benign ElectroShop hardware product searches', () => {
+    const benignQueries = [
+      'Arduino Uno R4 WiFi',
+      'ESP32-WROOM-32D',
+      'Arduino -- R4',
+      'LM2596 -- 3A',
+      'In=12V and Out=5V',
+      'HC-SR04 2cm - 400cm',
+      'Cảm biến nhiệt độ & độ ẩm DHT22',
+    ];
+
+    for (const q of benignQueries) {
+      const res = evaluateL7Rules({
+        method: 'GET',
+        endpoint: `/api/products?search=${encodeURIComponent(q)}`,
+        clientIp: '192.168.1.10',
+        statusCode: 200,
+        query: { search: q },
+      });
+      expect(res.is_suspicious, `False positive on benign search: "${q}"`).toBe(
+        false,
+      );
+    }
+  });
 });

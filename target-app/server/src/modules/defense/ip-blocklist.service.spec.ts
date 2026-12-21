@@ -74,6 +74,48 @@ describe('IpBlocklistService & L7IpBlockGuard (Task F3-T3)', () => {
     expect(service.isBlocked('192.168.1.88', baseMs + 1500)).toBeNull();
   });
 
+  it('weights CRITICAL SQLi/DoS higher than low-weight brute-force typos and decays risk score over time', () => {
+    autoBlockEnabled = true;
+    const baseMs = 1_700_000_400_000;
+
+    // 3 accidental wrong logins (weight 6 each) should NOT false-ban a normal user (< 30)
+    const b1 = service.recordViolation('192.168.1.10', 'L7-BRUTE-001', 'Failed login', baseMs);
+    const b2 = service.recordViolation('192.168.1.10', 'L7-BRUTE-001', 'Failed login', baseMs + 1000);
+    const b3 = service.recordViolation('192.168.1.10', 'L7-BRUTE-001', 'Failed login', baseMs + 2000);
+    expect(b3.auto_blocked).toBe(false);
+    expect(b3.risk_score).toBeLessThan(b3.score_threshold);
+    expect(b1.weight_applied).toBe(6);
+
+    // Continued rapid brute-force (6 attempts) crosses threshold and auto-blocks
+    service.recordViolation('192.168.1.10', 'L7-BRUTE-001', 'Failed login', baseMs + 2300);
+    service.recordViolation('192.168.1.10', 'L7-BRUTE-001', 'Failed login', baseMs + 2600);
+    const b6 = service.recordViolation('192.168.1.10', 'L7-BRUTE-001', 'Failed login', baseMs + 2900);
+    expect(b6.auto_blocked).toBe(true);
+    expect(b6.risk_score).toBeGreaterThanOrEqual(b6.score_threshold);
+
+    // Exponential decay: 2 SQLi hits at t=0 (score ~24), after 15s half-life drops to ~12,
+    // so a single hit at +15s reaches ~24 (< 30) instead of instantly auto-blocking
+    const s1 = service.recordViolation('192.168.1.77', 'L7-SQLI-001', 'SQLi', baseMs);
+    const s2 = service.recordViolation('192.168.1.77', 'L7-SQLI-001', 'SQLi', baseMs + 100);
+    expect(s1.weight_applied).toBe(12);
+    expect(s2.auto_blocked).toBe(false);
+    const s3AfterHalfLife = service.recordViolation(
+      '192.168.1.77',
+      'L7-SQLI-001',
+      'SQLi',
+      baseMs + 15_000,
+    );
+    expect(s3AfterHalfLife.auto_blocked).toBe(false);
+    expect(s3AfterHalfLife.risk_score).toBeLessThan(s3AfterHalfLife.score_threshold);
+
+    // Burst Heavy CPU DoS (3 hits of L7-DOS-001, weight 11) auto-blocks on 3rd hit
+    service.recordViolation('192.168.1.99', 'L7-DOS-001', 'Heavy DoS', baseMs);
+    service.recordViolation('192.168.1.99', 'L7-DOS-001', 'Heavy DoS', baseMs + 200);
+    const d3 = service.recordViolation('192.168.1.99', 'L7-DOS-001', 'Heavy DoS', baseMs + 400);
+    expect(d3.auto_blocked).toBe(true);
+    expect(d3.entry?.risk_score).toBeGreaterThanOrEqual(30);
+  });
+
   it('L7IpBlockGuard should block business routes for banned IP but allow control-plane routes', () => {
     service.blockIp('192.168.1.66', {
       mode: 'MANUAL',
