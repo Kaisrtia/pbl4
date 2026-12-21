@@ -547,16 +547,53 @@
         </div>
       </div>
 
-      <!-- Live Packet Inspector Wire Log -->
-      <div class="space-y-2">
-        <div class="flex items-center justify-between text-[11px] font-mono text-slate-500">
-          <span>LIVE HTTP WIRE LOG</span>
-          <span class="text-emerald-400">REST API Telemetry</span>
+      <!-- MINI WIRE LOG & RESPONSE TELEMETRY COUNTERS -->
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+          <span>MINI WIRE LOG &amp; THỐNG KÊ</span>
+          <button
+            type="button"
+            class="text-[10px] text-slate-400 hover:text-white underline cursor-pointer"
+            onclick="clearWireLogAndStats()">Xóa log</button>
         </div>
+
+        <!-- 4 Quick Response Status Counters -->
+        <div class="grid grid-cols-4 gap-1.5 font-mono">
+          <div class="p-2 rounded-lg bg-emerald-950/30 border border-emerald-500/25 text-center">
+            <div class="text-[9px] text-emerald-300/80 uppercase">Allowed</div>
+            <div class="text-[14px] font-bold text-emerald-400" id="wire-stat-allowed">0</div>
+            <div class="text-[9px] text-slate-500">200 OK</div>
+          </div>
+          <div class="p-2 rounded-lg bg-sky-950/30 border border-sky-500/25 text-center">
+            <div class="text-[9px] text-sky-300/80 uppercase">Auth Deny</div>
+            <div class="text-[14px] font-bold text-sky-400" id="wire-stat-denied">0</div>
+            <div class="text-[9px] text-slate-500">401/400</div>
+          </div>
+          <div class="p-2 rounded-lg bg-amber-950/30 border border-amber-500/25 text-center">
+            <div class="text-[9px] text-amber-300/80 uppercase">Rate-Ltd</div>
+            <div class="text-[14px] font-bold text-amber-400" id="wire-stat-ratelimited">0</div>
+            <div class="text-[9px] text-slate-500">429</div>
+          </div>
+          <div class="p-2 rounded-lg bg-rose-950/30 border border-rose-500/25 text-center">
+            <div class="text-[9px] text-rose-300/80 uppercase">IP-Banned</div>
+            <div class="text-[14px] font-bold text-rose-400" id="wire-stat-banned">0</div>
+            <div class="text-[9px] text-slate-500">403</div>
+          </div>
+        </div>
+
+        <!-- Heavy DoS Burst Metrics Strip -->
         <div
-          class="bg-black/80 p-3.5 rounded-xl border border-slate-800 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1 max-h-56 overflow-y-auto"
+          id="dos-burst-summary"
+          class="hidden px-3 py-2 rounded-lg bg-slate-950/90 border border-slate-800 font-mono text-[10px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+          <span id="dos-burst-counts">DoS Burst: 0/15</span>
+          <span id="dos-burst-latency" class="text-amber-300">Avg: --ms · Max: --ms</span>
+        </div>
+
+        <!-- Live HTTP Wire Entries -->
+        <div
+          class="bg-black/85 p-3 rounded-xl border border-slate-800 font-mono text-[11px] leading-relaxed text-slate-300 space-y-1.5 max-h-64 overflow-y-auto"
           id="drawer-wire-box">
-          <p class="text-emerald-400">&gt; Target Server API ready at /api</p>
+          <p class="text-emerald-400 text-[11px]">&gt; Target Server API ready at /api</p>
         </div>
       </div>
     </div>

@@ -30,6 +30,13 @@ let appState = {
   defense: {},
   currentUser: null,
   serverStatus: { online: false, rttMs: null },
+  wireStats: {
+    allowed: 0,
+    denied: 0,
+    rateLimited: 0,
+    banned: 0,
+    total: 0,
+  },
 };
 
 // ------------------------------------------------------------------------------
@@ -49,15 +56,21 @@ function getAuthToken() {
 }
 
 /**
- * Universal API Fetcher with Automatic Wire Logging & Error Tracking
+ * Universal API Fetcher with Automatic Wire Logging, L7 Header Capture & Error Tracking
  */
 async function apiFetch(endpoint, options = {}) {
   const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint}`;
   const method = options.method || 'GET';
+  const timeoutMs = options.timeoutMs || 8000;
+  const trackWireStats = options.trackWireStats !== false;
+  const fetchOptions = { ...options };
+  delete fetchOptions.timeoutMs;
+  delete fetchOptions.trackWireStats;
+
   const headers = {
     'Accept': 'application/json, text/plain, */*',
     'x-session-id': getSessionId(),
-    ...(options.headers || {}),
+    ...(fetchOptions.headers || {}),
   };
 
   const token = getAuthToken();
@@ -65,20 +78,33 @@ async function apiFetch(endpoint, options = {}) {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  if (options.body && typeof options.body === 'object' && !(options.body instanceof FormData)) {
+  if (
+    fetchOptions.body &&
+    typeof fetchOptions.body === 'object' &&
+    !(fetchOptions.body instanceof FormData)
+  ) {
     headers['Content-Type'] = 'application/json';
-    options.body = JSON.stringify(options.body);
+    fetchOptions.body = JSON.stringify(fetchOptions.body);
   }
 
   const startTime = performance.now();
   let status = 0;
   let responseData = null;
-  let isError = false;
 
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...options, headers });
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      ...fetchOptions,
+      headers,
+    });
     status = res.status;
-    const duration = Math.round(performance.now() - startTime);
+    const durationMs = Math.round(performance.now() - startTime);
+
+    const capturedHeaders = {
+      l7RuleId: res.headers.get('x-l7-rule-id') || null,
+      l7BlockedBy: res.headers.get('x-l7-blocked-by') || null,
+      securityWarning: res.headers.get('x-security-warning') || null,
+    };
 
     const contentType = res.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
@@ -87,63 +113,223 @@ async function apiFetch(endpoint, options = {}) {
       responseData = await res.text();
     }
 
-    logWirePacket(method, endpoint, status, duration, options.body, responseData);
+    logWirePacket({
+      method,
+      endpoint,
+      status,
+      durationMs,
+      resData: responseData,
+      headers: capturedHeaders,
+      trackWireStats,
+    });
 
     if (!res.ok) {
-      isError = true;
       const errorMsg =
         (responseData && responseData.message) ||
         (responseData && responseData.error) ||
         `HTTP ${status}`;
-      return { ok: false, status, data: responseData, error: errorMsg };
+      return {
+        ok: false,
+        status,
+        data: responseData,
+        error: errorMsg,
+        durationMs,
+        headers: capturedHeaders,
+      };
     }
 
-    return { ok: true, status, data: responseData };
+    return {
+      ok: true,
+      status,
+      data: responseData,
+      durationMs,
+      headers: capturedHeaders,
+    };
   } catch (err) {
-    const duration = Math.round(performance.now() - startTime);
-    logWirePacket(method, endpoint, 'NET_ERR', duration, options.body, err.message);
-    return { ok: false, status: 0, error: err.message };
+    const durationMs = Math.round(performance.now() - startTime);
+    const emptyHeaders = {
+      l7RuleId: null,
+      l7BlockedBy: null,
+      securityWarning: null,
+    };
+    logWirePacket({
+      method,
+      endpoint,
+      status: 'NET_ERR',
+      durationMs,
+      resData: err.message,
+      headers: emptyHeaders,
+      trackWireStats,
+    });
+    return {
+      ok: false,
+      status: 0,
+      error: err.message,
+      durationMs,
+      headers: emptyHeaders,
+    };
   }
 }
 
 /**
- * Appends formatted HTTP packets to the Lab Drawer Wire Log
+ * Escapes HTML special characters for safe DOM rendering
  */
 function escapeText(value) {
-  return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+  return String(value).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[c]);
 }
-function logWirePacket(method, endpoint, status, durationMs, reqBody, resData) {
+
+function renderWireStatsUI() {
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(val);
+  };
+  setVal('wire-stat-allowed', appState.wireStats.allowed);
+  setVal('wire-stat-denied', appState.wireStats.denied);
+  setVal('wire-stat-ratelimited', appState.wireStats.rateLimited);
+  setVal('wire-stat-banned', appState.wireStats.banned);
+}
+
+function clearWireLogAndStats() {
+  appState.wireStats = {
+    allowed: 0,
+    denied: 0,
+    rateLimited: 0,
+    banned: 0,
+    total: 0,
+  };
+  renderWireStatsUI();
+
+  const summary = document.getElementById('dos-burst-summary');
+  if (summary) summary.classList.add('hidden');
+
+  const wireBox = document.getElementById('drawer-wire-box');
+  if (wireBox) {
+    wireBox.innerHTML =
+      '<p class="text-emerald-400 text-[11px]">&gt; Wire Log đã được làm sạch — sẵn sàng ghi nhận phiên mới</p>';
+  }
+}
+
+/**
+ * Appends formatted HTTP packets to the Lab Drawer Mini Wire Log
+ */
+function logWirePacket({
+  method,
+  endpoint,
+  status,
+  durationMs,
+  resData,
+  headers,
+  trackWireStats = true,
+}) {
+  const cleanEndpoint = String(endpoint || '').replace(/^https?:\/\/[^/]+/, '');
+  const isInternalControl =
+    cleanEndpoint.startsWith('/defense/') ||
+    cleanEndpoint.startsWith('/system/ping') ||
+    cleanEndpoint.startsWith('/system/health');
+
+  if (trackWireStats && !isInternalControl) {
+    appState.wireStats.total += 1;
+    if (typeof status === 'number' && status >= 200 && status < 300) {
+      appState.wireStats.allowed += 1;
+    } else if (status === 401 || status === 400) {
+      appState.wireStats.denied += 1;
+    } else if (status === 429) {
+      appState.wireStats.rateLimited += 1;
+    } else if (status === 403) {
+      appState.wireStats.banned += 1;
+    }
+    renderWireStatsUI();
+  }
+
   const wireBox = document.getElementById('drawer-wire-box');
   if (!wireBox) return;
 
   const now = new Date().toLocaleTimeString('vi-VN', { hour12: false });
-  let statusColor = 'text-emerald-400';
-  if (status === 429) statusColor = 'text-amber-400';
-  else if (status >= 400 || status === 'NET_ERR') statusColor = 'text-rose-400';
+  let statusBadgeClass =
+    'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
+  let methodColor = 'text-emerald-300';
 
-  const entry = document.createElement('div');
-  entry.className = 'py-1 border-b border-slate-800/60 font-mono text-[11px] leading-tight';
-
-  const cleanEndpoint = endpoint.replace(/^http:\/\/[^/]+/, '');
-  let preview = '';
-  if (resData && typeof resData === 'object') {
-    preview = resData.message || (resData.status ? `status: ${resData.status}` : '');
+  if (status === 429) {
+    statusBadgeClass = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+    methodColor = 'text-amber-300';
+  } else if (status === 403) {
+    statusBadgeClass = 'bg-rose-500/25 text-rose-200 border-rose-500/50';
+    methodColor = 'text-rose-300';
+  } else if (status === 401 || status === 400) {
+    statusBadgeClass = 'bg-sky-500/20 text-sky-300 border-sky-500/40';
+    methodColor = 'text-sky-300';
+  } else if (status >= 400 || status === 'NET_ERR') {
+    statusBadgeClass = 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+    methodColor = 'text-rose-300';
   }
 
+  let latencyClass = 'text-slate-400';
+  if (durationMs >= 400) latencyClass = 'text-rose-400 font-bold';
+  else if (durationMs >= 150) latencyClass = 'text-amber-300 font-semibold';
+
+  const ruleId =
+    headers?.l7RuleId ||
+    (resData && typeof resData === 'object' ? resData.rule_id : null);
+  const blockedBy =
+    headers?.l7BlockedBy ||
+    (status === 429 && resData?.shield ? resData.shield : null);
+
+  let preview = '';
+  if (resData && typeof resData === 'object') {
+    preview =
+      resData.reason ||
+      resData.message ||
+      (resData.server_load ? `load: ${resData.server_load}` : '') ||
+      (resData.status ? `status: ${resData.status}` : '');
+  } else if (typeof resData === 'string' && status === 'NET_ERR') {
+    preview = resData;
+  }
+
+  const headerBadges = [];
+  if (ruleId) {
+    headerBadges.push(
+      `<span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/35 text-[9px]">X-L7-Rule-Id: ${escapeText(ruleId)}</span>`,
+    );
+  }
+  if (blockedBy) {
+    headerBadges.push(
+      `<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-500/35 text-[9px]">X-L7-Blocked-By: ${escapeText(blockedBy)}</span>`,
+    );
+  }
+
+  const entry = document.createElement('div');
+  entry.className =
+    'py-1.5 border-b border-slate-800/70 font-mono text-[11px] leading-tight space-y-1';
+
   entry.innerHTML = `
-    <div class="flex items-center justify-between">
-      <span class="${statusColor} font-semibold">${escapeText(method)} ${escapeText(cleanEndpoint)}</span>
-      <span class="text-slate-500 text-[10px]">${durationMs}ms [${now}]</span>
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span class="px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 ${statusBadgeClass}">${escapeText(status)}</span>
+        <span class="${methodColor} font-semibold truncate">${escapeText(method)} ${escapeText(cleanEndpoint)}</span>
+      </div>
+      <span class="shrink-0 text-[10px] ${latencyClass}">${durationMs}ms <span class="text-slate-600 font-normal">[${now}]</span></span>
     </div>
-    <div class="text-slate-400 text-[10px] flex items-center justify-between mt-0.5">
-      <span>Status: <strong class="${statusColor}">${status}</strong></span>
-      <span class="truncate max-w-[180px] text-slate-500">${escapeText(preview)}</span>
-    </div>
+    ${
+      headerBadges.length > 0
+        ? `<div class="flex flex-wrap gap-1">${headerBadges.join('')}</div>`
+        : ''
+    }
+    ${
+      preview
+        ? `<div class="text-[10px] text-slate-400 truncate">${escapeText(preview)}</div>`
+        : ''
+    }
   `;
 
-  // Prepend to top and limit to 20 entries
+  // Prepend to top and limit to 30 entries
   wireBox.insertBefore(entry, wireBox.firstChild);
-  while (wireBox.children.length > 20) {
+  while (wireBox.children.length > 30) {
     wireBox.removeChild(wireBox.lastChild);
   }
 }
@@ -151,8 +337,8 @@ function logWirePacket(method, endpoint, status, durationMs, reqBody, resData) {
 // ------------------------------------------------------------------------------
 // 2. PRODUCTS & CATEGORIES CONTROLLER
 // ------------------------------------------------------------------------------
-async function fetchCategories() {
-  const res = await apiFetch('/products/categories');
+async function fetchCategories(options = {}) {
+  const res = await apiFetch('/products/categories', options);
   if (!res.ok || !res.data) return;
 
   const categories = res.data.data?.categories || [];
@@ -183,7 +369,7 @@ async function fetchCategories() {
   container.innerHTML = html;
 }
 
-async function fetchProducts() {
+async function fetchProducts(options = {}) {
   const grid = document.getElementById('product-grid');
   if (!grid) return;
 
@@ -215,7 +401,7 @@ async function fetchProducts() {
   }
 
   const queryStr = params.toString() ? `?${params.toString()}` : '';
-  const res = await apiFetch(`/products${queryStr}`);
+  const res = await apiFetch(`/products${queryStr}`, options);
 
   if (!res.ok || !res.data) {
     grid.innerHTML = `
@@ -329,8 +515,8 @@ function handleSortChange(sortValue) {
 // ------------------------------------------------------------------------------
 // 3. CART API OPERATIONS & CART DRAWER
 // ------------------------------------------------------------------------------
-async function fetchCart() {
-  const res = await apiFetch('/cart');
+async function fetchCart(options = {}) {
+  const res = await apiFetch('/cart', options);
   if (res.ok && res.data && res.data.data) {
     appState.cart = res.data.data;
     updateCartBadge(appState.cart.total_items || 0);
@@ -1071,7 +1257,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch {}
 
     // Gọi API /auth/profile để kiểm tra token còn hạn hay đã bị thu hồi
-    apiFetch('/auth/profile').then((res) => {
+    apiFetch('/auth/profile', { trackWireStats: false }).then((res) => {
       if (res.ok && res.data && res.data.user) {
         appState.currentUser = res.data.user;
         localStorage.setItem('es_user', JSON.stringify(res.data.user));
@@ -1091,7 +1277,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   checkSystemHealthAndPing();
   fetchDefenseStatus();
-  fetchCategories();
-  fetchProducts();
-  fetchCart();
+  fetchCategories({ trackWireStats: false });
+  fetchProducts({ trackWireStats: false });
+  fetchCart({ trackWireStats: false });
 });
