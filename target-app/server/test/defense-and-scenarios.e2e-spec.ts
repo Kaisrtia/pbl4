@@ -569,4 +569,78 @@ describe('Target System E2E: Defense Engine & Lab Scenarios', () => {
     expect(resetRes.body.reset_summary.l7_blocklist_cleared).toBe(true);
     expect(resetRes.body.reset_summary.l7_blocklist_reset.cleared_ips).toBe(1);
   });
+
+  it('31. Concurrency: Toggle L3 and Reset Lab stay responsive (<1s) with no SQLite WAL lock during 15x Heavy CPU DoS burst', async () => {
+    // Khởi chạy listener TCP thật trên cổng ngẫu nhiên để kiểm thử concurrency thực tế
+    await app.listen(0, '127.0.0.1');
+    const addr = app.getHttpServer().address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    await fetch(`${baseUrl}/api/defense/set`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        l3_master: false,
+        anti_sqli: false,
+        rate_limit: false,
+        input_sanitization: false,
+        auto_block: false,
+      }),
+    });
+
+    // Bắn 15 request Heavy CPU DoS (iterations=50000) song song
+    const dosBurst = Array.from({ length: 15 }, () =>
+      fetch(`${baseUrl}/api/reports/analytics?iterations=50000`).then(
+        async (res) => ({ status: res.status, body: await res.json() }),
+      ),
+    );
+
+    // Đợi một nhịp ngắn để các job SHA-256 bắt đầu chạy trên event loop
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Đồng thời gửi Toggle L3 + Reset Lab giống như điều khiển từ God-View
+    const toggleStart = Date.now();
+    const toggleHttp = await fetch(`${baseUrl}/api/defense/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const toggleMs = Date.now() - toggleStart;
+    const toggleBody: any = await toggleHttp.json();
+
+    const resetStart = Date.now();
+    const resetHttp = await fetch(`${baseUrl}/api/system/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const resetMs = Date.now() - resetStart;
+    const resetBody: any = await resetHttp.json();
+
+    expect(toggleHttp.status).toBe(200);
+    expect(toggleBody.status).toBe('success');
+    expect(toggleMs).toBeLessThan(1000);
+    expect(resetHttp.status).toBe(200);
+    expect(resetBody.status).toBe('success');
+    expect(resetMs).toBeLessThan(1000);
+
+    // Toàn bộ 15 request DoS đều kết thúc gọn (200 completed/aborted_by_reset hoặc 429 khi Toggle L3 bật kịp lúc), không treo socket
+    const burstResponses = await Promise.all(dosBurst);
+    expect(burstResponses).toHaveLength(15);
+    for (const r of burstResponses) {
+      expect([200, 429]).toContain(r.status);
+      if (r.status === 200) {
+        expect(['completed', 'aborted_by_reset']).toContain(r.body.status);
+      } else {
+        expect(r.body.shield).toBe('L3_RATE_LIMIT_ACTIVE');
+      }
+    }
+
+    // Xác minh DB & cart sạch sẽ sau khi reset giữa đợt DoS
+    const cartHttp = await fetch(`${baseUrl}/api/cart`);
+    const cartBody: any = await cartHttp.json();
+    expect(cartHttp.status).toBe(200);
+    expect(cartBody.data.total_items).toBe(2);
+  });
 });

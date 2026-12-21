@@ -23,6 +23,7 @@ import {
 import { DatabaseService } from '../../database/database.service';
 import { DynamicRateLimitGuard } from '../defense/guards/dynamic-rate-limit.guard';
 import { IpBlocklistService } from '../defense/ip-blocklist.service';
+import { ReportsService } from '../reports/reports.service';
 import { envConfig, getLanIpv4Addresses } from '../../config/env.config';
 import {
   extractClientIp,
@@ -44,6 +45,8 @@ export class SystemController {
     private readonly rateLimitGuard: DynamicRateLimitGuard,
     @Optional()
     private readonly ipBlocklistService?: IpBlocklistService,
+    @Optional()
+    private readonly reportsService?: ReportsService,
   ) {}
 
   @Get('ping')
@@ -226,6 +229,7 @@ export class SystemController {
       'Hệ thống Target App đã được khôi phục trạng thái sạch ban đầu thành công',
   })
   reset() {
+    const cancelledHeavyJobs = this.reportsService?.cancelActiveJobs() ?? 0;
     const dbResult = this.databaseService.resetDatabase();
     this.rateLimitGuard.resetRecords();
     resetL7RuleTrackers();
@@ -245,6 +249,7 @@ export class SystemController {
         'Target App đã được khôi phục về trạng thái sạch ban đầu (Reset 1-chạm)',
       reset_summary: {
         database: dbResult,
+        cancelled_heavy_jobs: cancelledHeavyJobs,
         rate_limit_cleared: true,
         l7_blocklist_cleared: true,
         l7_blocklist_reset: blocklistReset,
