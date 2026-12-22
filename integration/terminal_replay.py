@@ -22,8 +22,7 @@ def play(scenario):
             print(line, flush=True)
             time.sleep(1)
         return
-    params = {'duration_sec': 4}
-    params.update({'interval_sec': 2, 'observe': 1} if scenario == 'S5' else {'max_rst': 2, 'cooldown_sec': 1})
+    params = {'duration_sec': 4, 'interval_sec': 2, 'observe': 1}
     request = {'schema_version': '1.0', 'run_id': str(uuid.uuid4()), 'scenario': scenario, 'parameters': params}
     with subprocess.Popen([sys.executable, str(ROOT / 'attacker/scripts/network_replay.py')],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
@@ -43,10 +42,10 @@ def play(scenario):
 if __name__ == '__main__':
     while True:
         try:
-            choice = input('\nMô phỏng · S2 (SYN), S5 (ARP), S6 (RST), W4 (phiên OS), Q (thoát)\n> ').strip().upper()
+            choice = input('\nMô phỏng · S2 (SYN), S5 (ARP), W4 (phiên OS), Q (thoát)\n> ').strip().upper()
         except EOFError:
             break
         if choice == 'Q':
             break
-        if choice in ('S2', 'S5', 'S6', 'W4'):
+        if choice in ('S2', 'S5', 'W4'):
             play(choice)

@@ -20,10 +20,6 @@ authorized.chmod(0o600)
 sandbox = home / 'pbl4-lab'
 sandbox.mkdir(exist_ok=True)
 subprocess.run(['chown', '-R', 'lab:lab', str(home)], check=True)
-sample = sandbox / 'sample.txt'
-sample.write_text('PBL4 INTEGRATION LAB - SYNTHETIC SAMPLE ONLY\n')
-os.chown(sample, 0, 0)
-sample.chmod(0o644)
 hostkey = Path('/etc/ssh/ssh_host_ed25519_key.pub').read_text().split()
 # Trust the host key generated locally, without a network keyscan.
 known = secrets / 'known_hosts'

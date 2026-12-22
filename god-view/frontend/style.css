@@ -540,7 +540,6 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
   color: var(--warn-badge-text);
 }
 
-.badge-rst,
 .badge-revshell {
   background: var(--danger-badge-bg);
   color: var(--danger-badge-text);
@@ -1447,41 +1446,6 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
   color: var(--pe-ink-soft);
 }
 
-.rst-status-box {
-  border-top: 1px solid var(--pe-line-soft);
-  padding-top: 6px;
-  font-size: 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.rst-status-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.rst-title {
-  font-size: 10.5px;
-  font-weight: 800;
-  color: var(--pe-ink-label);
-}
-
-.rst-metrics-row {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  color: var(--pe-ink-soft);
-}
-
-.rst-metrics-row strong,
-.rst-metrics-row code {
-  color: var(--pe-ink-strong);
-  font-weight: 800;
-}
-
 /* OS Process Tree */
 .pstree-container {
   background: var(--pe-panel);
@@ -1861,7 +1825,7 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
 .method-GET { background: #E8EEFC; color: #0B3AA8; }
 .method-POST { background: #D8F5E8; color: #065F46; }
 .method-DELETE { background: #FEE2E2; color: #991B1B; }
-.method-S1, .method-S2, .method-S3, .method-S4, .method-S5, .method-S6 { background: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5; }
+.method-S1, .method-S2, .method-S3, .method-S5 { background: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5; }
 .method-PUT, .method-PATCH, .method-ARP, .method-TCP { background: #FEF3C7; color: #92400E; }
 
 .status-badge {
@@ -1884,7 +1848,7 @@ body[data-active-workspace="packets"] .pe-telemetry-stage {
 }
 
 .tag-NORMAL { background: #D8F5E8; color: #065F46; }
-.tag-SQL_INJECTION, .tag-RST_INJECTION, .tag-COMMAND_INJECTION, .tag-REVERSE_SHELL, .tag-SYN_FLOOD, .tag-FD_EXHAUSTION, .tag-FORK_BOMB {
+.tag-SQL_INJECTION, .tag-COMMAND_INJECTION, .tag-REVERSE_SHELL, .tag-SYN_FLOOD, .tag-FD_EXHAUSTION, .tag-FORK_BOMB {
   background: #FEE2E2;
   color: #991B1B;
 }

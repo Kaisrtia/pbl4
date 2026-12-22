@@ -680,7 +680,7 @@ export class TargetDefense {
   async setLayerAndSync(
     layer: 'l1' | 'l2',
     enabled?: boolean,
-  ): Promise<{ active: boolean; agent_synced: boolean }> {
+  ): Promise<{ active: boolean; agent_synced: boolean; agent_error?: string }> {
     const active = this.setLayer(layer, enabled);
     if (!this.targetAgentUrl) {
       return { active, agent_synced: false };
@@ -692,8 +692,20 @@ export class TargetDefense {
         body: JSON.stringify({ enabled: active }),
         signal: AbortSignal.timeout(1500),
       });
-      return { active, agent_synced: res.ok };
+      const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      const explicitReject = body !== null && body.success === false;
+      if (!res.ok || explicitReject) {
+        const detail =
+          (typeof body?.message === 'string' && body.message) ||
+          (typeof body?.error === 'string' && body.error) ||
+          `HTTP ${res.status}`;
+        const agentError = `Defense Agent (${this.targetAgentUrl}/api/defense/${layer}) rejected enabled=${active}: ${detail}`;
+        console.warn(`[TargetDefense] ${agentError}`);
+        return { active, agent_synced: false, agent_error: agentError };
+      }
+      return { active, agent_synced: true };
     } catch {
+      // Agent offline / standalone Docker mode -> giữ nguyên trạng thái cục bộ
       return { active, agent_synced: false };
     }
   }

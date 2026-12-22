@@ -22,9 +22,9 @@ const ALL_ON: ThreeLayerDefenseState = {
   updated_at: new Date().toISOString(),
 };
 
-test('F2-T1: DetectionRulesEngine evaluates L1 (ARP, SYN burst, RST), L2 (FD, pstree), and L3 (F2-T3 L7 rules)', () => {
+test('F2-T1: DetectionRulesEngine evaluates L1 (ARP, SYN burst), L2 (SSH, FD, pstree), and L3 (F2-T3 L7 rules)', () => {
   const engine = new DetectionRulesEngine();
-  assert.equal(engine.getRules().length, 12);
+  assert.equal(engine.getRules().length, 11);
 
   // 1) Normal packet -> OBSERVED (Intercept/Log only, no rule hit)
   const normal = engine.ingestCapturedPacket(
@@ -43,22 +43,23 @@ test('F2-T1: DetectionRulesEngine evaluates L1 (ARP, SYN burst, RST), L2 (FD, ps
   assert.equal(normal.rule_hit, null);
   assert.ok(normal.packet.wireshark_filter?.includes('http.request'));
 
-  // 2) TCP RST Injection with L1 OFF -> FLAGGED + L1-RST-001 hit
-  const rstFlagged = engine.ingestCapturedPacket(
+  // 2) ARP Spoofing Reply with L1 OFF -> FLAGGED + L1-ARP-001 hit
+  const arpFlagged = engine.ingestCapturedPacket(
     {
-      protocol: 'TCP',
+      protocol: 'ARP',
       src_ip: '192.168.1.102',
       dst_ip: '192.168.1.101',
-      dst_port: 18000,
-      tcp_flags: ['RST'],
-      length_bytes: 54,
+      arp_opcode: 'REPLY',
+      src_mac: 'aa:bb:cc:dd:ee:ff',
+      metadata: { spoofed: true },
     },
     ALL_OFF,
+    { attacker: '192.168.1.102' },
   );
-  assert.equal(rstFlagged.packet.verdict, 'FLAGGED');
-  assert.equal(rstFlagged.rule_hit?.rule_id, 'L1-RST-001');
-  assert.equal(rstFlagged.rule_hit?.defense_layer, 'L1_NETWORK');
-  assert.equal(rstFlagged.rule_hit?.osi_layer, 4);
+  assert.equal(arpFlagged.packet.verdict, 'FLAGGED');
+  assert.equal(arpFlagged.rule_hit?.rule_id, 'L1-ARP-001');
+  assert.equal(arpFlagged.rule_hit?.defense_layer, 'L1_NETWORK');
+  assert.equal(arpFlagged.rule_hit?.osi_layer, 2);
 
   // 3) ARP Spoofing Reply with L1 ON -> DROPPED + L1-ARP-001 hit
   const arpDropped = engine.ingestCapturedPacket(
@@ -142,19 +143,22 @@ test('F2-T1: DetectionRulesEngine evaluates L1 (ARP, SYN burst, RST), L2 (FD, ps
   assert.equal(l7Res.rule_hit?.defense_layer, 'L3_APP');
 
   // 6) Toggle rule OFF suppresses subsequent hits
-  const disabled = engine.updateRule('L1-RST-001', { enabled: false });
+  const disabled = engine.updateRule('L1-ARP-001', { enabled: false });
   assert.equal(disabled?.enabled, false);
-  const rstIgnored = engine.ingestCapturedPacket(
+  const arpIgnored = engine.ingestCapturedPacket(
     {
-      protocol: 'TCP',
+      protocol: 'ARP',
       src_ip: '192.168.1.102',
       dst_ip: '192.168.1.101',
-      tcp_flags: ['RST'],
+      arp_opcode: 'REPLY',
+      src_mac: 'aa:bb:cc:dd:ee:ff',
+      metadata: { spoofed: true },
     },
     ALL_OFF,
+    { attacker: '192.168.1.102' },
   );
-  assert.equal(rstIgnored.rule_hit, null);
-  assert.equal(rstIgnored.packet.verdict, 'OBSERVED');
+  assert.equal(arpIgnored.rule_hit, null);
+  assert.equal(arpIgnored.packet.verdict, 'OBSERVED');
 });
 
 test('F2-T1: Hub /api/telemetry/packets and /api/rules endpoints broadcast Socket.IO events', { timeout: 15000 }, async () => {
@@ -192,7 +196,7 @@ test('F2-T1: Hub /api/telemetry/packets and /api/rules endpoints broadcast Socke
   socket.connect();
   const [initialState] = await initialP;
   assert.ok(initialState.detection_snapshot);
-  assert.equal(initialState.detection_snapshot.rules.length, 12);
+  assert.equal(initialState.detection_snapshot.rules.length, 11);
 
   // Batch ingest packets via POST /api/telemetry/packets
   const pktEventP = once(socket, 'PACKET_CAPTURE_UPDATE');
@@ -204,15 +208,15 @@ test('F2-T1: Hub /api/telemetry/packets and /api/rules endpoints broadcast Socke
     body: JSON.stringify({
       packets: [
         {
-          protocol: 'TCP',
+          protocol: 'ARP',
           src_ip: '192.168.1.102',
-          src_port: 55100,
           dst_ip: '192.168.1.101',
-          dst_port: 18000,
-          tcp_flags: ['RST'],
-          length_bytes: 54,
+          arp_opcode: 'REPLY',
+          src_mac: 'aa:bb:cc:dd:ee:ff',
+          length_bytes: 42,
           capture_node: 'target-server',
           iface: 'eth0',
+          metadata: { spoofed: true },
         },
       ],
     }),
@@ -224,8 +228,8 @@ test('F2-T1: Hub /api/telemetry/packets and /api/rules endpoints broadcast Socke
 
   const [pktPayload] = await pktEventP;
   const [hitPayload] = await hitEventP;
-  assert.equal(pktPayload.packets[0].matched_rule_id, 'L1-RST-001');
-  assert.equal(hitPayload.hits[0].rule_id, 'L1-RST-001');
+  assert.equal(pktPayload.packets[0].matched_rule_id, 'L1-ARP-001');
+  assert.equal(hitPayload.hits[0].rule_id, 'L1-ARP-001');
 
   // Toggle a rule via PATCH /api/rules/L1-SSH-001
   const catEventP = once(socket, 'RULES_CATALOG_UPDATE');
@@ -242,7 +246,7 @@ test('F2-T1: Hub /api/telemetry/packets and /api/rules endpoints broadcast Socke
   );
 
   // Query GET /api/telemetry/packets & GET /api/rules/hits
-  const pktsRes = await fetch(`${base}/api/telemetry/packets?protocol=TCP`);
+  const pktsRes = await fetch(`${base}/api/telemetry/packets?protocol=ARP`);
   const pktsData = (await pktsRes.json()) as { count: number };
   assert.ok(pktsData.count >= 1);
 

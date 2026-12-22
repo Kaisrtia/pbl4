@@ -90,26 +90,25 @@ test('hub integration contracts', { timeout: 15000 }, async (t) => {
   const event = {
     schema_version: '1.0', event_id: 'test-1', run_id: 'run-1', timestamp: new Date().toISOString(),
     source_node: 'ATTACKER', source_ip: '172.30.44.66', target_ip: '172.30.44.20',
-    scenario: 'S4', event_type: 'RUN_STATE', execution_mode: 'real', payload: { state: 'COMPLETED' },
+    scenario: 'S2', event_type: 'RUN_STATE', execution_mode: 'real', payload: { state: 'COMPLETED' },
   };
 
-  await t.test('S5 and S6 worker evidence survives broadcast and history', async () => {
-    const results = [
-      { scenario: 'S5', outcome: 'OBSERVED', cleanup_pending: true,
-        measurements: { arp_repair_send_calls_succeeded: 6, arp_restoration_verified: false } },
-      { scenario: 'S6', outcome: 'INCONCLUSIVE', cleanup_pending: false,
-        measurements: { matching_client_acks_seen: 0, rst_send_calls_succeeded: 0, client_reset_verified: false } },
-      { scenario: 'S6', outcome: 'OBSERVED', cleanup_pending: false,
-        measurements: { matching_client_acks_seen: 1, rst_send_calls_succeeded: 1, client_reset_verified: false } },
-    ];
-    for (const { scenario, ...result } of results) {
-      const run_id = `test-${scenario}-${result.outcome}`;
-      const evidence = { ...event, execution_mode: 'simulated', run_id, scenario, event_id: run_id + '-result', event_type: 'WORKER_EVENT',
-        payload: { run_id, type: 'result', result: { ...result, summary: 'Test fixture' } } };
-      const delivered = once(socket, 'ATTACK_EVENT');
-      assert.equal((await api('/api/events/attack', evidence)).status, 200);
-      assert.deepEqual((await delivered)[0], evidence);
-      assert.deepEqual((await api('/api/events/attack?run_id=' + run_id)).data.events, [evidence]);
+  await t.test('S5 worker evidence survives broadcast and history; removed S4/S6 events return HTTP 400', async () => {
+    const run_id = 'test-S5-OBSERVED';
+    const evidence = { ...event, execution_mode: 'simulated', run_id, scenario: 'S5', event_id: run_id + '-result', event_type: 'WORKER_EVENT',
+      payload: { run_id, type: 'result', result: {
+        outcome: 'OBSERVED', cleanup_pending: true,
+        measurements: { arp_repair_send_calls_succeeded: 6, arp_restoration_verified: false },
+        summary: 'Test fixture',
+      } } };
+    const delivered = once(socket, 'ATTACK_EVENT');
+    assert.equal((await api('/api/events/attack', evidence)).status, 200);
+    assert.deepEqual((await delivered)[0], evidence);
+    assert.deepEqual((await api('/api/events/attack?run_id=' + run_id)).data.events, [evidence]);
+
+    for (const removed of ['S4', 'S6']) {
+      const rejected = await api('/api/events/attack', { ...event, event_id: `reject-${removed}`, scenario: removed });
+      assert.equal(rejected.status, 400);
     }
   });
   await t.test('real HTTP logs still work and metrics are labelled simulated', async () => {
@@ -229,7 +228,7 @@ test('hub integration contracts', { timeout: 15000 }, async (t) => {
     assert.equal((await api('/api/defense/status')).data.defense_l3_app, true);
   });
 
-  await t.test('W3-T1: L2/L4 network attacks (ARP Spoofing + MitM Sniffing, SYN Flood history, TCP RST Injection)', async () => {
+  await t.test('W3-T1: L2/L4 network attacks (ARP Spoofing + MitM Sniffing, SYN Flood history)', async () => {
     // 1. Baseline ARP Cache is clean and MitM is inactive
     const initialNet = (await api('/api/telemetry/network')).data;
     assert.equal(initialNet.success, true);
@@ -293,24 +292,7 @@ test('hub integration contracts', { timeout: 15000 }, async (t) => {
     assert.ok(afterSyn.metrics.syn_recv >= 25);
     assert.equal(afterSyn.network_state.syn_history[afterSyn.network_state.syn_history.length - 1], afterSyn.metrics.syn_recv);
 
-    // 5. TCP RST Injection records disrupted session and sequence number
-    const rstLog = {
-      endpoint: '/L4/rst-inject',
-      status_code: 499,
-      method: 'TCP',
-      response_time: 2,
-      client_ip: '172.20.0.66',
-      attack_tag: 'RST_INJECTION',
-      is_suspicious: true,
-      payload_summary: { seq_num: 987654321 },
-    };
-    await api('/api/telemetry', rstLog);
-    const afterRst = (await api('/api/telemetry/network')).data.network_state;
-    assert.equal(afterRst.rst_injection.active, true);
-    assert.equal(afterRst.rst_injection.disrupted_sessions, 1);
-    assert.equal(afterRst.rst_injection.last_seq_num, 987654321);
-
-    // 6. Reset ARP restores clean ARP table and disables MitM
+    // 5. Reset ARP restores clean ARP table and disables MitM
     const resetRes = (await api('/api/telemetry/network', { action: 'reset_arp' })).data;
     assert.equal(resetRes.network_state.mitm_active, false);
     assert.equal(resetRes.network_state.arp_table.every((e: any) => e.spoofed === false), true);

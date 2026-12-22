@@ -316,4 +316,235 @@ test('Hub API: S2/S3 respect L1/L2 shields and /api/analytics/summary reports KP
   assert.equal(analyticsAfter.kpi.total_attacks, 0);
   assert.equal(analyticsAfter.kpi.active_blocked_ips, 0);
   assert.equal(analyticsAfter.kpi.last_auto_reaction_ms, null);
+
+  // Regression 1: Client host_agent telemetry must NOT overwrite Target Server pstree/FD/socket metrics,
+  // while still merging Client ARP observations.
+  await fetch(`${base}/api/telemetry/host`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      node: 'target-server',
+      metrics: { tcp_established: 14, tcp_syn_recv: 28, tcp_time_wait: 5, open_fds: 131, max_fds: 1048576, process_count: 10 },
+      pstree: [{ pid: 1, name: 'docker-init', cmd: 'docker-init', user: '0', children: [{ pid: 12, name: 'sshd', cmd: 'sshd', user: '0', children: [] }] }],
+      arp_table: [{ ip: '172.30.44.10', mac: '02:42:ac:1e:2c:0a', iface: 'eth0', role: 'CLIENT', spoofed: false, updated_at: new Date().toISOString() }],
+    }),
+  });
+  await fetch(`${base}/api/telemetry/host`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      node: 'client',
+      metrics: { tcp_established: 1, tcp_syn_recv: 0, tcp_time_wait: 0, open_fds: 18, max_fds: 1048576, process_count: 3 },
+      pstree: [{ pid: 1, name: 'docker-init', cmd: 'docker-init', user: '0', children: [{ pid: 7, name: 'node-MainThread', cmd: 'node-MainThread', user: '0', children: [] }] }],
+      arp_table: [{ ip: '172.30.44.20', mac: '02:42:ac:1e:2c:14', iface: 'eth0', role: 'TARGET_SERVER', spoofed: false, updated_at: new Date().toISOString() }],
+    }),
+  });
+  const osAfterClient = (await (await fetch(`${base}/api/telemetry/os`)).json()) as {
+    os_l7_state: { pstree: Array<{ children?: Array<{ name: string }> }>; fd_metrics: { open_fds: number } };
+    metrics: { syn_recv: number };
+  };
+  assert.equal(osAfterClient.os_l7_state.pstree[0].children?.[0]?.name, 'sshd');
+  assert.equal(osAfterClient.os_l7_state.fd_metrics.open_fds, 131);
+  assert.equal(osAfterClient.metrics.syn_recv, 28);
+  const netAfterClient = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
+    network_state: { arp_table: Array<{ ip: string }> };
+  };
+  assert.equal(netAfterClient.network_state.arp_table.some((e) => e.ip === '172.30.44.10'), true);
+  assert.equal(netAfterClient.network_state.arp_table.some((e) => e.ip === '172.30.44.20'), true);
+
+  // Regression 2: S3 FD Exhaustion with L2 OFF uses real opened_fds (does NOT inflate to 90% of 1048576) and does NOT trigger S1 reverse_shell
+  await fetch(`${base}/api/events/attack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      schema_version: '1.0',
+      event_id: 'evt-s3-unshielded-real-1',
+      run_id: 'run-s3-unshielded',
+      timestamp: new Date().toISOString(),
+      source_node: 'ATTACKER',
+      scenario: 'S3',
+      event_type: 'WORKER_EVENT',
+      execution_mode: 'real',
+      source_ip: '172.30.44.66',
+      target_ip: '172.30.44.20',
+      payload: {
+        run_id: 'run-s3-unshielded',
+        type: 'result',
+        result: {
+          outcome: 'OBSERVED',
+          summary: 'Target FD probe completed',
+          measurements: { opened_fds: 64, requested_fds: 64, soft_limit: 1048576, hit_emfile: false },
+        },
+      },
+    }),
+  });
+  const osAfterS3 = (await (await fetch(`${base}/api/telemetry/os`)).json()) as {
+    os_l7_state: {
+      reverse_shell: { active: boolean };
+      fd_metrics: { open_fds: number; peak_fds: number; status: string; suspicious_files: string[] };
+    };
+  };
+  assert.equal(osAfterS3.os_l7_state.reverse_shell.active, false);
+  assert.equal(osAfterS3.os_l7_state.fd_metrics.open_fds, 64);
+  assert.ok(osAfterS3.os_l7_state.fd_metrics.peak_fds < 1000, `peak_fds should not inflate to 943718, got ${osAfterS3.os_l7_state.fd_metrics.peak_fds}`);
+  assert.equal(osAfterS3.os_l7_state.fd_metrics.status, 'WARNING');
+  assert.equal(osAfterS3.os_l7_state.fd_metrics.suspicious_files.some((f) => f.includes('/dev/null')), true);
+  assert.equal(osAfterS3.os_l7_state.fd_metrics.suspicious_files.some((f) => f.includes('/tmp/pbl4_fd_exhaust_')), false);
+
+  // Regression 3: S1 (L1-SSH-001) aligns with L2_OS shield -> L2 ON (L1 OFF) yields SHIELD_BLOCKED
+  await fetch(`${base}/api/defense/toggle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ layer: 'l1', enabled: false }),
+  });
+  await fetch(`${base}/api/defense/toggle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ layer: 'l2', enabled: true }),
+  });
+  const s1BlockedRes = await fetch(`${base}/api/events/attack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      schema_version: '1.0',
+      event_id: 'evt-s1-l2-only-1',
+      run_id: 'run-s1-l2-only',
+      timestamp: new Date().toISOString(),
+      source_node: 'ATTACKER',
+      scenario: 'S1',
+      event_type: 'RUN_STATE',
+      execution_mode: 'real',
+      source_ip: '172.30.44.66',
+      target_ip: '172.30.44.20',
+      payload: { state: 'RUNNING' },
+    }),
+  });
+  const s1BlockedData = (await s1BlockedRes.json()) as {
+    rule_hit: { rule_id: string; defense_layer: string; mitigation_applied: string } | null;
+  };
+  assert.equal(s1BlockedData.rule_hit?.rule_id, 'L1-SSH-001');
+  assert.equal(s1BlockedData.rule_hit?.defense_layer, 'L2_OS');
+  assert.equal(s1BlockedData.rule_hit?.mitigation_applied, 'SHIELD_BLOCKED');
+
+  // Regression 4: Single HTTP 401 login failure does NOT falsely log a BRUTE_FORCE alert
+  await fetch(`${base}/api/lab/reset`, { method: 'POST' });
+  await fetch(`${base}/api/telemetry`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpoint: '/api/auth/login',
+      status_code: 401,
+      method: 'POST',
+      response_time: 8,
+      client_ip: '172.30.44.10',
+      attack_tag: 'NORMAL',
+      is_suspicious: false,
+      payload_summary: { body_preview: { username: 'engineer_user' } },
+    }),
+  });
+  const osAfterOne401 = (await (await fetch(`${base}/api/telemetry/os`)).json()) as {
+    os_l7_state: { l7_counters: { brute_force_count: number }; l7_alerts: unknown[] };
+  };
+  assert.equal(osAfterOne401.os_l7_state.l7_counters.brute_force_count, 0);
+  assert.equal(osAfterOne401.os_l7_state.l7_alerts.length, 0);
+
+  // Regression 5: S2 events must NOT fabricate hardcoded 95/130 syn_recv; real SYN/s comes from /api/telemetry/packets
+  await fetch(`${base}/api/lab/reset`, { method: 'POST' });
+  for (const [idx, payload] of [
+    { state: 'STARTING' },
+    { state: 'RUNNING' },
+    { run_id: 'run-s2-no-hardcode', type: 'progress', stage: 'SYN_SEND', measurements: { send_calls_succeeded: 50 } },
+  ].entries()) {
+    const res = await fetch(`${base}/api/events/attack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema_version: '1.0',
+        event_id: `evt-s2-no-hardcode-${idx}`,
+        run_id: 'run-s2-no-hardcode',
+        timestamp: new Date().toISOString(),
+        source_node: 'ATTACKER',
+        scenario: 'S2',
+        event_type: idx < 2 ? 'RUN_STATE' : 'WORKER_EVENT',
+        execution_mode: 'real',
+        source_ip: '172.30.44.66',
+        target_ip: '172.30.44.20',
+        payload,
+      }),
+    });
+    assert.equal(res.status, 200);
+  }
+  const netAfterS2Events = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
+    metrics: { syn_recv: number };
+    network_state: { syn_history: number[]; syn_pps: number; syn_pps_history: number[] };
+  };
+  assert.equal(netAfterS2Events.metrics.syn_recv, 0);
+  assert.equal(netAfterS2Events.network_state.syn_history.every((v) => v === 0), true);
+
+  // Send 25 real TCP SYN packets + 2 TCP SYN-ACK packets via /api/telemetry/packets
+  const realPackets = [
+    ...Array.from({ length: 25 }, (_, i) => ({
+      protocol: 'TCP',
+      osi_layer: 4,
+      src_ip: '172.30.44.66',
+      src_port: 40000 + i,
+      dst_ip: '172.30.44.20',
+      dst_port: 18000,
+      tcp_flags: ['SYN'],
+      length_bytes: 60,
+    })),
+    {
+      protocol: 'TCP',
+      osi_layer: 4,
+      src_ip: '172.30.44.20',
+      src_port: 18000,
+      dst_ip: '172.30.44.66',
+      dst_port: 40001,
+      tcp_flags: ['SYN', 'ACK'],
+      length_bytes: 60,
+    },
+  ];
+  const pktRes = await fetch(`${base}/api/telemetry/packets`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ packets: realPackets }),
+  });
+  assert.equal(pktRes.status, 200);
+
+  const netAfterPcap = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
+    network_state: { syn_pps: number; syn_pps_history: number[]; syn_dropped_total: number };
+  };
+  assert.equal(netAfterPcap.network_state.syn_pps, 25);
+  assert.equal(
+    netAfterPcap.network_state.syn_pps_history[netAfterPcap.network_state.syn_pps_history.length - 1],
+    25,
+  );
+
+  // With L1 ON, host_agent tcp_syn_recv is stored verbatim (no fake clamp to 18) and dropped SYN packets are counted
+  await fetch(`${base}/api/defense/toggle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ layer: 'l1', enabled: true }),
+  });
+  await fetch(`${base}/api/telemetry/host`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      node: 'target-server',
+      metrics: { tcp_established: 10, tcp_syn_recv: 27, tcp_time_wait: 2, open_fds: 50, max_fds: 1024, process_count: 4 },
+    }),
+  });
+  const netAfterHostL1 = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
+    metrics: { syn_recv: number };
+  };
+  assert.equal(netAfterHostL1.metrics.syn_recv, 27);
+
+  // Reset clears syn_pps and syn_pps_history
+  await fetch(`${base}/api/lab/reset`, { method: 'POST' });
+  const netAfterReset = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
+    network_state: { syn_pps: number; syn_pps_history: number[]; syn_dropped_total: number };
+  };
+  assert.equal(netAfterReset.network_state.syn_pps, 0);
+  assert.equal(netAfterReset.network_state.syn_dropped_total, 0);
+  assert.equal(netAfterReset.network_state.syn_pps_history.every((v) => v === 0), true);
 });

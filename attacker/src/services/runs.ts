@@ -6,7 +6,6 @@ import type { Config } from '../config.js';
 import { executionMode, scenarios, validateStart } from '../attacks/catalog.js';
 import type { Run, WorkerResult } from '../types.js';
 import { Telemetry } from './telemetry.js';
-import { Receiver } from './receiver.js';
 
 export class ConflictError extends Error {}
 const activeStates = new Set(['STARTING', 'RUNNING', 'STOPPING']);
@@ -16,7 +15,7 @@ export class Runs {
   private records = new Map<string, Run>();
   private active?: { run: Run; child: ChildProcess; watchdog: NodeJS.Timeout; killer?: NodeJS.Timeout };
   journalError: string | null = null;
-  constructor(private config: Config, private telemetry: Telemetry, private receiver: Receiver,
+  constructor(private config: Config, private telemetry: Telemetry,
     private launch: Launch = script => ({ command: config.python, args: ['-u', join(config.scriptsDir, script)] }),
     private graceMs = 5000, private watchdogMs = 45000) {
     for (const name of readdirSync(config.dataDir).filter(n => n.endsWith('.run.json'))) {
@@ -48,7 +47,6 @@ export class Runs {
     this.records.set(run.run_id, run);
     const script = scenarios.find(s => s.id === run.scenario)!.script;
     const command = this.launch(script);
-    const receiver = run.scenario === 'S4' ? this.receiver.register(run.run_id) : undefined;
     const child = spawn(command.command, command.args, {
       detached: process.platform !== 'win32', shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -100,13 +98,6 @@ export class Runs {
       if (!active || active.run !== run) return;
       clearTimeout(active.watchdog); clearTimeout(active.killer);
       if (buffer.trim()) protocolError ||= 'Incomplete worker output';
-      if (run.scenario === 'S4' && finalResult?.outcome === 'OBSERVED') {
-        const receipt = this.receiver.receipt(run.run_id);
-        if (!receipt || receipt.sha256 !== finalResult.measurements.sha256 || receipt.bytes !== finalResult.measurements.bytes)
-          protocolError = 'Sender result does not match receiver receipt';
-        else finalResult.measurements.receiver_receipt = receipt;
-      }
-      this.receiver.unregister(run.run_id);
       run.cleanup_pending = finalResult?.cleanup_pending ?? (run.execution_mode !== 'simulated');
       if (run.error || protocolError || (run.state !== 'STOPPING' && (code !== 0 || !finalResult))) {
         run.state = 'FAILED'; run.error ||= protocolError || `Worker exited without a valid result (${code ?? signal}; diagnostic bytes: ${stderrBytes})`;
@@ -121,7 +112,7 @@ export class Runs {
     const target = { ip: this.config.targetIp, ssh_port: this.config.sshPort, http_port: this.config.httpPort };
     child.stdin!.end(JSON.stringify(run.execution_mode === 'simulated'
       ? request
-      : { ...request, target, ssh: this.config.ssh, receiver }));
+      : { ...request, target, ssh: this.config.ssh }));
     return run;
   }
   stop(id: string, error?: string) {

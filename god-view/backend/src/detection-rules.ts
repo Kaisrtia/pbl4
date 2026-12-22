@@ -64,8 +64,8 @@ export interface PacketIngestResult {
 
 /**
  * Tập luật phát hiện đa lớp chuẩn hóa (F2-T1):
- * - Lớp 1 (L1_NETWORK / OSI L2, L4): ARP Spoof, TCP SYN Flood, TCP RST Injection, SSH Probe
- * - Lớp 2 (L2_OS / OS Kernel): File Descriptor Exhaustion (lsof), Suspicious Process / Reverse Shell
+ * - Lớp 1 (L1_NETWORK / OSI L2, L4): ARP Spoof, TCP SYN Flood
+ * - Lớp 2 (L2_OS / OS Kernel): File Descriptor Exhaustion (lsof), SSH Chain (S1), Suspicious Process / Reverse Shell
  * - Lớp 3 (L3_APP / OSI L7): Khớp 100% Rule ID với L7_RULE_CATALOG (F2-T3 của Target App ElectroShop)
  */
 export function createDefaultDetectionRules(): DetectionRuleDefinition[] {
@@ -101,27 +101,12 @@ export function createDefaultDetectionRules(): DetectionRuleDefinition[] {
       default_action: 'AUTO_BLOCK_IP',
     },
     {
-      rule_id: 'L1-RST-001',
-      name: 'TCP RST Injection Session Disruption',
-      description: 'Phát hiện gói TCP mang cờ RST giả mạo tiêm vào phiên ESTABLISHED giữa Client và Target Server.',
-      attack_category: 'RST_INJECTION',
-      defense_layer: 'L1_NETWORK',
-      osi_layer: 4,
-      metric: 'tcp_rst_burst',
-      threshold_label: 'TCP RST flag >= 1 anomalous packet',
-      threshold_value: 1,
-      window_sec: 5,
-      severity: 'HIGH',
-      enabled: true,
-      default_action: 'AUTO_BLOCK_IP',
-    },
-    {
       rule_id: 'L1-SSH-001',
       name: 'Unauthorized SSH Chain / Lateral Access',
       description: 'Phát hiện lưu lượng thiết lập phiên SSH nối tiếp (S1 SSH Chain) vào cổng 22 từ node tấn công.',
       attack_category: 'SSH_CHAIN',
-      defense_layer: 'L1_NETWORK',
-      osi_layer: 4,
+      defense_layer: 'L2_OS',
+      osi_layer: 'OS',
       metric: 'ssh_probe_or_chain',
       threshold_label: 'SSH attempt from attacker >= 1',
       threshold_value: 1,
@@ -206,13 +191,13 @@ export function createDefaultDetectionRules(): DetectionRuleDefinition[] {
     },
     {
       rule_id: 'L7-EXFIL-001',
-      name: 'Confidential Document / Sample Exfiltration',
-      description: 'Phát hiện truy cập tài liệu mật R&D (CONFIDENTIAL) hoặc luồng đánh cắp dữ liệu mẫu S4 sang Receiver :9001.',
+      name: 'Confidential Document Exfiltration',
+      description: 'Phát hiện truy cập trái phép tài liệu mật R&D (CONFIDENTIAL) trên tầng ứng dụng L7.',
       attack_category: 'DATA_EXFILTRATION',
       defense_layer: 'L3_APP',
       osi_layer: 7,
       metric: 'confidential_access_count',
-      threshold_label: 'Confidential access / S4 exfil >= 1',
+      threshold_label: 'Confidential document access >= 1',
       threshold_value: 1,
       severity: 'CRITICAL',
       enabled: true,
@@ -675,6 +660,7 @@ export class DetectionRulesEngine {
     raw: Partial<CapturedPacketEvent>,
     defenseState: ThreeLayerDefenseState,
     knownNodes?: { attacker?: string; target?: string; client?: string },
+    options?: { suppressSshRule?: boolean },
   ): PacketIngestResult {
     if (!raw || typeof raw !== 'object' || !raw.protocol || !raw.src_ip || !raw.dst_ip) {
       throw new Error('CapturedPacketEvent thiếu trường bắt buộc (protocol, src_ip, dst_ip).');
@@ -764,14 +750,7 @@ export class DetectionRulesEngine {
       }
     }
 
-    // 2. TCP RST Injection check (L4)
-    if (!matchedRule && protocol === 'TCP' && tcpFlags?.includes('RST')) {
-      matchedRule = this.rules.get('L1-RST-001');
-      observedVal = 'TCP Flag [RST]';
-      shieldBlocked = shieldBlocked || Boolean(defenseState.l1_network);
-    }
-
-    // 3. TCP SYN Flood burst check (L4) — Sliding Window + EWMA Surge Detection
+    // 2. TCP SYN Flood burst check (L4) — Sliding Window + EWMA Surge Detection
     if (!matchedRule && protocol === 'TCP' && tcpFlags?.includes('SYN') && !tcpFlags.includes('ACK')) {
       const nowMs = Date.now();
       const synRule = this.rules.get('L1-SYN-001');
@@ -789,8 +768,8 @@ export class DetectionRulesEngine {
       }
     }
 
-    // 4. SSH probe check
-    if (!matchedRule && (protocol === 'SSH' || packet.dst_port === 22)) {
+    // 4. SSH probe check (bỏ qua khi S3 FD Exhaustion đang chạy qua phiên SSH để tránh false-positive L1-SSH-001)
+    if (!matchedRule && !options?.suppressSshRule && (protocol === 'SSH' || packet.dst_port === 22)) {
       if ((knownNodes?.attacker && packet.src_ip === knownNodes.attacker) || packet.verdict !== 'OBSERVED') {
         matchedRule = this.rules.get('L1-SSH-001');
         observedVal = `SSH -> :${packet.dst_port || 22}`;
@@ -905,7 +884,6 @@ export class DetectionRulesEngine {
         BRUTE_FORCE: 'L7-BRUTE-001',
         SYN_FLOOD: 'L1-SYN-001',
         ARP_SPOOF: 'L1-ARP-001',
-        RST_INJECTION: 'L1-RST-001',
         FD_EXHAUSTION: 'L2-FD-001',
       };
       ruleId = tagToRule[tag] || null;
@@ -1092,23 +1070,25 @@ export class DetectionRulesEngine {
   }
 
   /**
-   * 4) Đánh giá sự kiện chuẩn hóa từ Attacker Controller (S1–S6) để liên kết Rule Hit cho toàn bộ kịch bản
+   * 4) Đánh giá sự kiện chuẩn hóa từ Attacker Controller (S1, S2, S3, S5) để liên kết Rule Hit cho toàn bộ kịch bản
    */
   evaluateAttackEvent(
     event: AttackEvent,
     defenseState: ThreeLayerDefenseState,
   ): DetectionRuleHitEvent | null {
     const p = (event.payload || {}) as Record<string, unknown>;
-    const isActionable = p.state === 'RUNNING' || p.type === 'result' || p.state === 'COMPLETED';
+    const isActionable =
+      p.state === 'RUNNING' ||
+      p.type === 'progress' ||
+      p.type === 'result' ||
+      p.state === 'COMPLETED';
     if (!isActionable) return null;
 
     const scenarioRuleMap: Record<AttackEvent['scenario'], string> = {
       S1: 'L1-SSH-001',
       S2: 'L1-SYN-001',
       S3: 'L2-FD-001',
-      S4: 'L7-EXFIL-001',
       S5: 'L1-ARP-001',
-      S6: 'L1-RST-001',
     };
     const rule = this.rules.get(scenarioRuleMap[event.scenario]);
     if (!rule) return null;
@@ -1145,7 +1125,7 @@ export class DetectionRulesEngine {
   }
 
   /**
-   * 5) Ghi nhận sự kiện thực thi từ Attacker Controller (S1–S6) vào Live Packet Inspector
+   * 5) Ghi nhận sự kiện thực thi từ Attacker Controller (S1, S2, S3, S5) vào Live Packet Inspector
    * để hiển thị đầy đủ log gói tin tấn công ngay cả khi không chạy PCAP sniffer ngoài (Docker mode).
    */
   recordAttackEventPacket(
@@ -1178,12 +1158,10 @@ export class DetectionRulesEngine {
         defense_layer: DefenseLayerCode;
       }
     > = {
-      S1: { protocol: 'SSH', osi_layer: 7, dst_port: 22, rule_id: 'L1-SSH-001', defense_layer: 'L1_NETWORK' },
+      S1: { protocol: 'SSH', osi_layer: 7, dst_port: 22, rule_id: 'L1-SSH-001', defense_layer: 'L2_OS' },
       S2: { protocol: 'TCP', osi_layer: 4, dst_port: 8000, tcp_flags: ['SYN'], rule_id: 'L1-SYN-001', defense_layer: 'L1_NETWORK' },
       S3: { protocol: 'SSH', osi_layer: 4, dst_port: 22, rule_id: 'L2-FD-001', defense_layer: 'L2_OS' },
-      S4: { protocol: 'HTTP', osi_layer: 7, dst_port: 9001, rule_id: 'L7-EXFIL-001', defense_layer: 'L3_APP' },
       S5: { protocol: 'ARP', osi_layer: 2, dst_port: null, arp_opcode: 'REPLY', rule_id: 'L1-ARP-001', defense_layer: 'L1_NETWORK' },
-      S6: { protocol: 'TCP', osi_layer: 4, dst_port: 8000, tcp_flags: ['RST'], rule_id: 'L1-RST-001', defense_layer: 'L1_NETWORK' },
     };
 
     const meta = scenarioMeta[event.scenario];

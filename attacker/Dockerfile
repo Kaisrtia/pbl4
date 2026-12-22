@@ -16,6 +16,6 @@ COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY scripts ./scripts
 COPY public ./public
-EXPOSE 9000 9001
+EXPOSE 9000
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "dist/index.js"]

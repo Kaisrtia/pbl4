@@ -36,6 +36,10 @@ services:
       GODVIEW_TELEMETRY_URL: http://godview:4000/api/telemetry
       DEFENSE_L3_ENABLED: "false"
     cap_add: [NET_ADMIN]
+    ulimits:
+      nofile:
+        soft: 256
+        hard: 512
     volumes:
       - credentials:/secrets
       - target-data:/data

@@ -33,24 +33,18 @@ async function execute(scenario, parameters = {}) {
 }
 try {
   compose('up', '-d', '--wait', '--wait-timeout', '90');
-  target('prlimit --pid "$(cat /run/sshd.pid)" --nofile=1024:; chmod 644 /home/lab/pbl4-lab/sample.txt; if [ -f /home/lab/.ssh/authorized_keys.disabled ]; then mv /home/lab/.ssh/authorized_keys.disabled /home/lab/.ssh/authorized_keys; fi');
+  target('prlimit --pid "$(cat /run/sshd.pid)" --nofile=1024:; if [ -f /home/lab/.ssh/authorized_keys.disabled ]; then mv /home/lab/.ssh/authorized_keys.disabled /home/lab/.ssh/authorized_keys; fi');
   const check = await api('preflight');
   assert.equal(check.target_ssh_reachable, true); assert.equal(check.target_http_reachable, true);
+  await api('runs', 'POST', { scenario: 'S4' }, 400);
+  await api('runs', 'POST', { scenario: 'S6' }, 400);
   const s1 = await execute('S1'); assert.equal(s1.result.measurements.stages.length, 5);
-  const s4 = await execute('S4');
-  assert.equal(s4.result.measurements.bytes, s4.result.measurements.receiver_receipt.bytes);
-  assert.equal(s4.result.measurements.sha256, s4.result.measurements.receiver_receipt.sha256);
   const s3 = await execute('S3', { max_fds: 32, hold_sec: 1 });
   assert.equal(s3.result.measurements.opened_fds, 32);
   assert.equal(s3.result.measurements.hit_emfile, false);
   const s2 = await execute('S2', { pps: 5, duration_sec: 1 });
   assert.ok(s2.result.measurements.send_calls_succeeded > 0);
   assert.equal(s2.result.measurements.target_received, null);
-
-  // Actual DAC rejection, no simulated defense boolean.
-  target('chmod 600 /home/lab/pbl4-lab/sample.txt');
-  assert.equal((await execute('S4')).result.outcome, 'BLOCKED');
-  target('chmod 644 /home/lab/pbl4-lab/sample.txt');
 
   // Actual inherited RLIMIT_NOFILE in new SSH sessions.
   target('prlimit --pid "$(cat /run/sshd.pid)" --nofile=64:');
@@ -83,10 +77,10 @@ try {
   const schema = JSON.parse(fs.readFileSync('../shared/schemas/attacker-event.schema.json', 'utf8'));
   const validate = new Ajv({ strict: false }).compile(schema);
   for (const e of events) assert.ok(validate(e), JSON.stringify(validate.errors));
-  for (const id of [s1.run_id, s2.run_id, s3.run_id, s4.run_id]) assert.ok(events.some(e => e.run_id === id && e.payload.state === 'COMPLETED'));
+  for (const id of [s1.run_id, s2.run_id, s3.run_id]) assert.ok(events.some(e => e.run_id === id && e.payload.state === 'COMPLETED'));
   const probes = JSON.parse(compose('exec', '-T', 'client', 'cat', '/tmp/probes.json'));
   assert.ok(probes.some(p => p.ok));
-  console.log(`PASS: four real scenarios, DAC denial, FD limit, SSH denial, cancel, telemetry schema (${events.length} events), independent Client`);
+  console.log(`PASS: three real scenarios (S1-S3), FD limit, SSH denial, cancel, telemetry schema (${events.length} events), independent Client`);
 } finally {
   if (process.env.KEEP_LAB !== '1') compose('down', '-v', '--remove-orphans');
 }

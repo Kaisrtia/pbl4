@@ -558,7 +558,7 @@
           </div>
           <div class="w3-card-body">
             <div id="arp-poison-alert" class="arp-alert-box hidden">
-              <strong>MAC SPOOFING DETECTED!</strong> IP Server &amp; Client bị ánh xạ trùng về MAC của Hacker (<code id="spoofed-mac-value">02:42:ac:14:00:42</code>).
+              <strong>MAC SPOOFING DETECTED!</strong> <span id="arp-poison-detail">Phát hiện sai lệch ánh xạ IP/MAC (<code id="spoofed-mac-value">--</code>).</span>
             </div>
             <table class="arp-table" id="arp-cache-table">
               <thead>
@@ -596,11 +596,11 @@
           </div>
         </div>
 
-        <!-- 3. BIỂU ĐỒ CỘT SYN_RECV (CHÍNH L1 · S2 TCP SYN FLOOD — đã ẩn TCP RST S6) -->
+        <!-- 3. BIỂU ĐỒ CỘT SYN RATE (PCAP) & SYN_RECV (CHÍNH L1 · S2 TCP SYN FLOOD) -->
         <div class="card w3-card" id="syn-rst-card">
           <div class="card-header">
             <div class="card-title">
-              SYN_RECV BACKLOG MONITOR
+              SYN RATE &amp; BACKLOG MONITOR
               <span class="demo-tier-badge primary">CHÍNH L1 · S2</span>
             </div>
             <div class="card-badges">
@@ -609,12 +609,12 @@
           </div>
           <div class="w3-card-body syn-rst-body">
             <div class="syn-chart-header">
-              <span>HALF-OPEN (<code>SYN_RECV</code>): <strong id="syn-chart-current">0</strong> / 250</span>
+              <span>SYN/s (PCAP): <strong id="syn-pps-current">0</strong> · SYN_RECV: <strong id="syn-chart-current">0</strong></span>
               <span>PEAK: <strong id="syn-chart-peak">0</strong></span>
             </div>
-            <div class="syn-bar-chart" id="syn-bar-chart" role="img" aria-label="Biểu đồ cột SYN_RECV theo thời gian thực"></div>
+            <div class="syn-bar-chart" id="syn-bar-chart" role="img" aria-label="Biểu đồ cột tốc độ gói TCP SYN (PCAP) và SYN_RECV theo thời gian thực"></div>
             <div class="syn-defense-hint">
-              <span>Ngưỡng cảnh báo: <code>SYN_RECV &gt;= 20</code> hoặc đột biến <code>EWMA 2.5x</code></span>
+              <span id="syn-metric-source-hint">Nguồn: <code>PCAP SYN/s</code> (gói thật) · <code>/proc/net/tcp</code> (kernel) · Ngưỡng: <code>&gt;= 20 SYN/5s</code></span>
               <span>Khiên: <code>L1 iptables SYN Filter</code> · <code>L2 syncookies=1</code></span>
             </div>
           </div>
@@ -637,7 +637,7 @@
           </div>
           <div class="w4-card-body">
             <div id="revshell-alert-box" class="revshell-alert-box hidden">
-              <strong>S1 SSH CHAIN / ANOMALOUS PROCESS!</strong> Tiến trình bất thường <code id="revshell-cmd-value">ssh_chain -&gt; remote command execution</code> đang hoạt động trên Target Server!
+              <strong id="revshell-alert-title">ANOMALOUS PROCESS DETECTED!</strong> <span id="revshell-alert-desc">Tiến trình bất thường</span> <code id="revshell-cmd-value">--</code> đang hoạt động trên Target Server!
             </div>
             <div class="pstree-container" id="pstree-view" role="tree" aria-label="Cây tiến trình hệ điều hành"></div>
           </div>
