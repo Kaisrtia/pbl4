@@ -7,8 +7,8 @@ import type { AttackEvent } from '../../../shared/schemas/attack-event';
 const schema = JSON.parse(readFileSync('../../shared/schemas/attacker-event.schema.json', 'utf8'));
 const validate = new Ajv({ strict: false }).compile(schema);
 
-test('all six scenarios use the v1 worker envelope', () => {
-  const scenarios: AttackEvent['scenario'][] = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6'];
+test('all four active scenarios (S1, S2, S3, S5) use the v1 worker envelope and S4/S6 are rejected', () => {
+  const scenarios: AttackEvent['scenario'][] = ['S1', 'S2', 'S3', 'S5'];
   const run_id = 'ca773d64-6100-429c-9902-66b93eb8f272';
   for (const scenario of scenarios) {
     const event: AttackEvent = {
@@ -18,8 +18,10 @@ test('all six scenarios use the v1 worker envelope', () => {
       timestamp: '2026-01-01T00:00:00Z', payload: { type: 'ready', run_id, scenario },
     };
     assert.equal(validate(event), true);
-    assert.equal(validate({ ...event, execution_mode: 'simulated' }), scenario === 'S5' || scenario === 'S6');
+    assert.equal(validate({ ...event, execution_mode: 'simulated' }), scenario === 'S5');
     assert.equal(validate({ ...event, payload: { type: 'ready', scenario } }), false);
+    assert.equal(validate({ ...event, scenario: 'S4' }), false);
+    assert.equal(validate({ ...event, scenario: 'S6' }), false);
     assert.equal(validate({ ...event, scenario: 'S7' }), false);
   }
 });

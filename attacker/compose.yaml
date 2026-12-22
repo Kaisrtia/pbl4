@@ -12,7 +12,6 @@ services:
       SERVER_PORT: ${SERVER_PORT:-8000}
       TARGET_SSH_PORT: ${TARGET_SSH_PORT:-22}
       GODVIEW_TELEMETRY_URL: ${GODVIEW_TELEMETRY_URL:-http://172.20.0.99:8080/api/events/attack}
-      EXFIL_RECEIVER_PORT: 9001
       LAB_SSH_USER: ${LAB_SSH_USER:-lab}
       LAB_SANDBOX: ${LAB_SANDBOX:-/home/lab/pbl4-lab}
       LAB_KNOWN_HOSTS: /run/lab-secrets/known_hosts

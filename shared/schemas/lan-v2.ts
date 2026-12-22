@@ -5,7 +5,7 @@
  * ==============================================================================
  * Dùng chung cho cả 3 thành viên:
  * - TV1 (Hạnh Nguyên): God-View SIEM Backend & Frontend (Máy 3 - Monitor)
- * - TV2 (Minh Trí): Host Agent, Packet Sniffer, Attacker S1-S6, iptables (Máy 1 & 2)
+ * - TV2 (Minh Trí): Host Agent, Packet Sniffer, Attacker S1/S2/S3/S5, iptables (Máy 1 & 2)
  * - TV3 (Hoàng Trung): Target App ElectroShop & L7 Rule Matcher/Ban (Máy 1)
  */
 

@@ -18,7 +18,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     return value;
   };
   const targetIp = ip('SERVER_IP', '172.20.0.20');
-  const receiverIp = ip('HACKER_IP', '172.20.0.66');
+  const attackerIp = ip('HACKER_IP', '172.20.0.66');
   const telemetryUrl = env.GODVIEW_TELEMETRY_URL || `http://${env.GODVIEW_IP || '172.20.0.99'}:${env.GODVIEW_BACKEND_PORT || '8080'}/api/events/attack`;
   const url = new URL(telemetryUrl);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Telemetry requires http(s)');
@@ -28,9 +28,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
     host: env.ATTACKER_BIND || '127.0.0.1',
     port: port('HACKER_API_PORT', 9000),
-    receiverPort: port('EXFIL_RECEIVER_PORT', 9001),
-    receiverBind: env.RECEIVER_BIND || '0.0.0.0',
-    receiverIp, targetIp,
+    attackerIp, targetIp,
     httpPort: port('SERVER_PORT', 8000), sshPort: port('TARGET_SSH_PORT', 22),
     telemetryUrl,
     apiToken: env.ATTACKER_API_TOKEN || '',

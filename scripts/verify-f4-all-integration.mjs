@@ -285,15 +285,15 @@ async function runSuite() {
         packets: [
           {
             schema_version: '2.0',
-            protocol: 'TCP',
+            protocol: 'ARP',
             src_ip: '192.168.88.66',
-            src_port: 54321,
             dst_ip: '192.168.88.10',
-            dst_port: 18000,
-            tcp_flags: ['RST'],
-            length_bytes: 54,
+            arp_opcode: 'REPLY',
+            src_mac: 'aa:bb:cc:dd:ee:66',
+            length_bytes: 42,
             capture_node: 'target-server',
             iface: 'eth0',
+            metadata: { spoofed: true },
           },
           {
             schema_version: '2.0',
@@ -313,8 +313,8 @@ async function runSuite() {
       assert.equal(status, 200);
       assert.equal(data.ingested_count, 2);
       assert.equal(data.rule_hits_count, 2);
-      assert.equal(data.packets[0].matched_rule_id, 'L1-RST-001');
-      assert.ok(data.packets[0].wireshark_filter.includes('tcp.flags.reset == 1'));
+      assert.equal(data.packets[0].matched_rule_id, 'L1-ARP-001');
+      assert.ok(data.packets[0].wireshark_filter.includes('arp.opcode == 2'));
       assert.equal(data.packets[1].matched_rule_id, 'L7-SQLI-001');
     });
 
@@ -367,12 +367,13 @@ async function runSuite() {
       });
 
       await jsonReq(`${monitorUrl}/api/telemetry/packets`, 'POST', {
-        protocol: 'TCP',
+        protocol: 'ARP',
         src_ip: '192.168.88.77',
         dst_ip: '192.168.88.10',
-        dst_port: 18000,
-        tcp_flags: ['RST'],
-        length_bytes: 54,
+        arp_opcode: 'REPLY',
+        src_mac: 'aa:bb:cc:dd:ee:77',
+        length_bytes: 42,
+        metadata: { spoofed: true },
       });
 
       await new Promise((r) => setTimeout(r, 250));

@@ -23,7 +23,6 @@ export type AttackType =
   | 'SQL_INJECTION'
   | 'HEAVY_DOS'
   | 'SYN_FLOOD'
-  | 'RST_INJECTION'
   | 'ARP_SPOOF'
   | (string & {});
 
@@ -206,26 +205,17 @@ export interface SniffedPacket {
 }
 
 /**
- * Trạng thái đòn tấn công tiêm gói TCP RST (RST Injection)
- */
-export interface RstInjectionStatus {
-  active: boolean;
-  disrupted_sessions: number;
-  last_rst_at: string | null;
-  last_seq_num: number | null;
-  victim_ip: string;
-  target_ip: string;
-}
-
-/**
  * Tổng hợp trạng thái tấn công mạng L2/L4 trên God-View (Task W3-T1)
  */
 export interface NetworkAttackState {
   mitm_active: boolean;
   arp_table: ArpCacheEntry[];
   sniffed_packets: SniffedPacket[];
-  rst_injection: RstInjectionStatus;
   syn_history: number[];
+  syn_pps?: number;
+  syn_pps_history?: number[];
+  syn_dropped_pps?: number;
+  syn_dropped_total?: number;
   last_updated: string;
 }
 
@@ -250,6 +240,7 @@ export interface ProcessTreeNode {
  */
 export interface ReverseShellStatus {
   active: boolean;
+  kind?: 'reverse_shell' | 'ssh_chain';
   spawned_at: string | null;
   shell_cmd: string | null;
   server_ip: string;
@@ -360,6 +351,7 @@ export interface KillChainStageStatus {
   layer: 'L2_NETWORK' | 'L7_APP' | 'OS_KERNEL' | 'L4_OS_IMPACT';
   state: 'IDLE' | 'RUNNING' | 'COMPROMISED' | 'BLOCKED';
   blocked_by: string | null;
+  last_tag?: string | null;
   summary: string;
   executed_at: string | null;
 }

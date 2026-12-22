@@ -21,9 +21,6 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(events[-1][1]['client_cache'], 'MATCH')
             self.assertEqual(events[-1][1]['target_cache'], 'MATCH')
 
-    def test_tcp_window_and_cap(self):
-        for duration, count in [(1, 0), (2, 1), (8, 2)]:
-            outcome, result, events = self.play('S6', duration_sec=duration, cooldown_sec=3, max_rst=2)
-            self.assertEqual(outcome, 'OBSERVED' if count else 'INCONCLUSIVE')
-            self.assertEqual([e['elapsed_sec'] for _, e in events if 'elapsed_sec' in e], [2, 5][:count])
-            self.assertFalse(result['session_interruption_verified'])
+    def test_removed_s6_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.play('S6', duration_sec=4, cooldown_sec=1, max_rst=2)

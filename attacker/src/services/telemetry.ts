@@ -27,7 +27,7 @@ export class Telemetry {
     const event: AttackEvent = {
       schema_version: '1.0', event_id: randomUUID(), run_id: run.run_id,
       timestamp: new Date().toISOString(), source_node: 'ATTACKER',
-      source_ip: this.config.receiverIp, target_ip: this.config.targetIp,
+      source_ip: this.config.attackerIp, target_ip: this.config.targetIp,
       scenario: run.scenario, event_type: eventType, execution_mode: run.execution_mode ?? 'real', payload: structuredClone(payload),
     };
     // Persist before attempting delivery. No network wait in the run lifecycle.

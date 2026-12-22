@@ -1,4 +1,4 @@
-// Isolated teaching UI. No controller, receiver, credentials or worker imports.
+// Isolated teaching UI. No controller, credentials or worker imports.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -8,9 +8,7 @@ const scenes = [
   ['S1', 'Phiên SSH', 'Quan sát đăng nhập', 'L2 · Kiểm tra tài khoản dịch vụ và shell nologin'],
   ['S2', 'Lưu lượng SYN', 'Số SYN tăng trong cửa sổ quan sát', 'L1 · Đối chiếu bộ đếm lọc SYN và L2 · syncookies'],
   ['S3', 'File descriptor', 'Tiến trình tiến gần giới hạn tệp mở', 'L2 · Đối chiếu số FD, nofile và cgroup của Node'],
-  ['S4', 'Tệp mẫu', 'Ghi nhận sự kiện truyền tệp giả lập', 'Đối chiếu nhật ký giao dịch, không đọc nội dung tệp'],
   ['S5', 'Ánh xạ ARP', 'Địa chỉ MAC khác giá trị đã biết', 'L1 · Kiểm tra bảng láng giềng trước và sau khôi phục'],
-  ['S6', 'Phiên TCP', 'Ghi nhận cờ RST', 'Cần bằng chứng từ hai đầu kết nối để kết luận phiên bị ngắt'],
 ];
 
 export class Replay {
@@ -87,5 +85,5 @@ export function demoServer(host: string, monitor: string) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const host = process.env.DEMO_IP || '127.0.0.1';
   const monitor = process.env.GODVIEW_IP || '127.0.0.1';
-  demoServer(host, monitor).listen(19090, host, () => console.log(`Mô phỏng S1–S6 · http://${host}:19090`));
+  demoServer(host, monitor).listen(19090, host, () => console.log(`Mô phỏng S1, S2, S3, S5 · http://${host}:19090`));
 }

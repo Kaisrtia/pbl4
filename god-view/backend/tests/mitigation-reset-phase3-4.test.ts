@@ -194,7 +194,7 @@ test('F3-T1 & F4-T1: Auto-Mitigation, Manual IP Blocklist (L1+L3 sync + Whitelis
   assert.equal(l1Blocked.includes('192.168.77.66'), false);
   assert.equal(l3Blocked.includes('192.168.77.66'), false);
 
-  // 4) Enable AUTO-MITIGATION -> incoming RST packet triggers AUTO_RULE block + L1 shield
+  // 4) Enable AUTO-MITIGATION -> incoming spoofed ARP packet triggers AUTO_RULE block + L1 shield
   const armRes = await fetch(`${base}/api/defense/auto-mitigation`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -207,12 +207,13 @@ test('F3-T1 & F4-T1: Auto-Mitigation, Manual IP Blocklist (L1+L3 sync + Whitelis
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      protocol: 'TCP',
+      protocol: 'ARP',
       src_ip: '192.168.77.99',
       dst_ip: '192.168.77.20',
-      dst_port: 18000,
-      tcp_flags: ['RST'],
-      length_bytes: 54,
+      arp_opcode: 'REPLY',
+      src_mac: 'aa:bb:cc:dd:ee:99',
+      length_bytes: 42,
+      metadata: { spoofed: true },
     }),
   });
   assert.equal(pktRes.status, 200);
@@ -222,7 +223,7 @@ test('F3-T1 & F4-T1: Auto-Mitigation, Manual IP Blocklist (L1+L3 sync + Whitelis
   );
   assert.ok(autoEntry);
   assert.equal(autoEntry.source, 'AUTO_RULE');
-  assert.equal(autoEntry.rule_id, 'L1-RST-001');
+  assert.equal(autoEntry.rule_id, 'L1-ARP-001');
   assert.equal(agentL1Enabled, true);
   assert.equal(l1Blocked.includes('192.168.77.99'), true);
   assert.equal(l3Blocked.includes('192.168.77.99'), true);

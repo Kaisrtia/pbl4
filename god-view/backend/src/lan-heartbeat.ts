@@ -89,7 +89,7 @@ export class LanHeartbeatService {
         attacker: {
           machine_id: 'attacker',
           machine_label: 'MÁY 2 · ATTACKER',
-          role_title: 'Attacker Controller (S1–S6 & Continuous L7)',
+          role_title: 'Attacker Controller (S1, S2, S3, S5 & Continuous L7)',
           ip: cfg.endpoints.attacker_ip,
           endpoint: cfg.endpoints.attacker_url,
           status: 'UNKNOWN',
@@ -301,7 +301,7 @@ export class LanHeartbeatService {
       const attackerHealth: LanMachineHealth = {
         machine_id: 'attacker',
         machine_label: 'MÁY 2 · ATTACKER',
-        role_title: 'Attacker Controller (S1–S6 & Continuous L7)',
+        role_title: 'Attacker Controller (S1, S2, S3, S5 & Continuous L7)',
         ip: cfg.endpoints.attacker_ip,
         endpoint: cfg.endpoints.attacker_url,
         status: attackerStatus,

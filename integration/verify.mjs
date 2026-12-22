@@ -76,7 +76,10 @@ try {
   assert.equal(probe.ok, true);
   console.log('PASS: real Client -> Target -> God-View; L3 state and application rejection');
 
-  for (const [scenario, parameters] of [['S1', {}], ['S2', { pps: 5, duration_sec: 1 }], ['S3', { max_fds: 32, hold_sec: 1 }], ['S4', {}]]) {
+  for (const removed of ['S4', 'S6']) {
+    await api(attacker, '/api/v1/runs', { scenario: removed, parameters: {} }, 400);
+  }
+  for (const [scenario, parameters] of [['S1', {}], ['S2', { pps: 5, duration_sec: 1 }], ['S3', { max_fds: 32, hold_sec: 1 }]]) {
     const accepted = await api(attacker, '/api/v1/runs', { scenario, parameters }, 202);
     let run;
     await waitFor(async () => {
@@ -88,7 +91,6 @@ try {
     assert.equal(run.result.outcome, 'OBSERVED', JSON.stringify(run));
     if (scenario === 'S2') assert.ok(run.result.measurements.send_calls_succeeded > 0);
     if (scenario === 'S3') assert.equal(run.result.measurements.opened_fds, 32);
-    if (scenario === 'S4') assert.equal(run.result.measurements.sha256, run.result.measurements.receiver_receipt.sha256);
     await waitFor(async () => (await api(hub, `/api/events/attack?run_id=${accepted.run_id}`)).events.some(event => event.payload.state === 'COMPLETED'), `${scenario} evidence did not reach God-View`);
     console.log(`PASS: ${scenario}, run ${accepted.run_id}, real Target and God-View event delivery`);
   }

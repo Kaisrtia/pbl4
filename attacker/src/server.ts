@@ -7,7 +7,6 @@ import { attackerRoot, InputError, type Config } from './config.js';
 import { executionMode, scenarios } from './attacks/catalog.js';
 import { ConflictError, Runs } from './services/runs.js';
 import { Telemetry } from './services/telemetry.js';
-import { Receiver } from './services/receiver.js';
 
 async function jsonBody(req: IncomingMessage) {
   if (!req.headers['content-type']?.startsWith('application/json')) throw new InputError('Content-Type must be application/json');
@@ -30,9 +29,7 @@ export async function startServer(config: Config) {
   if (!['127.0.0.1', '::1', 'localhost'].includes(config.host) && config.apiToken.length < 16)
     throw new Error('A non-loopback controller requires ATTACKER_API_TOKEN (at least 16 characters)');
   const telemetry = new Telemetry(config);
-  const receiver = new Receiver(config);
-  const runs = new Runs(config, telemetry, receiver);
-  try { await receiver.start(); } catch (e) { telemetry.close(); throw e; }
+  const runs = new Runs(config, telemetry);
   const server = createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -57,7 +54,7 @@ export async function startServer(config: Config) {
       if (url.pathname === '/api/v1/scenarios' && req.method === 'GET') { send(200, scenarios.map(({ script: _, ...s }) => ({ ...s, execution_mode: executionMode(s.id) }))); return; }
       if (url.pathname === '/api/v1/config' && req.method === 'GET') {
         send(200, { target_ip: config.targetIp, ssh_port: config.sshPort, http_port: config.httpPort,
-          attacker_ip: config.receiverIp, receiver_port: config.receiverPort, limits: config.limits,
+          attacker_ip: config.attackerIp, limits: config.limits,
           telemetry: telemetry.status(), journal_error: runs.journalError, execution_mode: 'mixed', execution_modes: ['real', 'simulated'] }); return;
       }
       if (url.pathname === '/api/v1/preflight' && req.method === 'GET') {
@@ -65,7 +62,7 @@ export async function startServer(config: Config) {
         send(200, { target_ssh_reachable: ssh, target_http_reachable: http,
           known_hosts_present: existsSync(config.ssh.known_hosts),
           credential_present: existsSync(config.ssh.password_file || config.ssh.key_file),
-          note: 'TCP reachability does not prove authentication or reverse connectivity. S4 verifies the reverse path.' }); return;
+          note: 'TCP reachability does not prove SSH authentication or OS-level permissions.' }); return;
       }
       if (url.pathname === '/api/v1/events' && req.method === 'GET') { send(200, telemetry.events(url.searchParams.get('run_id') || undefined)); return; }
       if (url.pathname === '/api/v1/runs' && req.method === 'GET') { send(200, runs.list()); return; }
@@ -84,8 +81,8 @@ export async function startServer(config: Config) {
   server.requestTimeout = 10000;
   try {
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
-  } catch (e) { await receiver.close(); telemetry.close(); throw e; }
-  return { server, runs, telemetry, receiver, async close() {
-    server.close(); await runs.close(); await receiver.close(); telemetry.close(); server.closeAllConnections();
+  } catch (e) { telemetry.close(); throw e; }
+  return { server, runs, telemetry, async close() {
+    server.close(); await runs.close(); telemetry.close(); server.closeAllConnections();
   } };
 }

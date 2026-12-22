@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { demoServer, Replay } from '../src/demo.js';
 
-test('all six local scenes, pause, live speed, wrap and reset use a monotonic clock', () => {
+test('all four local scenes (S1, S2, S3, S5), pause, live speed, wrap and reset use a monotonic clock', () => {
   let now = 0;
   const loop = new Replay(() => now);
   loop.control('start');
-  for (let i = 1; i <= 6; i++) {
-    assert.equal(loop.state().scene?.[0], 'S' + i);
+  for (const id of ['S1', 'S2', 'S3', 'S5']) {
+    assert.equal(loop.state().scene?.[0], id);
     now += 6000;
   }
   assert.equal(loop.state().round, 2);
