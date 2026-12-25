@@ -2,11 +2,11 @@
 import sys
 import time
 from pathlib import Path
-from common import main, connect, result, event, remote_json
+from common import main, connect, result, event, remote_json, check_stop
 
 
 def execute(config):
-    p = config["parameters"]
+    p = config.get("parameters") or {}
     if type(p.get("max_fds")) is not int or not 8 <= p["max_fds"] <= 256 or type(p.get("hold_sec")) is not int or not 1 <= p["hold_sec"] <= 8:
         raise ValueError("Invalid FD limits")
     client = connect(config)
@@ -15,14 +15,16 @@ def execute(config):
     remote_started = False
     output = None
     try:
+        check_stop()
         sftp = client.open_sftp()
-        sftp.get_channel().settimeout(1)
+        sftp.get_channel().settimeout(2)
         root = sftp.normalize(config["ssh"]["sandbox"])
         if not root.endswith("/pbl4-lab"):
             raise ValueError("Invalid lab sandbox")
         work = root + "/run-" + config["run_id"]
         sftp.mkdir(work, mode=0o700)
         config["cleanup_pending"] = True
+        check_stop()
         event(config, "progress", stage="TARGET_FD_START", measurements={"requested_fds": p["max_fds"], "hold_sec": p["hold_sec"]})
         remote_started = True
         measured = remote_json(client, Path(__file__).with_name("remote_fd.py").read_text(), {**p, "work": work}, timeout=p["hold_sec"] + 4)
@@ -32,7 +34,7 @@ def execute(config):
     finally:
         if work and sftp:
             try:
-                if remote_started:
+                if remote_started and output is None:
                     with sftp.open(work + "/cancel", "w") as file:
                         file.write("stop")
                     deadline = time.monotonic() + 2
@@ -56,7 +58,10 @@ def execute(config):
         if output is not None:
             output["cleanup_pending"] = config["cleanup_pending"]
         if sftp:
-            sftp.close()
+            try:
+                sftp.close()
+            except Exception:
+                pass
         client.close()
 
 

@@ -154,3 +154,70 @@ test('controller starts and stops the bundled replay worker and labels every eve
     assert.ok(app.telemetry.events(run.run_id).every(event => event.execution_mode === 'simulated'));
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('EC-04: corrupt .run.json file does not crash controller startup', async () => {
+  const f = fixture('fragmented');
+  try {
+    writeFileSync(join(f.dir, 'broken.run.json'), '{not-valid-json');
+    writeFileSync(join(f.dir, 'valid.run.json'), JSON.stringify({
+      run_id: 'valid', scenario: 'S2', state: 'COMPLETED', started_at: new Date().toISOString(), parameters: {}, cleanup_pending: false,
+    }));
+    const recovered = new Runs(f.config, f.telemetry);
+    assert.equal(recovered.corruptedFiles, 1);
+    assert.equal(recovered.get('valid')?.state, 'COMPLETED');
+  } finally { await f.close(); }
+});
+
+test('EC-05: telemetry drops permanently rejected HTTP 400 event without blocking newer events', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pbl4-telemetry-400-'));
+  const received: string[] = [];
+  let first = true;
+  const server = createServer(async (req, res) => {
+    let raw = ''; for await (const chunk of req) raw += chunk;
+    const ev = JSON.parse(raw);
+    received.push(ev.run_id);
+    if (first) { first = false; res.writeHead(400).end('{"error":"bad schema"}'); return; }
+    res.writeHead(200).end('{"success":true}');
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  const config = loadConfig({ ATTACKER_DATA_DIR: dir, GODVIEW_TELEMETRY_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}/events` });
+  const t = new Telemetry(config);
+  try {
+    t.emit({ run_id: 'bad-old', scenario: 'S1', state: 'STARTING', parameters: {}, started_at: '', cleanup_pending: false }, 'RUN_STATE', { state: 'STARTING' });
+    t.emit({ run_id: 'good-new', scenario: 'S2', state: 'RUNNING', parameters: {}, started_at: '', cleanup_pending: false }, 'RUN_STATE', { state: 'RUNNING' });
+    await t.flush();
+    assert.deepEqual(received, ['bad-old', 'good-new']);
+    assert.equal(t.status().pending, 0);
+    assert.equal(t.status().dropped_from_outbox, 1);
+    assert.equal(readdirSync(join(dir, 'outbox')).length, 0);
+  } finally { t.close(); server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('EC-06: strict Bearer prefix required and POST /api/runs/stop-all supports God-View reset', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pbl4-stop-all-'));
+  const config = loadConfig({
+    ATTACKER_DATA_DIR: dir,
+    ATTACKER_API_TOKEN: 'test-only-token-12345',
+    GODVIEW_TELEMETRY_URL: 'http://127.0.0.1:1/api/events/attack',
+  });
+  config.port = 0;
+  const app = await startServer(config);
+  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  try {
+    // Raw token without "Bearer " prefix must be rejected.
+    assert.equal((await fetch(base + '/api/v1/runs', { headers: { Authorization: 'test-only-token-12345' } })).status, 401);
+    const run = app.runs.start({ scenario: 'S5' });
+    await until(() => run.state === 'RUNNING');
+    // Server-to-server call from monitor host (127.0.0.1) without Origin header stops active runs.
+    const res = await fetch(base + '/api/runs/stop-all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: 'god-view-1-touch-reset' }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.success, true);
+    assert.equal(body.stopped_run_id, run.run_id);
+    await until(() => run.state === 'STOPPED');
+  } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
+});

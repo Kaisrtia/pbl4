@@ -144,6 +144,26 @@ class Defense(unittest.TestCase):
             self.assertIn("pbl4-tv2-ban", command.call_args.args)
 
     @patch("lan_defense.command")
+    def test_installed_handles_iptables_nft_missing_rule_messages(self, command):
+        for stderr in (
+            "iptables: Bad rule (does a matching rule exist in that chain?).\n",
+            "iptables v1.8.10 (nf_tables):  RULE_CHECK failed (No such file or directory): rule in chain INPUT\n",
+            "iptables: No chain/target/match by that name.\n",
+        ):
+            command.return_value = subprocess.CompletedProcess(["iptables"], 1, "", stderr)
+            self.assertFalse(self.fw.installed("ban"))
+
+        command.return_value = subprocess.CompletedProcess(["iptables"], 4, "", "Permission denied")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.fw.installed("ban")
+
+    @patch("lan_defense.command")
+    def test_change_false_removes_duplicate_rules(self, command):
+        with patch.object(self.fw, "installed", side_effect=[True, True, False, False]):
+            self.assertFalse(self.fw.change("ban", False))
+        self.assertEqual(command.call_count, 2)
+
+    @patch("lan_defense.command")
     def test_preexisting_arp_not_owned_and_wrong_mac_untouched(self, command):
         with patch.object(self.fw, "neighbor", return_value={"lladdr": self.fw.mac, "state": ["PERMANENT"]}):
             self.fw.binding(True)

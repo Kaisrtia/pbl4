@@ -12,6 +12,7 @@ import time
 
 root = CONFIG["work"]
 fds = []
+opened = 0
 soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 hit_limit = False
 cancelled = False
@@ -22,12 +23,12 @@ try:
             break
         try:
             fds.append(os.open("/dev/null", os.O_RDONLY))
+            opened = len(fds)
         except OSError as exc:
             if exc.errno != errno.EMFILE:
                 raise
             hit_limit = True
             break
-    opened = len(fds)
     deadline = time.monotonic() + CONFIG["hold_sec"]
     while time.monotonic() < deadline:
         if os.path.exists(root + "/cancel"):
@@ -35,10 +36,17 @@ try:
             break
         time.sleep(0.05)
 finally:
+    opened = len(fds)
     for fd in fds:
-        os.close(fd)
-    with open(root + "/done", "w") as handle:
-        handle.write("closed")
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    try:
+        with open(root + "/done", "w") as handle:
+            handle.write("closed")
+    except OSError:
+        pass
 print(json.dumps({"opened_fds": opened, "requested_fds": CONFIG["max_fds"],
                   "soft_limit": soft, "hard_limit": hard, "hit_emfile": hit_limit,
                   "cancelled": cancelled, "target_service_impact": "NOT_ASSESSED"}))

@@ -40,14 +40,25 @@ class Firewall:
 
     def installed(self, name):
         result = command("iptables", "-C", "INPUT", *self.rules[name], check=False)
-        if result.returncode == 1 and "Bad rule" in result.stderr:
+        stderr_lower = (result.stderr or "").lower()
+        if result.returncode == 1 and any(
+            token in stderr_lower
+            for token in ("bad rule", "does a matching rule exist", "no such file or directory", "no chain/target/match")
+        ):
             return False
         result.check_returncode()
         return True
 
     def change(self, name, enabled):
-        if self.installed(name) != enabled:
-            command("iptables", "-I" if enabled else "-D", "INPUT", *self.rules[name])
+        if enabled:
+            if not self.installed(name):
+                command("iptables", "-I", "INPUT", *self.rules[name])
+        else:
+            # Remove up to 5 duplicate rules safely if an external command left duplicates.
+            attempts = 0
+            while self.installed(name) and attempts < 5:
+                command("iptables", "-D", "INPUT", *self.rules[name])
+                attempts += 1
         if self.installed(name) != enabled:
             raise RuntimeError("Không xác nhận được trạng thái iptables")
         return enabled

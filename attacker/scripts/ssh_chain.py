@@ -1,7 +1,14 @@
 """Real SSH with scoped lab artifacts; no authorized_keys or system-log changes."""
 import socket
 import sys
-from common import main, connect, event, result, check_stop, remote_json
+from common import main, connect, event, result, check_stop, remote_json, validate_port
+
+
+def _transport_active(client):
+    if client is None:
+        return False
+    transport = client.get_transport()
+    return bool(transport and transport.is_active())
 
 
 def execute(config):
@@ -10,7 +17,9 @@ def execute(config):
         stages.append({"stage": stage, **data})
         event(config, "progress", stage=stage, measurements=data)
 
-    with socket.create_connection((config["target"]["ip"], config["target"]["ssh_port"]), timeout=3) as sock:
+    ssh_port = validate_port(config["target"].get("ssh_port"), "ssh_port")
+    with socket.create_connection((config["target"]["ip"], ssh_port), timeout=3) as sock:
+        sock.settimeout(3)
         banner = sock.recv(256).decode(errors="replace").strip()
     record("1_RECON", ssh_banner=banner, note="An open SSH port is not proof of a vulnerability")
     check_stop()
@@ -39,6 +48,7 @@ def execute(config):
         sftp.close()
         sftp = None
         client.close()
+        client = None
         check_stop()
         client = connect(config)
         sftp = client.open_sftp()
@@ -55,10 +65,15 @@ def execute(config):
                note="Only this run's synthetic audit copy was removed; controller evidence and system logs remain")
         return result("SSH sequence completed; stages 4/5 are explicitly scoped lab surrogates", {"stages": stages})
     finally:
+        cleanup_client = None
         if work:
             try:
                 if sftp is None:
-                    sftp = client.open_sftp()
+                    if not _transport_active(client):
+                        cleanup_client = connect(config, cancellable=False)
+                        sftp = cleanup_client.open_sftp()
+                    else:
+                        sftp = client.open_sftp()
                     sftp.get_channel().settimeout(2)
                 for name in ["audit-copy.txt", "reconnect-marker.txt"]:
                     try:
@@ -70,8 +85,14 @@ def execute(config):
             except Exception:
                 config["cleanup_pending"] = True
         if sftp:
-            sftp.close()
-        client.close()
+            try:
+                sftp.close()
+            except Exception:
+                pass
+        if cleanup_client:
+            cleanup_client.close()
+        if client:
+            client.close()
 
 
 if __name__ == "__main__":
