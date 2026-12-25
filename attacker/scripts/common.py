@@ -3,10 +3,12 @@ import json
 import signal
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
 STOPPED = False
+STOP_EVENT = threading.Event()
 
 
 class Cancelled(Exception):
@@ -20,11 +22,34 @@ class PrerequisiteError(Exception):
 def request_stop(_signal, _frame):
     global STOPPED
     STOPPED = True
+    STOP_EVENT.set()
+
+
+def reset_stop():
+    global STOPPED
+    STOPPED = False
+    STOP_EVENT.clear()
 
 
 def check_stop():
-    if STOPPED:
+    if STOPPED or STOP_EVENT.is_set():
         raise Cancelled()
+
+
+def wait_stop(seconds):
+    """Sleep up to `seconds` while waking immediately on SIGTERM/SIGINT."""
+    if seconds <= 0:
+        check_stop()
+        return
+    if STOP_EVENT.wait(seconds):
+        raise Cancelled()
+    check_stop()
+
+
+def validate_port(value, name="port"):
+    if type(value) is not int or not 1 <= value <= 65535:
+        raise ValueError(f"Invalid {name}")
+    return value
 
 
 def event(config, kind, **values):
@@ -36,8 +61,9 @@ def result(summary, measurements=None, outcome="OBSERVED", cleanup_pending=False
             "outcome": outcome, "cleanup_pending": cleanup_pending}
 
 
-def connect(config):
-    check_stop()
+def connect(config, cancellable=True):
+    if cancellable:
+        check_stop()
     try:
         import paramiko
     except ImportError as exc:
@@ -45,10 +71,11 @@ def connect(config):
     ssh = config["ssh"]
     if not Path(ssh["known_hosts"]).is_file():
         raise PrerequisiteError("Verified SSH known_hosts file is missing")
+    port = validate_port(config["target"].get("ssh_port"), "ssh_port")
     client = paramiko.SSHClient()
     client.load_host_keys(ssh["known_hosts"])
     client.set_missing_host_key_policy(paramiko.RejectPolicy())
-    kwargs = dict(hostname=config["target"]["ip"], port=config["target"]["ssh_port"],
+    kwargs = dict(hostname=config["target"]["ip"], port=port,
                   username=ssh["username"], timeout=3, banner_timeout=3, auth_timeout=3,
                   allow_agent=False, look_for_keys=False)
     password_file = ssh.get("password_file")
@@ -93,7 +120,11 @@ def remote_json(client, program, parameters=None, timeout=12, cancellable=True):
                 break
             if time.monotonic() > deadline:
                 raise TimeoutError("Remote lab operation timed out")
-            time.sleep(0.03)
+            if cancellable:
+                if STOP_EVENT.wait(0.03):
+                    raise Cancelled()
+            else:
+                time.sleep(0.03)
         if channel.recv_exit_status() != 0:
             raise RuntimeError("Remote lab operation failed; inspect Target logs")
         return json.loads(data.decode().strip())
@@ -102,22 +133,28 @@ def remote_json(client, program, parameters=None, timeout=12, cancellable=True):
 
 
 def main(scenario, execute):
+    reset_stop()
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     config = None
     exit_code = 0
     try:
         config = json.loads(sys.stdin.read(16384))
-        if config.get("schema_version") != "1.0" or config.get("scenario") != scenario:
+        if not isinstance(config, dict) or config.get("schema_version") != "1.0" or config.get("scenario") != scenario:
             raise ValueError("Invalid worker request")
         import uuid
         uuid.UUID(config["run_id"])
-        socket.inet_aton(config["target"]["ip"])
+        target = config.get("target")
+        if not isinstance(target, dict) or not isinstance(target.get("ip"), str):
+            raise ValueError("Invalid target configuration")
+        socket.inet_aton(target["ip"])
         config["cleanup_pending"] = False
         event(config, "ready", scenario=scenario)
+        check_stop()
         output = execute(config)
     except Cancelled:
-        output = result("Stopped on request", outcome="INCONCLUSIVE", cleanup_pending=bool(config.get("cleanup_pending")))
+        output = result("Stopped on request", outcome="INCONCLUSIVE",
+                        cleanup_pending=bool(config and config.get("cleanup_pending")))
     except Exception as exc:
         # Never echo passwords, SSH exception contents or sample payloads.
         try:
