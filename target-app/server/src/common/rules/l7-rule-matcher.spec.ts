@@ -237,4 +237,67 @@ describe('L7RuleMatcher (Task F2-T3)', () => {
       );
     }
   });
+
+  it('EC-04: detects empty-string and numeric comparison SQLi tautologies in password field without false positives', () => {
+    const emptyTautology = evaluateL7Rules({
+      method: 'POST',
+      endpoint: '/api/auth/login',
+      clientIp: '192.168.1.66',
+      statusCode: 200,
+      body: { username: 'admin', password: "' OR ''='" },
+    });
+    expect(emptyTautology.is_suspicious).toBe(true);
+    expect(emptyTautology.rule_match?.rule_id).toBe('L7-SQLI-001');
+    expect(emptyTautology.rule_match?.matched_patterns).toContain(
+      'sql_boolean_tautology',
+    );
+
+    const numericComparison = evaluateL7Rules({
+      method: 'POST',
+      endpoint: '/api/auth/login',
+      clientIp: '192.168.1.66',
+      statusCode: 401,
+      body: { username: 'admin', password: "' OR 2>1" },
+    });
+    expect(numericComparison.is_suspicious).toBe(true);
+    expect(numericComparison.rule_match?.rule_id).toBe('L7-SQLI-001');
+
+    // Legitimate password with apostrophe must NOT trigger SQLi
+    const benignApostrophe = evaluateL7Rules({
+      method: 'POST',
+      endpoint: '/api/auth/login',
+      clientIp: '192.168.1.10',
+      statusCode: 200,
+      body: { username: 'engineer_user', password: "O'BrienPass2026!" },
+    });
+    expect(benignApostrophe.is_suspicious).toBe(false);
+  });
+
+  it('EC-01 & EC-02: detects iterations=Infinity and 503 load-shedding under L7-DOS-001', () => {
+    const infRes = evaluateL7Rules({
+      method: 'GET',
+      endpoint: '/api/reports/analytics?iterations=Infinity',
+      clientIp: '192.168.1.66',
+      statusCode: 200,
+      query: { iterations: 'Infinity' },
+    });
+    expect(infRes.rule_match?.rule_id).toBe('L7-DOS-001');
+    expect(infRes.rule_match?.observed_value).toBe(2_000_000);
+    expect(infRes.rule_match?.matched_patterns).toContain(
+      'heavy_cpu_iterations>=50000',
+    );
+
+    const shedRes = evaluateL7Rules({
+      method: 'GET',
+      endpoint: '/api/reports/analytics?iterations=150000',
+      clientIp: '192.168.1.66',
+      statusCode: 503,
+      query: { iterations: '150000' },
+      errorBody: { shield: 'L3_HEAVY_LOAD_SHED' },
+    });
+    expect(shedRes.rule_match?.rule_id).toBe('L7-DOS-001');
+    expect(shedRes.defense_action).toBe('rate_limited');
+    expect(shedRes.rule_match?.severity).toBe('CRITICAL');
+    expect(shedRes.rule_match?.matched_patterns).toContain('heavy_load_shed_503');
+  });
 });
