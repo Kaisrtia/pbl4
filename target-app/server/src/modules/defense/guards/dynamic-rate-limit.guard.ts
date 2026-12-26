@@ -9,6 +9,10 @@ import {
 import { DEFENSE_SERVICE_TOKEN, IDefenseService } from '../defense.constants';
 import { envConfig } from '../../../config/env.config';
 import { extractClientIp } from '../../../common/interceptors/telemetry.interceptor';
+import {
+  DEFAULT_HEAVY_ITERATIONS,
+  parseHeavyIterations,
+} from '../../../common/utils/heavy-params.util';
 
 export type RateLimitScope = 'reports' | 'auth' | 'default';
 
@@ -49,12 +53,12 @@ export class DynamicRateLimitGuard implements CanActivate {
     const endpoint = String(request?.originalUrl || request?.url || '');
     if (endpoint.includes('/reports/')) {
       const rawIter =
-        request?.query?.iterations ?? request?.body?.iterations ?? 100000;
-      const iterations = Number(rawIter);
+        request?.query?.iterations ?? request?.body?.iterations ?? DEFAULT_HEAVY_ITERATIONS;
+      const iterations = parseHeavyIterations(rawIter, DEFAULT_HEAVY_ITERATIONS);
       let cost = 1;
-      if (Number.isFinite(iterations) && iterations >= 100_000) {
+      if (iterations >= 100_000) {
         cost = 3;
-      } else if (Number.isFinite(iterations) && iterations >= 50_000) {
+      } else if (iterations >= 50_000) {
         cost = 2;
       }
       return { scope: 'reports', cost, ruleId: 'L7-DOS-001' };
@@ -72,6 +76,12 @@ export class DynamicRateLimitGuard implements CanActivate {
       if (nowMs - state.lastRefillMs >= idleCutoffMs) {
         this.buckets.delete(key);
       }
+    }
+    // Chặn phình RAM khi bị flood > MAX_TRACKED_BUCKETS IP xoay vòng trong cửa sổ ngắn (EC-06)
+    while (this.buckets.size >= MAX_TRACKED_BUCKETS) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
     }
   }
 

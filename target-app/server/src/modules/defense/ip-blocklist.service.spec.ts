@@ -108,6 +108,45 @@ describe('IpBlocklistService & L7IpBlockGuard (Task F3-T3)', () => {
     expect(afterExpiry.auto_blocked).toBe(false);
   });
 
+  it('EC-05: prunes expired ban BEFORE recording direct post-expiry violation without losing the new violation', () => {
+    autoBlockEnabled = true;
+    const baseMs = 1_700_000_380_000;
+
+    // 2 prior SQLi violations + short 2s ban; do NOT call listBlocked() before recordViolation()
+    service.recordViolation('192.168.1.56', 'L7-SQLI-001', 'SQLi', baseMs);
+    service.recordViolation('192.168.1.56', 'L7-SQLI-001', 'SQLi', baseMs + 100);
+    service.blockIp('192.168.1.56', {
+      mode: 'AUTO',
+      reason: 'Short ban',
+      ruleId: 'L7-SQLI-001',
+      durationMs: 2000,
+      nowMs: baseMs + 200,
+    });
+
+    // Directly call recordViolation right after expiry (baseMs + 2500):
+    // 1) Old violations must be cleared first -> count=1, score=12, NOT re-banned
+    const firstPost = service.recordViolation(
+      '192.168.1.56',
+      'L7-SQLI-001',
+      'SQLi',
+      baseMs + 2500,
+    );
+    expect(firstPost.violation_count).toBe(1);
+    expect(firstPost.risk_score).toBe(12);
+    expect(firstPost.auto_blocked).toBe(false);
+
+    // 2) The first post-expiry violation must NOT have been deleted by pruneExpired(),
+    //    so a 2nd post-expiry violation must register count=2 (not 1!)
+    const secondPost = service.recordViolation(
+      '192.168.1.56',
+      'L7-SQLI-001',
+      'SQLi',
+      baseMs + 2600,
+    );
+    expect(secondPost.violation_count).toBe(2);
+    expect(secondPost.auto_blocked).toBe(false);
+  });
+
   it('maps rule IDs accurately to attack tags in L7IpBlockGuard telemetry', () => {
     expect(resolveAttackTagFromRuleId('L7-SQLI-001')).toBe('SQL_INJECTION');
     expect(resolveAttackTagFromRuleId('L7-DOS-001')).toBe('HEAVY_DOS');

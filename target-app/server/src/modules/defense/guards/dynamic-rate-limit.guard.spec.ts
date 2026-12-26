@@ -112,4 +112,30 @@ describe('DynamicRateLimitGuard (Token Bucket)', () => {
     expect(guard.consume('192.168.1.66', 'auth', 1, baseMs).allowed).toBe(true);
     expect(guard.consume('192.168.1.10', 'reports', 1, baseMs).allowed).toBe(true);
   });
+
+  it('EC-01: charges consistent heavy cost (3) for iterations=Infinity and non-numeric strings', () => {
+    // capacity = 10, iterations=Infinity => parsed to 2_000_000 => cost=3 => allows 3 requests, blocks 4th
+    let blocked = 0;
+    for (let i = 0; i < 4; i++) {
+      const req = makeCtx('/api/reports/analytics?iterations=Infinity', '10.0.0.88', {
+        iterations: 'Infinity',
+      });
+      try {
+        guard.canActivate(req.ctx);
+      } catch (err) {
+        blocked += 1;
+        expect((err as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
+    expect(blocked).toBe(1);
+  });
+
+  it('EC-06: bounds total tracked buckets under spoofed/rotating IP bursts within a short window', () => {
+    const baseMs = 1_700_000_500_000;
+    for (let i = 0; i < 2200; i++) {
+      const ip = `10.${(i >> 8) & 255}.${i & 255}.1`;
+      guard.consume(ip, 'auth', 1, baseMs + i);
+    }
+    expect(guard.getRecordCount()).toBeLessThanOrEqual(2000);
+  });
 });
