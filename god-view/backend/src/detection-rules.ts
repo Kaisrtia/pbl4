@@ -62,6 +62,15 @@ export interface PacketIngestResult {
   rule_hit: DetectionRuleHitEvent | null;
 }
 
+export interface RuleSignalEvent {
+  source_ip: string;
+  rule_id: string;
+  defense_layer: DefenseLayerCode;
+  timestamp: string;
+  observed_value: number | string;
+  suppressed: boolean;
+}
+
 /**
  * Tập luật phát hiện đa lớp chuẩn hóa (F2-T1):
  * - Lớp 1 (L1_NETWORK / OSI L2, L4): ARP Spoof, TCP SYN Flood
@@ -240,6 +249,38 @@ const SQLI_REGEX = /('\s*(--|#|\/\*)|\b(?:or|and)\b\s+['"]?\w+['"]?\s*=\s*['"]?\
 const CMDI_REGEX = /(?:;|&&|\|\||\||`|\$\(|nc\s+-e|\/bin\/sh)/i;
 const TRAV_REGEX = /(?:\.\.\/|\.\.\\|%2e%2e|\/etc\/passwd)/i;
 
+/**
+ * EC-SQLI-01: Chuẩn hóa chuỗi HTTP trước khi kiểm tra signature SQLi/CMDi/Traversal:
+ * - Giải mã URL an toàn tối đa 2 vòng (bọc try/catch chống crash khi gặp chuỗi %ZZ lỗi format)
+ * - Thay comment SQL inline (/*...*\/) bằng khoảng trắng và gộp whitespace thừa
+ */
+export function normalizeHttpInspectText(raw: string): string {
+  let text = String(raw || '');
+  for (let round = 0; round < 2; round += 1) {
+    if (!/%[0-9a-fA-F]{2}/.test(text) && !text.includes('+')) break;
+    const withSpaces = text.replace(/\+/g, ' ');
+    try {
+      const decoded = decodeURIComponent(withSpaces);
+      if (decoded === text) break;
+      text = decoded;
+    } catch {
+      const partial = withSpaces.replace(/%[0-9a-fA-F]{2}/g, (hex) => {
+        try {
+          return decodeURIComponent(hex);
+        } catch {
+          return hex;
+        }
+      });
+      if (partial === text) break;
+      text = partial;
+    }
+  }
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function buildDefaultWiresharkFilter(pkt: {
   protocol: string;
   src_ip: string;
@@ -280,13 +321,21 @@ function buildDefaultWiresharkFilter(pkt: {
   return `ip.src == ${pkt.src_ip} && ip.dst == ${pkt.dst_ip}`;
 }
 
+function normalizeIpForMatch(ip: string): string {
+  const cleaned = String(ip || '').trim().replace(/^::ffff:/, '');
+  return cleaned === '::1' ? '127.0.0.1' : cleaned;
+}
+
 export class DetectionRulesEngine {
   private readonly rules = new Map<string, DetectionRuleDefinition>();
   private readonly hits: RingBuffer<DetectionRuleHitEvent>;
   private readonly packets: RingBuffer<CapturedPacketEvent>;
   private readonly synWindowByIp = new Map<string, EwmaWindowState>();
+  private readonly synWindowByDst = new Map<string, EwmaWindowState>();
+  private readonly synSourcesByDst = new Map<string, Map<string, number>>();
   private readonly l7BurstWindowByIp = new Map<string, EwmaWindowState>();
   private readonly lastHitCooldown = new Map<string, AdaptiveCooldownEntry>();
+  private ruleSignalListener: ((signal: RuleSignalEvent) => void) | null = null;
   private static readonly MAX_TRACKED_KEYS = 256;
   private static readonly EWMA_ALPHA = 0.3;
 
@@ -444,6 +493,23 @@ export class DetectionRulesEngine {
     }
   }
 
+  /**
+   * BF-01: Nâng cấp verdict của một gói tin đã ghi nhận sang DROPPED khi Auto-Mitigation
+   * vừa kích hoạt chặn trong cùng batch, giữ đồng bộ tuyệt đối giữa packet và packetCounters.
+   */
+  markPacketDropped(packet: CapturedPacketEvent, blockedByLayer: DefenseLayerCode): boolean {
+    if (packet.verdict === 'DROPPED') return false;
+    if (packet.verdict === 'OBSERVED') {
+      this.packetCounters.observed_count = Math.max(0, this.packetCounters.observed_count - 1);
+    } else if (packet.verdict === 'FLAGGED') {
+      this.packetCounters.flagged_count = Math.max(0, this.packetCounters.flagged_count - 1);
+    }
+    packet.verdict = 'DROPPED';
+    packet.blocked_by_layer = packet.blocked_by_layer || blockedByLayer;
+    this.packetCounters.dropped_count += 1;
+    return true;
+  }
+
   getSnapshot(): DetectionEngineSnapshot {
     return {
       rules: this.getRules(),
@@ -454,10 +520,28 @@ export class DetectionRulesEngine {
     };
   }
 
+  /**
+   * CORR-06: Đăng ký callback nhận mọi tín hiệu vi phạm luật (kể cả khi bị Adaptive Cooldown gộp)
+   * để MultiLayerCorrelationEngine không bao giờ bỏ sót lớp tấn công mới.
+   */
+  setRuleSignalListener(listener: ((signal: RuleSignalEvent) => void) | null) {
+    this.ruleSignalListener = listener;
+  }
+
+  /**
+   * EC-DOS-02: Xóa toàn bộ cửa sổ Adaptive Cooldown khi bật Auto-Mitigation từ OFF -> ON
+   * để lần vi phạm kế tiếp kích hoạt chặn IP ngay lập tức thay vì bị trễ theo cooldown cũ.
+   */
+  clearCooldowns() {
+    this.lastHitCooldown.clear();
+  }
+
   reset() {
     this.packets.clear();
     this.hits.clear();
     this.synWindowByIp.clear();
+    this.synWindowByDst.clear();
+    this.synSourcesByDst.clear();
     this.l7BurstWindowByIp.clear();
     this.lastHitCooldown.clear();
     this.packetCounters = {
@@ -526,6 +610,46 @@ export class DetectionRulesEngine {
     return { count, ewma: Number(nextEwma.toFixed(2)), surgeDetected };
   }
 
+  /**
+   * EC-S2-01: Theo dõi số lượng src_ip phân biệt đang gửi TCP SYN vào cùng 1 dst_ip trong cửa sổ trượt
+   * (có giới hạn kích thước chống memory leak khi bị Random Source IP Spoofing).
+   */
+  private recordSynSourceForDst(
+    dstIp: string,
+    srcIp: string,
+    windowMs: number,
+    nowMs: number,
+  ): number {
+    if (
+      this.synSourcesByDst.size >= DetectionRulesEngine.MAX_TRACKED_KEYS &&
+      !this.synSourcesByDst.has(dstIp)
+    ) {
+      const oldestDst = this.synSourcesByDst.keys().next().value;
+      if (oldestDst !== undefined) this.synSourcesByDst.delete(oldestDst);
+    }
+
+    let sources = this.synSourcesByDst.get(dstIp);
+    if (!sources) {
+      sources = new Map<string, number>();
+      this.synSourcesByDst.set(dstIp, sources);
+    }
+
+    for (const [trackedIp, lastSeenMs] of sources.entries()) {
+      if (nowMs - lastSeenMs > windowMs) {
+        sources.delete(trackedIp);
+      }
+    }
+
+    sources.delete(srcIp);
+    sources.set(srcIp, nowMs);
+    if (sources.size > DetectionRulesEngine.MAX_TRACKED_KEYS) {
+      const oldestSrc = sources.keys().next().value;
+      if (oldestSrc !== undefined) sources.delete(oldestSrc);
+    }
+
+    return sources.size;
+  }
+
   private recordPacket(packet: CapturedPacketEvent, isL7Derived: boolean) {
     this.packets.push(packet);
     this.packetCounters.total_packets += 1;
@@ -588,6 +712,20 @@ export class DetectionRulesEngine {
           this.ruleCounters.unmitigated_by_layer[rule.defense_layer] =
             (this.ruleCounters.unmitigated_by_layer[rule.defense_layer] || 0) + 1;
         }
+        if (
+          this.ruleSignalListener &&
+          !params.metadata?.distributed_spoofed_syn &&
+          !params.metadata?.arp_mac_mismatch
+        ) {
+          this.ruleSignalListener({
+            source_ip: params.src_ip,
+            rule_id: rule.rule_id,
+            defense_layer: rule.defense_layer,
+            timestamp: params.timestamp || new Date(nowMs).toISOString(),
+            observed_value: params.observed_value,
+            suppressed: true,
+          });
+        }
         return null;
       }
 
@@ -649,6 +787,21 @@ export class DetectionRulesEngine {
         (this.ruleCounters.unmitigated_by_layer[rule.defense_layer] || 0) + 1;
     }
 
+    if (
+      this.ruleSignalListener &&
+      !params.metadata?.distributed_spoofed_syn &&
+      !params.metadata?.arp_mac_mismatch
+    ) {
+      this.ruleSignalListener({
+        source_ip: hit.src_ip,
+        rule_id: hit.rule_id,
+        defense_layer: hit.defense_layer,
+        timestamp: hit.timestamp,
+        observed_value: hit.observed_value,
+        suppressed: false,
+      });
+    }
+
     return hit;
   }
 
@@ -660,7 +813,12 @@ export class DetectionRulesEngine {
     raw: Partial<CapturedPacketEvent>,
     defenseState: ThreeLayerDefenseState,
     knownNodes?: { attacker?: string; target?: string; client?: string },
-    options?: { suppressSshRule?: boolean },
+    options?: {
+      suppressSshRule?: boolean;
+      whitelistIps?: string[];
+      expectedMacByIp?: Record<string, string>;
+      nowMs?: number;
+    },
   ): PacketIngestResult {
     if (!raw || typeof raw !== 'object' || !raw.protocol || !raw.src_ip || !raw.dst_ip) {
       throw new Error('CapturedPacketEvent thiếu trường bắt buộc (protocol, src_ip, dst_ip).');
@@ -731,39 +889,104 @@ export class DetectionRulesEngine {
     let matchedRule: DetectionRuleDefinition | undefined;
     let observedVal: number | string = 'matched';
     let shieldBlocked = packet.verdict === 'DROPPED';
+    let distributedSpoofedSyn = false;
+    let ruleHitMetadata: Record<string, unknown> | undefined;
 
     // Nếu agent đã gắn sẵn matched_rule_id hợp lệ -> dùng trực tiếp
     if (packet.matched_rule_id && this.rules.has(packet.matched_rule_id)) {
       matchedRule = this.rules.get(packet.matched_rule_id);
     }
 
-    // 1. ARP Spoofing check (L2)
+    // 1. ARP Spoofing check (L2) — EC-S5-01: so sánh src_mac với expected_mac của node hợp lệ
     if (!matchedRule && protocol === 'ARP' && packet.arp_opcode === 'REPLY') {
+      const expectedMac = options?.expectedMacByIp?.[packet.src_ip]?.trim().toLowerCase();
+      const observedMac = packet.src_mac?.trim().toLowerCase();
+      const macMatchesExpected = Boolean(expectedMac && observedMac && observedMac === expectedMac);
+      const macMismatch = Boolean(expectedMac && observedMac && observedMac !== expectedMac);
+      const isAttackerSource = Boolean(knownNodes?.attacker && packet.src_ip === knownNodes.attacker);
       const isSuspiciousArp =
+        macMismatch ||
         Boolean(packet.metadata?.spoofed) ||
-        (knownNodes?.attacker && packet.src_ip === knownNodes.attacker) ||
+        (!macMatchesExpected && isAttackerSource) ||
         packet.verdict !== 'OBSERVED';
       if (isSuspiciousArp) {
         matchedRule = this.rules.get('L1-ARP-001');
-        observedVal = `ARP REPLY (${packet.src_mac || 'spoofed MAC'})`;
+        const isVictimMacMismatch = macMismatch && !isAttackerSource;
+        observedVal = isVictimMacMismatch
+          ? `ARP REPLY MAC mismatch (${packet.src_ip}: ${packet.src_mac} != ${expectedMac})`
+          : `ARP REPLY (${packet.src_mac || 'spoofed MAC'})`;
+        if (isVictimMacMismatch) {
+          ruleHitMetadata = {
+            arp_mac_mismatch: true,
+            spoofed_ip: packet.src_ip,
+            observed_mac: packet.src_mac,
+            expected_mac: expectedMac,
+          };
+        }
         shieldBlocked = shieldBlocked || Boolean(defenseState.l1_network);
       }
     }
 
     // 2. TCP SYN Flood burst check (L4) — Sliding Window + EWMA Surge Detection
+    // EC-S2-01: Bổ sung synWindowByDst song song với synWindowByIp để bắt Random Source IP Spoofing
+    // EC-S2-02: Gắn cờ whitelist_spoof_suspected nếu src_ip nằm trong Monitor Whitelist
+    // EC-S2-03: Giữ chặt điều kiện SYN && !ACK và hết hạn cửa sổ theo timestamp gói tin / nowMs
     if (!matchedRule && protocol === 'TCP' && tcpFlags?.includes('SYN') && !tcpFlags.includes('ACK')) {
-      const nowMs = Date.now();
+      const parsedRawTs = typeof raw.timestamp === 'string' && raw.timestamp ? Date.parse(raw.timestamp) : NaN;
+      const nowMs =
+        typeof options?.nowMs === 'number' && Number.isFinite(options.nowMs)
+          ? options.nowMs
+          : Number.isFinite(parsedRawTs)
+            ? parsedRawTs
+            : Date.now();
       const synRule = this.rules.get('L1-SYN-001');
       const windowSec = synRule?.window_sec || 5;
       const windowMs = windowSec * 1000;
       const threshold = typeof synRule?.threshold_value === 'number' ? synRule.threshold_value : 20;
-      const tracker = this.updateSlidingEwma(this.synWindowByIp, packet.src_ip, windowMs, nowMs);
+      const ipTracker = this.updateSlidingEwma(this.synWindowByIp, packet.src_ip, windowMs, nowMs);
+      const dstTracker = this.updateSlidingEwma(this.synWindowByDst, packet.dst_ip, windowMs, nowMs);
+      const uniqueSrcIps = this.recordSynSourceForDst(packet.dst_ip, packet.src_ip, windowMs, nowMs);
 
-      if (tracker.count >= threshold || tracker.surgeDetected || packet.verdict !== 'OBSERVED') {
+      const ipTriggered = ipTracker.count >= threshold || ipTracker.surgeDetected;
+      const dstTriggered = dstTracker.count >= threshold;
+      const preFlagged = packet.verdict !== 'OBSERVED';
+
+      if (ipTriggered || dstTriggered || preFlagged) {
         matchedRule = synRule;
-        observedVal = tracker.surgeDetected && tracker.count < threshold
-          ? `${tracker.count} SYN/${windowSec}s (EWMA surge, base=${tracker.ewma})`
-          : `${tracker.count} SYN / ${windowSec}s`;
+        distributedSpoofedSyn = !ipTriggered && dstTriggered && uniqueSrcIps >= 2;
+
+        const normSrcIp = normalizeIpForMatch(packet.src_ip);
+        const whitelistSet = new Set(
+          (options?.whitelistIps || []).map((ip) => normalizeIpForMatch(ip)).filter(Boolean),
+        );
+        const whitelistSpoofSuspected =
+          !distributedSpoofedSyn &&
+          (whitelistSet.has(normSrcIp) || normSrcIp === 'localhost');
+
+        if (distributedSpoofedSyn) {
+          observedVal = `${dstTracker.count} SYN / ${windowSec}s (${uniqueSrcIps} spoofed src IPs -> ${packet.dst_ip})`;
+          ruleHitMetadata = {
+            distributed_spoofed_syn: true,
+            dst_ip: packet.dst_ip,
+            dst_syn_count: dstTracker.count,
+            dst_syn_ewma: dstTracker.ewma,
+            unique_src_ips: uniqueSrcIps,
+            src_ip_syn_count: ipTracker.count,
+          };
+        } else {
+          observedVal =
+            ipTracker.surgeDetected && ipTracker.count < threshold
+              ? `${ipTracker.count} SYN/${windowSec}s (EWMA surge, base=${ipTracker.ewma})`
+              : `${ipTracker.count} SYN / ${windowSec}s`;
+          if (whitelistSpoofSuspected) {
+            ruleHitMetadata = {
+              whitelist_spoof_suspected: true,
+              spoofed_whitelist_ip: packet.src_ip,
+              src_mac: packet.src_mac ?? null,
+              dst_ip: packet.dst_ip,
+            };
+          }
+        }
         shieldBlocked = shieldBlocked || Boolean(defenseState.l1_network || defenseState.l2_os);
       }
     }
@@ -777,18 +1000,19 @@ export class DetectionRulesEngine {
       }
     }
 
-    // 5. HTTP L7 signature check trên payload gói tin thật
+    // 5. HTTP L7 signature check trên payload gói tin thật (EC-SQLI-01: chuẩn hóa URL-encoded & inline comment)
     if (!matchedRule && protocol === 'HTTP') {
-      const inspectText = `${packet.http_path || ''} ${packet.payload_preview || ''}`;
-      if (SQLI_REGEX.test(inspectText)) {
+      const rawInspectText = `${packet.http_path || ''} ${packet.payload_preview || ''}`;
+      const normalizedInspectText = normalizeHttpInspectText(rawInspectText);
+      if (SQLI_REGEX.test(rawInspectText) || SQLI_REGEX.test(normalizedInspectText)) {
         matchedRule = this.rules.get('L7-SQLI-001');
         observedVal = 'SQLi payload pattern';
         shieldBlocked = shieldBlocked || Boolean(defenseState.l3_app || defenseState.l3_subflags?.anti_sqli);
-      } else if (CMDI_REGEX.test(inspectText)) {
+      } else if (CMDI_REGEX.test(rawInspectText) || CMDI_REGEX.test(normalizedInspectText)) {
         matchedRule = this.rules.get('L7-CMDI-001');
         observedVal = 'Shell metacharacter';
         shieldBlocked = shieldBlocked || Boolean(defenseState.l3_app || defenseState.l3_subflags?.input_sanitization);
-      } else if (TRAV_REGEX.test(inspectText)) {
+      } else if (TRAV_REGEX.test(rawInspectText) || TRAV_REGEX.test(normalizedInspectText)) {
         matchedRule = this.rules.get('L7-TRAV-001');
         observedVal = 'Path traversal sequence';
         shieldBlocked = shieldBlocked || Boolean(defenseState.l3_app || defenseState.l3_subflags?.input_sanitization);
@@ -813,8 +1037,11 @@ export class DetectionRulesEngine {
         packet_id: packet.packet_id,
         mitigation_applied: packet.verdict === 'DROPPED' ? 'SHIELD_BLOCKED' : 'NONE',
         timestamp: packet.timestamp,
-        cooldownKey: `pkt:${matchedRule.rule_id}:${packet.src_ip}`,
+        cooldownKey: distributedSpoofedSyn
+          ? `pkt:${matchedRule.rule_id}:dst:${packet.dst_ip}`
+          : `pkt:${matchedRule.rule_id}:${packet.src_ip}`,
         cooldownMs: matchedRule.rule_id === 'L1-SYN-001' ? 1500 : 0,
+        metadata: ruleHitMetadata,
       });
     }
 
@@ -887,6 +1114,19 @@ export class DetectionRulesEngine {
         FD_EXHAUSTION: 'L2-FD-001',
       };
       ruleId = tagToRule[tag] || null;
+    }
+
+    // EC-SQLI-01: Nếu bản tin L7 chưa có sẵn attack_tag/rule_id, vẫn chuẩn hóa an toàn & quét SQLi/CMDi/Traversal
+    if (!ruleId) {
+      const rawInspectText = `${log.endpoint || ''} ${payloadText}`;
+      const normalizedInspectText = normalizeHttpInspectText(rawInspectText);
+      if (SQLI_REGEX.test(rawInspectText) || SQLI_REGEX.test(normalizedInspectText)) {
+        ruleId = 'L7-SQLI-001';
+      } else if (CMDI_REGEX.test(rawInspectText) || CMDI_REGEX.test(normalizedInspectText)) {
+        ruleId = 'L7-CMDI-001';
+      } else if (TRAV_REGEX.test(rawInspectText) || TRAV_REGEX.test(normalizedInspectText)) {
+        ruleId = 'L7-TRAV-001';
+      }
     }
 
     const matchedRule = ruleId ? this.rules.get(ruleId) : undefined;
@@ -1028,22 +1268,35 @@ export class DetectionRulesEngine {
       }
     }
 
-    // Rule L2-FD-001: Tỷ lệ open_fds / max_fds vượt ngưỡng
+    // Rule L2-FD-001: Tỷ lệ open_fds / max_fds vượt ngưỡng (EC-S3-02: chống chia 0 / NaN & hỗ trợ hit_emfile)
     const fdRule = this.rules.get('L2-FD-001');
-    const openFds = typeof metrics.open_fds === 'number' ? metrics.open_fds : 0;
-    const maxFds = typeof metrics.max_fds === 'number' && metrics.max_fds > 0 ? metrics.max_fds : 1024;
-    const ratio = openFds / maxFds;
+    const rawOpenFds =
+      typeof metrics.open_fds === 'number' && Number.isFinite(metrics.open_fds) ? metrics.open_fds : 0;
+    const maxFds =
+      typeof metrics.max_fds === 'number' && Number.isFinite(metrics.max_fds) && metrics.max_fds > 0
+        ? metrics.max_fds
+        : defenseState.l2_os
+          ? 512
+          : 1024;
+    const openFds = Math.max(0, Math.min(rawOpenFds, maxFds));
+    const hitEmfile = Boolean(metrics.hit_emfile);
+    const ratio = maxFds > 0 ? openFds / maxFds : 0;
     const fdThreshold = typeof fdRule?.threshold_value === 'number' ? fdRule.threshold_value : 0.55;
-    if (fdRule && ratio >= fdThreshold) {
+    if (fdRule && (ratio >= fdThreshold || hitEmfile)) {
       const pct = Math.round(ratio * 100);
       const hit = this.recordRuleHit(fdRule, {
         src_ip: nodes.attacker,
         dst_ip: nodes.target,
-        observed_value: `${openFds}/${maxFds} (${pct}%)`,
-        payload_preview: `lsof FD exhaustion: ${openFds} / ${maxFds} descriptors`,
+        observed_value: hitEmfile
+          ? `${openFds}/${maxFds} (${pct}%, EMFILE)`
+          : `${openFds}/${maxFds} (${pct}%)`,
+        payload_preview: hitEmfile
+          ? `lsof FD exhaustion (EMFILE): ${openFds} / ${maxFds} descriptors`
+          : `lsof FD exhaustion: ${openFds} / ${maxFds} descriptors`,
         mitigation_applied: defenseState.l2_os ? 'SHIELD_BLOCKED' : 'NONE',
         cooldownKey: 'host:L2-FD-001',
         cooldownMs: 2500,
+        metadata: hitEmfile ? { hit_emfile: true, max_fds: maxFds, open_fds: openFds } : undefined,
       });
       if (hit) newHits.push(hit);
     }
