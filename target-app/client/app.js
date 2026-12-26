@@ -268,7 +268,7 @@ function clearWireLogAndStats() {
   const wireBox = document.getElementById('drawer-wire-box');
   if (wireBox) {
     wireBox.innerHTML =
-      '<p class="text-emerald-400 text-[11px]">&gt; Wire Log đã được làm sạch — sẵn sàng ghi nhận phiên mới</p>';
+      '<p class="text-emerald-400 text-[11px]">&gt; Đã xóa Wire Log · sẵn sàng</p>';
   }
 }
 
@@ -400,30 +400,57 @@ async function fetchCategories(options = {}) {
 
   const categories = res.data.data?.categories || [];
   const container = document.getElementById('filter-container');
-  if (!container) return;
-
   const totalCount = res.data.data?.total_products ?? categories.reduce((sum, c) => sum + (c.count || 0), 0);
 
-  let html = `
-    <button
-      class="category-pill ${appState.currentCategory === 'all' ? 'active-pill bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'} px-4 py-1.5 rounded-full text-[13px] font-medium shadow-xs transition-all whitespace-nowrap"
-      onclick="filterItems('all', this)">
-      Tất cả (${totalCount})
-    </button>
-  `;
-
-  categories.forEach((cat) => {
-    const isActive = appState.currentCategory === cat.slug;
-    html += `
+  // 1. Render Filter Pills in #filter-container
+  if (container) {
+    let html = `
       <button
-        class="category-pill ${isActive ? 'active-pill bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'} px-4 py-1.5 rounded-full text-[13px] font-medium hover:text-slate-900 hover:bg-slate-200 transition-all whitespace-nowrap"
-        onclick="filterItems('${cat.slug}', this)">
-        ${cat.name} (${cat.count || 0})
+        data-cat="all"
+        class="category-pill ${appState.currentCategory === 'all' ? 'active-pill bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200/80'} px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-all whitespace-nowrap shrink-0 tabular-nums"
+        onclick="filterItems('all', this)">
+        Tất cả (${totalCount})
       </button>
     `;
-  });
 
-  container.innerHTML = html;
+    categories.forEach((cat) => {
+      const isActive = appState.currentCategory === cat.slug;
+      html += `
+        <button
+          data-cat="${cat.slug}"
+          class="category-pill ${isActive ? 'active-pill bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200/80'} px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-all whitespace-nowrap shrink-0 tabular-nums"
+          onclick="filterItems('${cat.slug}', this)">
+          ${cat.name} (${cat.count || 0})
+        </button>
+      `;
+    });
+
+    container.innerHTML = html;
+  }
+
+  // 2. Sync Header Tier-2 #category-select options
+  const catSelect = document.getElementById('category-select');
+  if (catSelect) {
+    let optionsHtml = `<option value="all">Tất cả (${totalCount})</option>`;
+    categories.forEach((cat) => {
+      optionsHtml += `<option value="${cat.slug}">${cat.name}</option>`;
+    });
+    catSelect.innerHTML = optionsHtml;
+    catSelect.value = appState.currentCategory || 'all';
+  }
+
+  // 3. Sync Bento Sidebar dynamic counts ([data-cat-count]) & Category Tiles ([data-tile-count])
+  const allCountEl = document.querySelector('[data-cat-count="all"]');
+  if (allCountEl) allCountEl.textContent = `(${totalCount})`;
+
+  categories.forEach((cat) => {
+    const count = cat.count || 0;
+    const sidebarCountEl = document.querySelector(`[data-cat-count="${cat.slug}"]`);
+    if (sidebarCountEl) sidebarCountEl.textContent = `(${count})`;
+
+    const tileCountEl = document.querySelector(`[data-tile-count="${cat.slug}"]`);
+    if (tileCountEl) tileCountEl.textContent = `${count} sản phẩm`;
+  });
 }
 
 async function fetchProducts(options = {}) {
@@ -435,12 +462,22 @@ async function fetchProducts(options = {}) {
     .fill(0)
     .map(
       () => `
-      <div class="bg-white rounded-2xl border border-slate-200/60 p-5 animate-pulse space-y-4">
-        <div class="w-full aspect-[4/3] bg-slate-100 rounded-xl"></div>
-        <div class="h-4 bg-slate-100 rounded w-1/3"></div>
-        <div class="h-5 bg-slate-100 rounded w-3/4"></div>
-        <div class="h-4 bg-slate-100 rounded w-full"></div>
-        <div class="h-10 bg-slate-100 rounded-xl"></div>
+      <div class="bg-white rounded-xl border border-[#E2E8F0] p-3.5 flex flex-col h-full animate-pulse">
+        <div class="w-full aspect-[4/3] max-h-[180px] bg-[#F8FAFC] border border-slate-100 rounded-lg mb-2.5"></div>
+        <div class="flex-1 space-y-2 pb-2.5">
+          <div class="h-3.5 bg-slate-100 rounded w-1/3"></div>
+          <div class="h-5 bg-slate-100 rounded w-3/4"></div>
+          <div class="h-3.5 bg-slate-100 rounded w-full"></div>
+          <div class="flex items-center gap-1 pt-1 overflow-hidden">
+            <div class="h-5 bg-slate-100 rounded w-16 shrink-0"></div>
+            <div class="h-5 bg-slate-100 rounded w-16 shrink-0"></div>
+            <div class="h-5 bg-slate-100 rounded w-14 shrink-0"></div>
+          </div>
+        </div>
+        <div class="mt-auto pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+          <div class="h-7 bg-slate-100 rounded w-24"></div>
+          <div class="h-9 bg-slate-100 rounded-lg w-28"></div>
+        </div>
       </div>
     `,
     )
@@ -497,54 +534,52 @@ async function fetchProducts(options = {}) {
 
   grid.innerHTML = products
     .map((prod) => {
-      const imgSrc = PRODUCT_IMAGES[prod.sku] || prod.image_url || 'https://placehold.co/400x300';
+      const imgSrc = PRODUCT_IMAGES[prod.sku] || prod.image_url || '/assets/product-placeholder.svg';
       const formattedPrice = new Intl.NumberFormat('vi-VN').format(prod.price) + ' ₫';
-      const specs = Array.isArray(prod.specs) ? prod.specs : [];
+      const specs = Array.isArray(prod.specs) ? prod.specs.slice(0, 3) : [];
 
       return `
       <article
-        class="product-item group bg-white rounded-2xl border border-slate-200/70 p-5 flex flex-col justify-between hover:shadow-xl hover:border-slate-300 transition-all duration-300"
+        class="product-item group bg-white rounded-xl border border-[#E2E8F0] p-3.5 flex flex-col h-full hover:-translate-y-0.5 hover:shadow-md hover:border-emerald-300 transition-all duration-200"
         data-id="${prod.id}"
         data-cat="${prod.category_slug}">
-        <div>
-          <!-- Thumbnail Container -->
-          <div class="relative w-full aspect-[4/3] rounded-xl overflow-hidden bg-slate-50 mb-5 flex items-center justify-center">
-            <img alt="${prod.name}"
-              class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
-              src="${imgSrc}" onerror="this.onerror=null;this.src='/assets/product-placeholder.svg'">
-            <div class="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md border border-slate-200/50 text-[11px] font-medium text-slate-700 shadow-2xs">
-              <span class="w-1.5 h-1.5 rounded-full ${prod.stock > 0 ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
-              <span>${prod.stock > 0 ? `Sẵn hàng (${prod.stock})` : 'Tạm hết'}</span>
-            </div>
-            <div class="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-white/80 font-mono text-[10px] text-slate-500 font-semibold border border-slate-200/40">
-              ${prod.sku}
-            </div>
+        <!-- Thumbnail Container -->
+        <div class="relative w-full aspect-[4/3] max-h-[180px] rounded-lg overflow-hidden bg-[#F8FAFC] border border-slate-100 mb-2.5 flex items-center justify-center shrink-0">
+          <img alt="${prod.name}"
+            class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
+            src="${imgSrc}" onerror="this.onerror=null;this.src='/assets/product-placeholder.svg'">
+          <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/95 backdrop-blur-sm border border-slate-200/80 text-[11px] font-medium text-slate-700 shadow-sm tabular-nums">
+            <span class="w-1.5 h-1.5 rounded-full ${prod.stock > 0 ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
+            <span>${prod.stock > 0 ? `Sẵn hàng (${prod.stock})` : 'Tạm hết'}</span>
           </div>
-          <!-- Product Details -->
-          <div class="space-y-2">
-            <span class="text-[12px] font-medium text-slate-500 block">${prod.brand}</span>
-            <h3 class="text-[17px] font-semibold text-slate-900 group-hover:text-brand-600 transition-colors leading-snug">
-              ${prod.name}
-            </h3>
-            <p class="text-[13px] text-slate-600 line-clamp-2 leading-relaxed">
-              ${prod.description}
-            </p>
-            <!-- Technical Specs Tags -->
-            <div class="flex flex-wrap gap-1.5 pt-1.5">
-              ${specs.map((s) => `<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[11px]">${s}</span>`).join('')}
-            </div>
+          <div class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-white/90 backdrop-blur-sm font-mono text-[10px] text-slate-600 font-semibold border border-slate-200/80 tabular-nums">
+            ${prod.sku}
+          </div>
+        </div>
+        <!-- Product Details -->
+        <div class="flex flex-col flex-1 pb-2.5">
+          <span class="text-[11px] font-medium text-slate-500 leading-4 block truncate">${prod.brand}</span>
+          <h3 class="text-[15px] font-semibold text-slate-900 group-hover:text-[#059669] transition-colors leading-snug line-clamp-2 min-h-[2.5rem] mt-0.5">
+            ${prod.name}
+          </h3>
+          <p class="text-[12px] text-slate-600 line-clamp-2 min-h-[2.1rem] leading-[1.4] mt-1">
+            ${prod.description}
+          </p>
+          <!-- Technical Specs Tags (Strict 1-line row, max 3 specs) -->
+          <div class="flex items-center gap-1 overflow-hidden whitespace-nowrap pt-2">
+            ${specs.map((s) => `<span class="shrink-0 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10.5px] leading-4">${s}</span>`).join('')}
           </div>
         </div>
         <!-- Card Footer -->
-        <div class="pt-5 mt-5 border-t border-slate-100 flex items-center justify-between gap-3">
-          <div>
-            <span class="block text-[11px] text-slate-500 uppercase font-medium">Giá bán lẻ</span>
-            <span class="text-[18px] font-bold text-slate-900">${formattedPrice}</span>
+        <div class="mt-auto pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <span class="block text-[10px] text-slate-500 uppercase tracking-wider font-medium leading-3">Giá bán lẻ</span>
+            <span class="block text-[16px] font-bold text-slate-900 tabular-nums leading-tight mt-0.5">${formattedPrice}</span>
           </div>
           <button
-            class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-95 text-white text-[13px] font-semibold transition-all shadow-2xs"
+            class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-[#10B981] active:scale-95 text-white text-[12.5px] font-semibold transition-all shadow-sm shrink-0 whitespace-nowrap cursor-pointer"
             onclick="handleAddToCart(${prod.id}, '${prod.name.replace(/'/g, "\\'")}', ${prod.price})">
-            <span class="material-symbols-outlined text-[17px]">add_shopping_cart</span>
+            <span class="material-symbols-outlined text-[16px]">add_shopping_cart</span>
             <span>Thêm giỏ</span>
           </button>
         </div>
@@ -556,14 +591,47 @@ async function fetchProducts(options = {}) {
 
 function filterItems(category, btnElement) {
   appState.currentCategory = category;
+
+  // 1. Sync Filter Pills (.category-pill)
   document.querySelectorAll('.category-pill').forEach((btn) => {
-    btn.classList.remove('bg-slate-900', 'text-white', 'shadow-xs', 'active-pill');
-    btn.classList.add('bg-slate-100', 'text-slate-600');
+    btn.classList.remove('bg-slate-900', 'text-white', 'shadow-sm', 'active-pill');
+    btn.classList.add('bg-slate-100', 'text-slate-600', 'hover:text-slate-900', 'hover:bg-slate-200/80');
   });
-  if (btnElement) {
-    btnElement.classList.remove('bg-slate-100', 'text-slate-600');
-    btnElement.classList.add('bg-slate-900', 'text-white', 'shadow-xs', 'active-pill');
+  const targetPill = btnElement || document.querySelector(`.category-pill[data-cat="${category}"]`);
+  if (targetPill) {
+    targetPill.classList.remove('bg-slate-100', 'text-slate-600', 'hover:text-slate-900', 'hover:bg-slate-200/80');
+    targetPill.classList.add('bg-slate-900', 'text-white', 'shadow-sm', 'active-pill');
   }
+
+  // 2. Sync Header Tier-1 Nav Links (.nav-cat-link)
+  document.querySelectorAll('.nav-cat-link').forEach((link) => {
+    const isMatch = link.getAttribute('data-nav-cat') === category;
+    link.classList.toggle('text-slate-900', isMatch);
+    link.classList.toggle('font-semibold', isMatch);
+    link.classList.toggle('after:opacity-100', isMatch);
+    link.classList.toggle('text-slate-600', !isMatch);
+    link.classList.toggle('hover:text-slate-900', !isMatch);
+    link.classList.toggle('after:opacity-0', !isMatch);
+  });
+
+  // 3. Sync Header Tier-2 Category Select (#category-select)
+  const catSelect = document.getElementById('category-select');
+  if (catSelect && catSelect.value !== category) {
+    catSelect.value = category;
+  }
+
+  // 4. Sync Bento Hero Left Sidebar (.sidebar-cat-link)
+  document.querySelectorAll('.sidebar-cat-link').forEach((btn) => {
+    const isMatch = btn.getAttribute('data-cat') === category;
+    btn.classList.toggle('bg-emerald-50', isMatch);
+    btn.classList.toggle('text-emerald-700', isMatch);
+    btn.classList.toggle('font-semibold', isMatch);
+    btn.classList.toggle('text-slate-600', !isMatch);
+    btn.classList.toggle('font-medium', !isMatch);
+    btn.classList.toggle('hover:bg-slate-50', !isMatch);
+    btn.classList.toggle('hover:text-slate-900', !isMatch);
+  });
+
   fetchProducts();
 }
 
@@ -700,22 +768,22 @@ function renderCartModal() {
       const formattedSubtotal = new Intl.NumberFormat('vi-VN').format(item.subtotal) + ' ₫';
 
       return `
-      <div class="flex items-center justify-between gap-3 p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
-        <div class="w-14 h-14 rounded-xl overflow-hidden bg-white border border-slate-200/60 shrink-0">
+      <div class="flex items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-[#e2e8f0]">
+        <div class="w-14 h-14 rounded-lg overflow-hidden bg-white border border-slate-200/70 shrink-0">
           <img src="${imgSrc}" onerror="this.onerror=null;this.src='/assets/product-placeholder.svg'" alt="${item.name}" class="w-full h-full object-cover">
         </div>
         <div class="flex-1 min-w-0">
           <h4 class="text-[13px] font-semibold text-slate-900 truncate">${item.name}</h4>
-          <span class="text-[11px] font-mono text-slate-500">${item.sku}</span>
-          <div class="text-[13px] font-bold text-slate-900 mt-0.5">${formattedSubtotal}</div>
+          <span class="text-[11px] font-mono text-slate-500 tabular-nums">${item.sku}</span>
+          <div class="text-[13px] font-bold text-slate-900 mt-0.5 tabular-nums">${formattedSubtotal}</div>
         </div>
-        <div class="flex items-center gap-2">
-          <button class="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-sm"
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button class="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-sm cursor-pointer"
             onclick="updateCartItemQuantity(${item.id}, ${item.quantity - 1})">-</button>
-          <span class="font-mono text-xs font-semibold px-1">${item.quantity}</span>
-          <button class="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-sm"
+          <span class="font-mono text-xs font-semibold w-5 text-center tabular-nums">${item.quantity}</span>
+          <button class="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center font-bold text-sm cursor-pointer"
             onclick="updateCartItemQuantity(${item.id}, ${item.quantity + 1})">+</button>
-          <button class="w-7 h-7 rounded-lg text-rose-500 hover:bg-rose-50 flex items-center justify-center ml-1"
+          <button class="w-7 h-7 rounded-lg text-rose-500 hover:bg-rose-50 flex items-center justify-center ml-0.5 cursor-pointer"
             onclick="removeCartItem(${item.id})">
             <span class="material-symbols-outlined text-[17px]">delete</span>
           </button>
@@ -952,10 +1020,10 @@ function updateHeaderAuthUI() {
     const initial = (user.username || 'U').charAt(0).toUpperCase();
 
     authBtn.innerHTML = `
-      <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-      <span class="font-semibold text-slate-900">${user.fullName || user.username}</span>
-      <span class="px-1.5 py-0.5 rounded-full bg-slate-100 text-[10px] font-mono font-bold text-slate-600 uppercase">${user.role}</span>
-      <span class="material-symbols-outlined text-[16px] text-slate-400">expand_more</span>
+      <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+      <span class="font-semibold max-w-[112px] truncate">${user.fullName || user.username}</span>
+      <span class="px-1.5 py-0.5 rounded-full bg-slate-100 group-hover:bg-slate-800 text-[10px] font-mono font-bold text-slate-600 group-hover:text-slate-200 uppercase shrink-0">${user.role}</span>
+      <span class="material-symbols-outlined text-[16px] text-slate-400 group-hover:text-slate-300 shrink-0">expand_more</span>
     `;
 
     if (nameElem) nameElem.textContent = user.fullName || user.username;
@@ -1077,29 +1145,29 @@ async function openOrdersModal() {
         const itemsHtml = (ord.items || [])
           .map(
             (i) => `
-            <div class="flex items-center justify-between text-[12px] text-slate-600 py-1 border-b border-slate-100 last:border-none">
-              <span class="font-medium truncate max-w-[260px]">${i.product_name} <span class="font-mono text-slate-400">x${i.quantity}</span></span>
-              <span class="font-mono text-slate-900 font-semibold">${new Intl.NumberFormat('vi-VN').format(i.subtotal)} ₫</span>
+            <div class="flex items-center justify-between gap-2 text-[12px] text-slate-600 py-1 border-b border-slate-100 last:border-none">
+              <span class="font-medium truncate">${i.product_name} <span class="font-mono text-slate-400 tabular-nums">x${i.quantity}</span></span>
+              <span class="font-mono text-slate-900 font-semibold tabular-nums shrink-0">${new Intl.NumberFormat('vi-VN').format(i.subtotal)} ₫</span>
             </div>
           `,
           )
           .join('');
 
         return `
-        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="font-mono font-bold text-slate-900 text-[13px]">${ord.order_code}</span>
-              <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono">HOÀN TẤT</span>
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-[#e2e8f0] space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="font-mono font-bold text-slate-900 text-[13px] tabular-nums truncate">${ord.order_code}</span>
+              <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono shrink-0">HOÀN TẤT</span>
             </div>
-            <span class="text-[11px] text-slate-400 font-mono">${formattedDate}</span>
+            <span class="text-[11px] text-slate-400 font-mono tabular-nums shrink-0">${formattedDate}</span>
           </div>
-          <div class="bg-white p-2.5 rounded-xl border border-slate-100">
+          <div class="bg-white p-2.5 rounded-lg border border-slate-100">
             ${itemsHtml}
           </div>
-          <div class="flex items-center justify-between pt-1 text-[13px]">
+          <div class="flex items-center justify-between pt-0.5 text-[13px]">
             <span class="text-slate-500">Tổng thanh toán:</span>
-            <span class="font-bold text-slate-900 text-[15px] font-mono">${formattedTotal}</span>
+            <span class="font-bold text-slate-900 text-[15px] font-mono tabular-nums">${formattedTotal}</span>
           </div>
         </div>
       `;
@@ -1181,9 +1249,28 @@ function renderDefenseStatusUI() {
   const isMasterOn = appState.defense.l3_master;
   if (typeof isMasterOn !== 'boolean') {
     if (badge) badge.textContent = 'L3: CHƯA XÁC NHẬN';
-    if (masterBtn) masterBtn.textContent = 'Chưa kết nối được Target — thử lại';
-    for (const pill of [sqliPill, ratePill, sanitPill, autoBlockPill]) {
-      if (pill) pill.textContent = 'UNKNOWN';
+    if (masterBtn) {
+      masterBtn.className =
+        'w-full h-9 px-3 rounded-lg border flex items-center justify-between transition-colors cursor-pointer bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300';
+      masterBtn.innerHTML = `
+        <span class="flex items-center gap-2 min-w-0">
+          <span class="w-2 h-2 rounded-full bg-slate-500 shrink-0"></span>
+          <span class="font-mono font-semibold text-[11px] tracking-wide truncate">L3 SHIELD · DISCONNECTED</span>
+        </span>
+        <span class="material-symbols-outlined text-[16px] shrink-0 text-slate-400">gpp_maybe</span>
+      `;
+    }
+    const unknownItems = [
+      [sqliPill, 'Anti-SQLi'],
+      [ratePill, 'Rate Limit'],
+      [sanitPill, 'Sanitize'],
+      [autoBlockPill, 'Auto-Block'],
+    ];
+    for (const [pill, label] of unknownItems) {
+      if (!pill) continue;
+      pill.className =
+        'h-7 px-2.5 rounded-md font-mono text-[11px] flex items-center justify-between transition-colors cursor-pointer bg-slate-900/90 text-slate-500 border border-slate-800';
+      pill.innerHTML = `<span class="flex items-center gap-1.5 min-w-0"><span class="w-1.5 h-1.5 rounded-full bg-slate-600 shrink-0"></span><span class="truncate">${label}</span></span><span class="text-[10px] font-semibold tracking-wider text-slate-600">--</span>`;
     }
     return;
   }
@@ -1207,30 +1294,35 @@ function renderDefenseStatusUI() {
   }
 
   if (masterBtn) {
-    masterBtn.innerHTML = `
-      <div class="flex items-center gap-2">
-        <span class="w-2.5 h-2.5 rounded-full ${isMasterOn ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}"></span>
-        <span class="font-semibold text-[13px]">${isMasterOn ? 'KHIÊN L3: ĐANG BẬT (SECURED)' : 'KHIÊN L3: ĐANG TẮT (VULNERABLE)'}</span>
-      </div>
-      <span class="material-symbols-outlined text-[18px]">${isMasterOn ? 'shield' : 'shield_with_heart'}</span>
-    `;
     masterBtn.className = isMasterOn
-      ? 'w-full p-3 rounded-xl border flex items-center justify-between transition-all bg-emerald-950/40 border-emerald-500/50 text-emerald-300 hover:bg-emerald-950/60'
-      : 'w-full p-3 rounded-xl border flex items-center justify-between transition-all bg-rose-950/40 border-rose-500/50 text-rose-300 hover:bg-rose-950/60';
+      ? 'w-full h-9 px-3 rounded-lg border flex items-center justify-between transition-colors cursor-pointer bg-[#0C2620] hover:bg-[#10322A] border-[#065F46] text-emerald-300'
+      : 'w-full h-9 px-3 rounded-lg border flex items-center justify-between transition-colors cursor-pointer bg-[#2A1219] hover:bg-[#351720] border-[#7F1D1D] text-rose-300';
+    masterBtn.innerHTML = `
+      <span class="flex items-center gap-2 min-w-0">
+        <span class="w-2 h-2 rounded-full ${isMasterOn ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'} shrink-0"></span>
+        <span class="font-mono font-semibold text-[11px] tracking-wide truncate">${isMasterOn ? 'L3 SHIELD · PROTECTED' : 'L3 SHIELD · VULNERABLE'}</span>
+      </span>
+      <span class="material-symbols-outlined text-[16px] shrink-0">${isMasterOn ? 'shield' : 'shield_with_heart'}</span>
+    `;
   }
 
   const updateSubPill = (elem, isOn, label, activeTheme = 'emerald') => {
     if (!elem) return;
     const onClasses =
       activeTheme === 'amber'
-        ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
-        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+        ? 'bg-amber-950/50 hover:bg-amber-950/70 text-amber-200 border border-amber-500/40'
+        : 'bg-[#0C2620]/90 hover:bg-[#10322A] text-emerald-300 border border-emerald-500/35';
     const dotClass =
       activeTheme === 'amber' ? 'bg-amber-400' : 'bg-emerald-400';
-    elem.className = `px-2.5 py-1 rounded-lg font-mono text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-      isOn ? onClasses : 'bg-slate-800 text-slate-400 border border-slate-700'
+    const stateTextClass =
+      activeTheme === 'amber' ? 'text-amber-300' : 'text-emerald-300';
+
+    elem.className = `h-7 px-2.5 rounded-md font-mono text-[11px] flex items-center justify-between transition-colors cursor-pointer ${
+      isOn
+        ? onClasses
+        : 'bg-slate-900/90 hover:bg-slate-800/90 text-slate-400 border border-slate-800'
     }`;
-    elem.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isOn ? dotClass : 'bg-slate-500'}"></span> ${label}: ${isOn ? 'ON' : 'OFF'}`;
+    elem.innerHTML = `<span class="flex items-center gap-1.5 min-w-0"><span class="w-1.5 h-1.5 rounded-full ${isOn ? dotClass : 'bg-slate-600'} shrink-0"></span><span class="truncate">${label}</span></span><span class="text-[10px] font-semibold tracking-wider ${isOn ? stateTextClass : 'text-slate-500'}">${isOn ? 'ON' : 'OFF'}</span>`;
   };
 
   updateSubPill(sqliPill, appState.defense.anti_sqli, 'Anti-SQLi');
@@ -1268,18 +1360,18 @@ async function openDocumentsModal() {
     container.innerHTML = docs
       .map(
         (doc) => `
-        <div class="p-3.5 rounded-2xl border bg-slate-50 border-slate-200/80 text-slate-800 flex items-center justify-between gap-3">
-          <div class="flex items-start gap-3">
-            <div class="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+        <div class="p-3.5 rounded-xl border bg-slate-50 border-[#e2e8f0] text-slate-800 flex items-center justify-between gap-3">
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
               <span class="material-symbols-outlined text-[19px]">description</span>
             </div>
-            <div>
-              <h4 class="text-[13px] font-semibold">${escapeText(doc.title)}</h4>
-              <p class="text-[11px] text-slate-500 font-mono mt-0.5">${escapeText(doc.file_name)} • ${escapeText(doc.file_size_kb)} KB</p>
+            <div class="min-w-0">
+              <h4 class="text-[13px] font-semibold truncate">${escapeText(doc.title)}</h4>
+              <p class="text-[11px] text-slate-500 font-mono mt-0.5 tabular-nums truncate">${escapeText(doc.file_name)} • ${escapeText(doc.file_size_kb)} KB</p>
             </div>
           </div>
           <button
-            class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-medium transition-all shadow-2xs flex items-center gap-1 shrink-0 cursor-pointer"
+            class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-medium transition-all shadow-sm flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
             onclick="downloadDocument(${doc.id})">
             <span class="material-symbols-outlined text-[15px]">download</span>
             <span>Tải về</span>
@@ -1353,53 +1445,53 @@ function renderLabScenarioResult({
 
   const themeMap = {
     vulnerable: {
-      container: 'border-rose-500/60 bg-rose-950/35',
-      badge: 'bg-rose-500/25 text-rose-200 border-rose-500/50',
+      container: 'border-rose-500/50 bg-[#2A1219]/75',
+      badge: 'bg-rose-500/20 text-rose-200 border-rose-500/45',
       title: 'text-rose-200',
     },
     blocked: {
-      container: 'border-emerald-500/60 bg-emerald-950/35',
-      badge: 'bg-emerald-500/25 text-emerald-200 border-emerald-500/50',
+      container: 'border-emerald-500/50 bg-[#0C2620]/75',
+      badge: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/45',
       title: 'text-emerald-200',
     },
     banned: {
-      container: 'border-fuchsia-500/70 bg-fuchsia-950/40',
-      badge: 'bg-fuchsia-500/25 text-fuchsia-100 border-fuchsia-400/60',
+      container: 'border-fuchsia-500/60 bg-fuchsia-950/35',
+      badge: 'bg-fuchsia-500/20 text-fuchsia-100 border-fuchsia-400/50',
       title: 'text-fuchsia-100',
     },
     running: {
-      container: 'border-amber-500/50 bg-amber-950/25',
-      badge: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+      container: 'border-amber-500/45 bg-amber-950/25',
+      badge: 'bg-amber-500/15 text-amber-200 border-amber-500/40',
       title: 'text-amber-200',
     },
   };
 
   const theme = themeMap[state] || themeMap.running;
   const metaHtml = meta.length
-    ? `<div class="flex flex-wrap gap-1.5 pt-1">${meta
+    ? `<div class="flex flex-wrap gap-1 pt-0.5">${meta
         .map(
           (item) =>
-            `<span class="px-1.5 py-0.5 rounded bg-black/50 border border-slate-700/80 font-mono text-[10px] text-slate-200">${escapeText(item)}</span>`,
+            `<span class="px-1.5 py-0.5 rounded bg-black/50 border border-slate-700/80 font-mono text-[10px] tabular-nums text-slate-200">${escapeText(item)}</span>`,
         )
         .join('')}</div>`
     : '';
 
   const banDetailsHtml = banInfo
     ? `
-      <div class="mt-2 pt-2 border-t border-fuchsia-500/30 font-mono text-[10px] space-y-1 text-fuchsia-100">
+      <div class="mt-1.5 pt-1.5 border-t border-fuchsia-500/30 font-mono text-[10px] space-y-0.5 text-fuchsia-100">
         <div>Lý do: <span class="text-white">${escapeText(banInfo.reason)}</span></div>
-        <div class="text-amber-300" data-ban-expiry="${escapeText(banInfo.expiresAt || '')}">Hết hạn: ${escapeText(formatBanExpiryText(banInfo.expiresAt))}</div>
+        <div class="text-amber-300 tabular-nums" data-ban-expiry="${escapeText(banInfo.expiresAt || '')}">Hết hạn: ${escapeText(formatBanExpiryText(banInfo.expiresAt))}</div>
       </div>
     `
     : '';
 
-  box.className = `rounded-xl border p-3.5 space-y-1.5 transition-all ${theme.container}`;
+  box.className = `rounded-xl border p-2.5 space-y-1.5 transition-all ${theme.container}`;
   box.innerHTML = `
-    <div class="flex items-center justify-between gap-2">
-      <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">${escapeText(scenario)}</span>
-      <span class="px-2 py-0.5 rounded border font-mono text-[9px] font-bold ${theme.badge}">${escapeText(badge)}</span>
+    <div class="flex flex-wrap items-center justify-between gap-1.5">
+      <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400 leading-tight">${escapeText(scenario)}</span>
+      <span class="px-1.5 py-0.5 rounded border font-mono text-[9px] font-bold leading-tight max-w-full ${theme.badge}">${escapeText(badge)}</span>
     </div>
-    <p class="text-[12px] font-medium leading-relaxed ${theme.title}">${escapeText(summary)}</p>
+    <p class="text-[11px] font-medium leading-snug ${theme.title}">${escapeText(summary)}</p>
     ${metaHtml}
     ${banDetailsHtml}
   `;
@@ -1544,7 +1636,7 @@ async function runHeavyDosScenario() {
   if (dosBtn) {
     dosBtn.disabled = true;
     dosBtn.innerHTML =
-      '<span class="material-symbols-outlined text-[15px] animate-spin">progress_activity</span><span>Đang bắn 15 req Burst...</span>';
+      '<span class="material-symbols-outlined text-[15px] animate-spin">progress_activity</span><span>Đang chạy Burst...</span>';
   }
 
   appState.dosRun = {
@@ -1606,7 +1698,7 @@ async function runHeavyDosScenario() {
   if (dosBtn) {
     dosBtn.disabled = false;
     dosBtn.innerHTML =
-      '<span class="material-symbols-outlined text-[15px]">speed</span><span>Bắn 15 req Burst CPU DoS</span>';
+      '<span class="material-symbols-outlined text-[15px]">speed</span><span>Burst DoS (15 req)</span>';
   }
 
   const avgMs = d.latencies.length
@@ -1711,17 +1803,21 @@ async function checkSystemHealthAndPing() {
     appState.serverStatus.rttMs = Date.now() - t0;
 
     if (nodeStatusElem) {
-      nodeStatusElem.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Online`;
-      nodeStatusElem.className = 'text-emerald-400 flex items-center gap-1';
+      nodeStatusElem.innerHTML =
+        '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>ONLINE';
+      nodeStatusElem.className =
+        'inline-flex items-center gap-1.5 text-emerald-400 font-semibold shrink-0';
     }
-    if (rttElem) rttElem.textContent = `RTT: ${appState.serverStatus.rttMs}ms`;
+    if (rttElem) rttElem.textContent = `RTT ${appState.serverStatus.rttMs}ms`;
   } else {
     appState.serverStatus.online = false;
     if (nodeStatusElem) {
-      nodeStatusElem.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span> Offline`;
-      nodeStatusElem.className = 'text-rose-400 flex items-center gap-1';
+      nodeStatusElem.innerHTML =
+        '<span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span>OFFLINE';
+      nodeStatusElem.className =
+        'inline-flex items-center gap-1.5 text-rose-400 font-semibold shrink-0';
     }
-    if (rttElem) rttElem.textContent = 'RTT: --';
+    if (rttElem) rttElem.textContent = 'RTT --';
   }
 }
 
@@ -1775,13 +1871,13 @@ function showToast(title, subtitle) {
   tTitle.textContent = title;
   tSub.textContent = subtitle;
 
-  toast.classList.remove('-translate-y-20', 'opacity-0', 'pointer-events-none');
+  toast.classList.remove('translate-y-8', 'opacity-0');
   toast.classList.add('translate-y-0', 'opacity-100');
 
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toast.classList.remove('translate-y-0', 'opacity-100');
-    toast.classList.add('-translate-y-20', 'opacity-0', 'pointer-events-none');
+    toast.classList.add('translate-y-8', 'opacity-0', 'pointer-events-none');
   }, 3200);
 }
 
