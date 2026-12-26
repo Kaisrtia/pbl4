@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   UnauthorizedException,
   Inject,
@@ -25,6 +26,17 @@ export class AuthService {
   ) {}
 
   async login(dto: LoginDto) {
+    if (
+      !dto ||
+      typeof dto.username !== 'string' ||
+      typeof dto.password !== 'string' ||
+      dto.username.length === 0
+    ) {
+      throw new BadRequestException(
+        'Vui lòng cung cấp username và password hợp lệ dạng chuỗi',
+      );
+    }
+
     const isProtected = this.defenseService.isAntiSqliEnabled();
     let users: any[] = [];
 
@@ -58,9 +70,16 @@ export class AuthService {
     }
 
     const user = users[0];
+    const hasSqliMarker = (val: string) =>
+      val.includes("'") ||
+      val.includes('--') ||
+      val.includes('/*') ||
+      /\b(?:or|and)\b\s+(?:['"]?\w*['"]?\s*=\s*['"]?\w*['"]?|\d+\s*[<>!=]+\s*\d+|true\b)/i.test(
+        val,
+      );
     const isSqliExploited =
       !isProtected &&
-      (dto.username.includes("'") || dto.username.includes('--'));
+      (hasSqliMarker(dto.username) || hasSqliMarker(dto.password));
 
     // Tạo JWT token thật ký bằng bí mật và có thời hạn 30 ngày
     const jwtPayload = {

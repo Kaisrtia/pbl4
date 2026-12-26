@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import {
   extractClientIp,
+  extractMixMetadata,
   sendTelemetryPayload,
 } from '../../../common/interceptors/telemetry.interceptor';
 import { envConfig } from '../../../config/env.config';
@@ -26,6 +27,7 @@ export function resolveAttackTagFromRuleId(ruleId: string): string {
 }
 
 const CONTROL_PLANE_PREFIXES = [
+  '/health',
   '/api/defense',
   '/api/system/health',
   '/api/system/reset',
@@ -75,6 +77,7 @@ export class L7IpBlockGuard implements CanActivate {
         ? updated.rule_id
         : 'L7-BRUTE-001';
     const resolvedAttackTag = resolveAttackTagFromRuleId(resolvedRuleId);
+    const mixMeta = extractMixMetadata(req?.headers);
 
     // Đẩy ngay telemetry về God-View vì NestJS Guard chạy trước Interceptor
     sendTelemetryPayload({
@@ -88,6 +91,7 @@ export class L7IpBlockGuard implements CanActivate {
       payload_summary: {
         query: req?.query || {},
         user_agent: req?.headers?.['user-agent'],
+        ...(mixMeta || {}),
         rule_id: resolvedRuleId,
         detected_patterns: [`l7_ip_ban_${updated.mode.toLowerCase()}`],
         offending_payload: `IP ${clientIp} blocked (${updated.reason})`,
@@ -98,6 +102,7 @@ export class L7IpBlockGuard implements CanActivate {
       rule_id: resolvedRuleId,
       metadata: {
         layer: 'L7_APPLICATION',
+        ...(mixMeta || {}),
         l7_ip_ban: true,
         l7_auto_blocked: updated.mode === 'AUTO',
         block_mode: updated.mode,

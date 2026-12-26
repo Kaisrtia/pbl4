@@ -1,3 +1,5 @@
+import { parseHeavyIterations } from '../utils/heavy-params.util';
+
 export type L7RuleCategory =
   | 'SQL_INJECTION'
   | 'COMMAND_INJECTION'
@@ -133,7 +135,7 @@ const SQLI_PATTERNS: Array<{ label: string; regex: RegExp; checkCollapsed?: bool
   {
     label: 'sql_boolean_tautology',
     regex:
-      /(?:\b(?:or|and)\b\s+(?:(['"]?)(\w+)\1\s*=\s*(['"]?)\2\3|true\b|1\b(?=\s*(?:--|#|\/\*|$)))|['"]\s*\b(?:or|and)\b\s+['"]?\w+['"]?\s*=\s*['"]?\w+['"]?)/i,
+      /(?:\b(?:or|and)\b\s+(?:(['"]?)(\w*)\1\s*=\s*(['"]?)\2\3|\d+\s*(?:[<>!]=?|=)\s*\d+|true\b|1\b(?=\s*(?:--|#|\/\*|$)))|['"]\s*\b(?:or|and)\b\s+['"]?\w*['"]?\s*(?:[<>!]=?|=)\s*['"]?\w*['"]?)/i,
     checkCollapsed: true,
   },
   {
@@ -558,14 +560,20 @@ export function evaluateL7Rules(input: L7EvaluationInput): L7EvaluationResult {
 
   // 5. L7-DOS-001: Heavy CPU DoS trên /reports/
   if (endpoint.includes('/reports/')) {
-    const rawIter =
+    const rawIterInput =
       query.iterations !== undefined
-        ? Number(query.iterations)
+        ? query.iterations
         : body.iterations !== undefined
-          ? Number(body.iterations)
-          : NaN;
+          ? body.iterations
+          : undefined;
     const hasIterationsParam =
-      queryStr.includes('iterations') || bodyStr.includes('iterations');
+      rawIterInput !== undefined ||
+      queryStr.includes('iterations') ||
+      bodyStr.includes('iterations');
+    const rawIter =
+      rawIterInput !== undefined
+        ? parseHeavyIterations(rawIterInput, NaN)
+        : NaN;
     const stats = recordWindowEvent(
       dosWindows,
       input.clientIp,
@@ -585,20 +593,26 @@ export function evaluateL7Rules(input: L7EvaluationInput): L7EvaluationResult {
     if (statusCode === 429) {
       dosPatterns.push('http_429_rate_limited');
     }
+    if (statusCode === 503 && errorShield === 'L3_HEAVY_LOAD_SHED') {
+      dosPatterns.push('heavy_load_shed_503');
+    }
 
     if (dosPatterns.length > 0) {
       const def = findRuleDef('L7-DOS-001');
+      const isLoadShed =
+        statusCode === 503 && errorShield === 'L3_HEAVY_LOAD_SHED';
       return {
         is_suspicious: true,
         attack_tag: 'HEAVY_DOS',
-        defense_action: statusCode === 429 ? 'rate_limited' : 'allowed',
+        defense_action:
+          statusCode === 429 || isLoadShed ? 'rate_limited' : 'allowed',
         rule_match: {
           rule_id: def.rule_id,
           rule_name: def.rule_name,
           layer: def.layer,
           category: def.category,
           severity:
-            statusCode === 429 || stats.count >= DOS_BURST_THRESHOLD
+            statusCode === 429 || isLoadShed || stats.count >= DOS_BURST_THRESHOLD
               ? 'CRITICAL'
               : 'HIGH',
           client_ip: input.clientIp,

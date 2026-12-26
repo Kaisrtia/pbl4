@@ -643,4 +643,105 @@ describe('Target System E2E: Defense Engine & Lab Scenarios', () => {
     expect(cartHttp.status).toBe(200);
     expect(cartBody.data.total_items).toBe(2);
   });
+
+  it('28. EC-03 & EC-04: rejects malformed non-string login payload with 400 and detects password-field SQLi tautology', async () => {
+    defenseService.setFlags({
+      l3_master: false,
+      anti_sqli: false,
+      rate_limit: false,
+      input_sanitization: false,
+      auto_block: false,
+    });
+
+    // Malformed DTO must return 400 Bad Request, never 500 TypeError
+    await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ username: null, password: 123 })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({})
+      .expect(400);
+
+    // Password-field SQLi empty-string tautology bypass when L3 OFF must set sqli_bypassed=true & X-L7-Rule-Id
+    const resOff = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ username: 'admin', password: "' OR ''='" })
+      .expect(200);
+    expect(resOff.body.sqli_bypassed).toBe(true);
+    expect(resOff.headers['x-l7-rule-id']).toBe('L7-SQLI-001');
+
+    // Same payload blocked with 401 when Anti-SQLi L3 is ON
+    defenseService.setFlags({ l3_master: true, anti_sqli: true });
+    const resOn = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ username: 'admin', password: "' OR ''='" })
+      .expect(401);
+    expect(resOn.headers['x-l7-rule-id']).toBe('L7-SQLI-001');
+  });
+
+  it('29. EC-01: normalizes malformed Heavy CPU DoS query params (NaN/trailing junk) without NaN response', async () => {
+    defenseService.setFlags({
+      l3_master: false,
+      anti_sqli: false,
+      rate_limit: false,
+      input_sanitization: false,
+      auto_block: false,
+    });
+
+    const resNan = await request(app.getHttpServer())
+      .get('/api/reports/analytics?iterations=not_a_number&delay_ms=bad')
+      .expect(200);
+    expect(resNan.body.status).toBe('completed');
+    expect(resNan.body.requested_iterations).toBe(100000);
+
+    const resJunk = await request(app.getHttpServer())
+      .get('/api/reports/analytics?iterations=2000000abc')
+      .expect(200);
+    expect(resJunk.body.status).toBe('completed');
+    expect(resJunk.body.requested_iterations).toBe(100000);
+  });
+
+  it('30. L7 Concurrent Mix resilience: simultaneous SQLi + Heavy DoS under L3 ON preserves health & defense control plane', async () => {
+    await request(app.getHttpServer()).post('/api/system/reset').send({}).expect(200);
+    defenseService.setFlags({
+      l3_master: true,
+      anti_sqli: true,
+      rate_limit: true,
+      input_sanitization: true,
+      auto_block: false,
+    });
+
+    const mixIp = '10.66.16.200';
+    const sqliWave = Array.from({ length: 6 }, () =>
+      request(app.getHttpServer())
+        .post('/api/auth/login')
+        .set('X-Forwarded-For', mixIp)
+        .set('X-PBL4-Campaign-Id', 'e2e-concurrent-mix')
+        .set('X-PBL4-Mix-Mode', 'concurrent')
+        .send({ username: "admin' --", password: 'x' }),
+    );
+    const dosWave = Array.from({ length: 6 }, () =>
+      request(app.getHttpServer())
+        .get('/api/reports/analytics?iterations=60000')
+        .set('X-Forwarded-For', mixIp)
+        .set('X-PBL4-Campaign-Id', 'e2e-concurrent-mix')
+        .set('X-PBL4-Mix-Mode', 'concurrent'),
+    );
+    const healthProbe = request(app.getHttpServer())
+      .get('/api/system/health')
+      .set('X-Forwarded-For', mixIp);
+
+    const [sqliResults, dosResults, healthRes] = await Promise.all([
+      Promise.all(sqliWave),
+      Promise.all(dosWave),
+      healthProbe,
+    ]);
+
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.body.status).toBe('online');
+    expect(sqliResults.every((r) => r.status === 401 || r.status === 429)).toBe(true);
+    expect(dosResults.some((r) => r.status === 429)).toBe(true);
+  });
 });

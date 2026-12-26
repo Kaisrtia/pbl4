@@ -1,13 +1,32 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import crypto from 'crypto';
+import {
+  DEFAULT_HEAVY_DELAY_MS,
+  DEFAULT_HEAVY_ITERATIONS,
+  parseHeavyDelayMs,
+  parseHeavyIterations,
+} from '../../common/utils/heavy-params.util';
 
 const SHA256_YIELD_CHUNK_SIZE = 2500;
+const DEFAULT_MAX_CONCURRENT_HEAVY_JOBS = 16;
 
 @Injectable()
 export class ReportsService {
   private readonly logger = new Logger(ReportsService.name);
   private resetGeneration = 0;
   private activeJobs = 0;
+
+  getMaxConcurrentJobs(): number {
+    const envCap = Number(process.env.MAX_CONCURRENT_HEAVY_JOBS);
+    if (Number.isInteger(envCap) && envCap >= 1 && envCap <= 64) {
+      return envCap;
+    }
+    return DEFAULT_MAX_CONCURRENT_HEAVY_JOBS;
+  }
 
   /**
    * Hủy các tác vụ băm CPU đang chạy dở khi God-View hoặc Admin gọi Reset Lab 1-chạm
@@ -29,11 +48,34 @@ export class ReportsService {
   }
 
   async generateHeavyAnalytics(
-    iterations: number = 100000,
-    delayMs: number = 0,
+    iterations: number = DEFAULT_HEAVY_ITERATIONS,
+    delayMs: number = DEFAULT_HEAVY_DELAY_MS,
   ) {
     const startTime = Date.now();
-    const safeIterations = Math.min(Math.max(iterations, 1000), 2000000);
+    const safeIterations = parseHeavyIterations(
+      iterations,
+      DEFAULT_HEAVY_ITERATIONS,
+    );
+    const safeDelay = parseHeavyDelayMs(delayMs, DEFAULT_HEAVY_DELAY_MS);
+    const maxConcurrent = this.getMaxConcurrentJobs();
+
+    // Bảo vệ event-loop control-plane (/health, /defense/*, /system/reset) khi Concurrent Mix đánh bão DoS
+    if (this.activeJobs >= maxConcurrent) {
+      this.logger.warn(
+        `[REPORTS] Load shedding triggered: activeJobs=${this.activeJobs}/${maxConcurrent}`,
+      );
+      throw new ServiceUnavailableException({
+        statusCode: 503,
+        error: 'Service Unavailable',
+        message:
+          'Target Server Heavy Load Protection: Quá nhiều tác vụ CPU đồng thời, tạm từ chối để bảo vệ control-plane!',
+        shield: 'L3_HEAVY_LOAD_SHED',
+        active_jobs: this.activeJobs,
+        max_concurrent_jobs: maxConcurrent,
+        retry_after_ms: 500,
+      });
+    }
+
     const jobGeneration = this.resetGeneration;
 
     this.activeJobs += 1;
@@ -71,8 +113,7 @@ export class ReportsService {
       }
 
       // 2. Độ trễ nhân tạo nếu có yêu cầu và chưa bị hủy bởi Reset Lab
-      if (!abortedByReset && delayMs > 0) {
-        const safeDelay = Math.min(delayMs, 5000);
+      if (!abortedByReset && safeDelay > 0) {
         await new Promise((resolve) => setTimeout(resolve, safeDelay));
         if (this.resetGeneration !== jobGeneration) {
           abortedByReset = true;

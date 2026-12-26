@@ -212,6 +212,9 @@ export class IpBlocklistService {
     nowMs = Date.now(),
   ): RecordViolationResult {
     const normIp = this.normalizeIp(ip);
+    // Dọn các lệnh ban đã hết hạn & lịch sử vi phạm cũ TRƯỚC khi ghi nhận vi phạm mới (EC-05)
+    this.pruneExpired(nowMs);
+
     const threshold = envConfig.autoBlock.violationThreshold;
     const scoreThreshold = this.getScoreThreshold();
     const windowMs = envConfig.autoBlock.windowMs;
@@ -225,7 +228,7 @@ export class IpBlocklistService {
 
     const violationCount = active.length;
     const riskScore = this.computeDecayedRiskScore(active, nowMs);
-    const existing = this.isBlocked(normIp, nowMs);
+    const existing = this.blockedIps.get(normIp) || null;
 
     if (autoBlockEnabled && !existing && riskScore >= scoreThreshold) {
       const entry = this.blockIp(normIp, {
