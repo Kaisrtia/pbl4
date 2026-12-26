@@ -97,6 +97,15 @@ const state = {
   rttLatency: null,
   rttInterval: null,
   warningTimer: null,
+  warningFlushTimer: null,
+  warningCount: 0,
+  warningLastRenderAt: 0,
+  warningLastTag: '',
+  warningLastLog: null,
+  hackerAlertTimer: null,
+  serverAlertTimer: null,
+  activeInspectorCard: 'syn-rst-card',
+  activeRightTab: 'shield',
   blocklistFeedbackTimer: null,
   synPeak: 0,
   synPpsPeak: 0,
@@ -512,6 +521,22 @@ function initSocket() {
       clearTimeout(state.warningTimer);
       state.warningTimer = null;
     }
+    if (state.warningFlushTimer) {
+      clearTimeout(state.warningFlushTimer);
+      state.warningFlushTimer = null;
+    }
+    state.warningCount = 0;
+    state.warningLastRenderAt = 0;
+    state.warningLastTag = '';
+    state.warningLastLog = null;
+    if (state.hackerAlertTimer) {
+      clearTimeout(state.hackerAlertTimer);
+      state.hackerAlertTimer = null;
+    }
+    if (state.serverAlertTimer) {
+      clearTimeout(state.serverAlertTimer);
+      state.serverAlertTimer = null;
+    }
     if (state.correlation.feedbackTimer) {
       clearTimeout(state.correlation.feedbackTimer);
       state.correlation.feedbackTimer = null;
@@ -702,6 +727,7 @@ function flushPerfFrame() {
   }
 
   let latestAttackLog = null;
+  let batchAttackCount = 0;
   let particleBudgetRemaining = MAX_PARTICLE_SPAWNS_PER_FRAME;
   const rowsToAppend = [];
 
@@ -729,6 +755,7 @@ function flushPerfFrame() {
       const isAttack = Boolean(log.is_suspicious || (log.attack_tag && log.attack_tag !== 'NORMAL'));
       if (isAttack) {
         latestAttackLog = log;
+        batchAttackCount += 1;
       }
     }
   }
@@ -763,6 +790,7 @@ function flushPerfFrame() {
         state.logs.push(mappedLog);
         rowsToAppend.push(mappedLog);
         latestAttackLog = mappedLog;
+        batchAttackCount += 1;
       }
 
       const p = (event && event.payload) || {};
@@ -810,7 +838,7 @@ function flushPerfFrame() {
     appendTableRowBatch(rowsToAppend);
   }
   if (latestAttackLog) {
-    triggerWarningBanner(latestAttackLog);
+    triggerWarningBanner(latestAttackLog, batchAttackCount);
   }
 }
 
@@ -842,17 +870,56 @@ function updateBufferCount() {
   document.getElementById('table-record-count').textContent = `${state.logs.length} entries`;
 }
 
-function triggerWarningBanner(log) {
+function triggerWarningBanner(log, increment = 1) {
   const banner = document.getElementById('warning-banner');
   const details = document.getElementById('warning-details');
+  if (!banner || !details) return;
 
+  const renderWarningText = (targetLog) => {
+    const targetTag = (targetLog && targetLog.attack_tag) || 'SUSPICIOUS_ACTIVITY';
+    const countSuffix = state.warningCount > 1 ? ` (×${state.warningCount})` : '';
+    const ep = truncate(String((targetLog && targetLog.endpoint) || ''), 28);
+    details.textContent = `[${targetTag}] ${targetLog.client_ip} -> ${ep} [${targetLog.status_code}]${countSuffix}`;
+    state.warningLastRenderAt = Date.now();
+    state.warningLastTag = targetTag;
+  };
+
+  const now = Date.now();
   const tag = log.attack_tag || 'SUSPICIOUS_ACTIVITY';
-  details.textContent = `${tag} DETECTED FROM ${log.client_ip} -> ${log.endpoint} [Status: ${log.status_code}]`;
+  const wasHidden = banner.classList.contains('hidden');
+  const inc = Math.max(1, Number(increment) || 1);
+  state.warningCount = wasHidden ? inc : (state.warningCount || 0) + inc;
+  state.warningLastLog = log;
+
+  const elapsed = now - state.warningLastRenderAt;
+  if (wasHidden || tag !== state.warningLastTag || elapsed >= 600) {
+    if (state.warningFlushTimer) {
+      clearTimeout(state.warningFlushTimer);
+      state.warningFlushTimer = null;
+    }
+    renderWarningText(log);
+  } else if (!state.warningFlushTimer) {
+    state.warningFlushTimer = setTimeout(() => {
+      state.warningFlushTimer = null;
+      if (!banner.classList.contains('hidden') && state.warningLastLog) {
+        renderWarningText(state.warningLastLog);
+      }
+    }, Math.max(80, 600 - elapsed));
+  }
+
   banner.classList.remove('hidden');
 
   if (state.warningTimer) clearTimeout(state.warningTimer);
   state.warningTimer = setTimeout(() => {
     banner.classList.add('hidden');
+    if (state.warningFlushTimer) {
+      clearTimeout(state.warningFlushTimer);
+      state.warningFlushTimer = null;
+    }
+    state.warningCount = 0;
+    state.warningLastTag = '';
+    state.warningLastLog = null;
+    state.warningTimer = null;
   }, 6000);
 }
 
@@ -1163,11 +1230,7 @@ function renderMitmSnifferWindow(packets, mitmActive) {
   }
 
   if (list.length === 0) {
-    listEl.innerHTML = `
-      <div class="sniffer-empty">
-        Chưa có gói tin bị bắt lén. Khi <strong>ARP Spoofing (MitM)</strong> kích hoạt, luồng đăng nhập của Client đi vòng qua Hacker sẽ bị bóc tách mật khẩu tại đây.
-      </div>
-    `;
+    listEl.innerHTML = '<div class="sniffer-empty">Standby · Waiting for ARP MitM</div>';
     return;
   }
 
@@ -1233,10 +1296,8 @@ function renderSynBarChart(history, currentVal) {
   if (peakEl) peakEl.textContent = usePpsMode ? `${peakVal}/s` : String(peakVal);
 
   if (hintEl) {
-    const droppedSummary = droppedTotal > 0 ? ` · Đã chặn: <code>${droppedTotal} SYN</code>` : '';
-    hintEl.innerHTML = usePpsMode
-      ? `Biểu đồ: <code>PCAP SYN/s</code> (đo thật từng giây)${droppedSummary} · Ngưỡng: <code>&gt;= 20 SYN/5s</code>`
-      : `Biểu đồ: <code>SYN_RECV</code> (<code>/proc/net/tcp</code>)${droppedSummary} · Ngưỡng: <code>&gt;= 20</code>`;
+    const droppedSummary = droppedTotal > 0 ? ` · Dropped: <code>${droppedTotal}</code>` : '';
+    hintEl.innerHTML = `<code>SYN/s</code> (PCAP) · <code>SYN_RECV</code> (Host)${droppedSummary}`;
   }
 
   if (latest >= criticalThreshold) {
@@ -1516,11 +1577,7 @@ function renderL7AlertsTable(alerts, counters) {
   }
 
   if (list.length === 0) {
-    listEl.innerHTML = `
-      <div class="sniffer-empty">
-        Chưa phát hiện cảnh báo Tầng Ứng dụng (L7). Khi có đòn tấn công <strong>SQL Injection (Chính)</strong> hoặc <strong>Heavy CPU DoS [BACKUP]</strong>, chi tiết payload &amp; trạng thái chặn sẽ hiển thị tại đây.
-      </div>
-    `;
+    listEl.innerHTML = '<div class="sniffer-empty">Standby · Waiting for L7 SQLi / DoS</div>';
     return;
   }
 
@@ -1559,10 +1616,44 @@ let floatingLabels = [];
 
 // Bán kính va chạm của 3 Lớp Khiên Chắn đồng tâm quanh Target Server (Task W5-T1)
 const SHIELD_RADII = {
-  L1_NETWORK: 152, // Vòng ngoài cùng (Cyan): Static ARP + iptables SYN Filter
-  L2_OS: 126,      // Vòng giữa (Amber/Yellow): tcp_syncookies=1 + ulimit/cgroups + nologin
-  L3_APP: 98,      // Vòng trong cùng (Green): Prepared SQL + Token Bucket + Input Sanitizer
+  L1_NETWORK: 148, // Vòng ngoài cùng (Emerald #10B981): Static ARP + iptables SYN Filter
+  L2_OS: 115,      // Vòng giữa (Amber #D97706): tcp_syncookies=1 + ulimit/cgroups + nologin
+  L3_APP: 84,      // Vòng trong cùng (Cobalt #0B3AA8): Prepared SQL + Token Bucket + Input Sanitizer
 };
+
+function getIsoShieldMetrics(h) {
+  const safeH = h || canvasLogicalH || 360;
+  const scale = Math.min(1, Math.max(0.72, (safeH * 0.41) / 84));
+  return {
+    L1: {
+      rx: Math.round(SHIELD_RADII.L1_NETWORK * scale),
+      ry: Math.round(78 * scale),
+      color: '#10B981',
+      fill: 'rgba(16, 185, 129, 0.075)',
+      offStroke: 'rgba(16, 185, 129, 0.22)',
+      pillAngle: Math.PI * 1.18,
+      tag: 'L1',
+    },
+    L2: {
+      rx: Math.round(SHIELD_RADII.L2_OS * scale),
+      ry: Math.round(61 * scale),
+      color: '#D97706',
+      fill: 'rgba(217, 119, 6, 0.08)',
+      offStroke: 'rgba(217, 119, 6, 0.22)',
+      pillAngle: Math.PI * 1.02,
+      tag: 'L2',
+    },
+    L3: {
+      rx: Math.round(SHIELD_RADII.L3_APP * scale),
+      ry: Math.round(45 * scale),
+      color: '#0B3AA8',
+      fill: 'rgba(11, 58, 168, 0.085)',
+      offStroke: 'rgba(11, 58, 168, 0.22)',
+      pillAngle: Math.PI * 0.85,
+      tag: 'L3',
+    },
+  };
+}
 
 /**
  * Xác định lớp khiên nào sẽ chặn đòn tấn công này (Phễu Phòng thủ 3 Lớp - Task W5-T1)
@@ -1575,8 +1666,8 @@ function resolveBlockingShieldLayer(tag) {
       return {
         layer: 'L1',
         radius: SHIELD_RADII.L1_NETWORK,
-        color: '#1D4ED8',
-        label: '🛡️ BLOCKED [L1: STATIC ARP]',
+        color: '#10B981',
+        label: 'BLOCKED [L1: STATIC ARP]',
       };
     }
     return null;
@@ -1588,16 +1679,16 @@ function resolveBlockingShieldLayer(tag) {
       return {
         layer: 'L1',
         radius: SHIELD_RADII.L1_NETWORK,
-        color: '#1D4ED8',
-        label: '🛡️ DROPPED [L1: IPTABLES SYN LIMIT]',
+        color: '#10B981',
+        label: 'DROPPED [L1: IPTABLES SYN]',
       };
     }
     if (state.defenseL2Active) {
       return {
         layer: 'L2',
         radius: SHIELD_RADII.L2_OS,
-        color: '#1D4ED8',
-        label: '🛡️ MITIGATED [L2: TCP_SYNCOOKIES=1]',
+        color: '#D97706',
+        label: 'MITIGATED [L2: SYNCOOKIES]',
       };
     }
     return null;
@@ -1609,8 +1700,8 @@ function resolveBlockingShieldLayer(tag) {
       return {
         layer: 'L2',
         radius: SHIELD_RADII.L2_OS,
-        color: '#1D4ED8',
-        label: '🛡️ CONTAINED [L2: ULIMIT / CGROUPS]',
+        color: '#D97706',
+        label: 'CONTAINED [L2: ULIMIT]',
       };
     }
     return null;
@@ -1621,16 +1712,14 @@ function resolveBlockingShieldLayer(tag) {
       return {
         layer: 'L2',
         radius: SHIELD_RADII.L2_OS,
-        color: '#1D4ED8',
-        label: '🛡️ BLOCKED [L2: NOLOGIN / SSH POLICY]',
+        color: '#D97706',
+        label: 'BLOCKED [L2: SSH POLICY]',
       };
     }
     return null;
   }
 
-  // 4. OS Command Injection & Reverse Shell:
-  // - Nếu L3 (Input Sanitization) BẬT -> Chặn ở Vòng trong cùng L3 (98px)
-  // - Nếu L3 TẮT nhưng L2 (OS nologin/cgroups) BẬT -> Chặn khi cố mở tiến trình shell tại Vòng giữa L2 (126px)
+  // 4. OS Command Injection & Reverse Shell
   if (tag === 'COMMAND_INJECTION' || tag === 'REVERSE_SHELL') {
     const l3SanitizerOn = Boolean(
       state.defenseL3Active || (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.input_sanitization),
@@ -1639,22 +1728,22 @@ function resolveBlockingShieldLayer(tag) {
       return {
         layer: 'L3',
         radius: SHIELD_RADII.L3_APP,
-        color: '#1D4ED8',
-        label: '🛡️ BLOCKED [L3: INPUT SANITIZER]',
+        color: '#0B3AA8',
+        label: 'BLOCKED [L3: SANITIZER]',
       };
     }
     if (state.defenseL2Active) {
       return {
         layer: 'L2',
         radius: SHIELD_RADII.L2_OS,
-        color: '#1D4ED8',
-        label: '🛡️ SHELL KILLED [L2: NOLOGIN / CGROUPS]',
+        color: '#D97706',
+        label: 'SHELL KILLED [L2: CGROUPS]',
       };
     }
     return null;
   }
 
-  // 5. Tấn công Tầng Ứng dụng L7 (Lọt qua L1 & L2 vì là gói TCP/HTTP hợp lệ -> Chỉ bị chặn bởi Vòng trong cùng L3)
+  // 5. Tấn công Tầng Ứng dụng L7
   if (tag === 'SQL_INJECTION') {
     const l3SqliOn = Boolean(
       state.defenseL3Active || (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.anti_sqli),
@@ -1663,8 +1752,8 @@ function resolveBlockingShieldLayer(tag) {
       return {
         layer: 'L3',
         radius: SHIELD_RADII.L3_APP,
-        color: '#1D4ED8',
-        label: '🛡️ BLOCKED [L3: PREPARED STATEMENTS]',
+        color: '#0B3AA8',
+        label: 'BLOCKED [L3: PREPARED SQL]',
       };
     }
     return null;
@@ -1678,8 +1767,8 @@ function resolveBlockingShieldLayer(tag) {
       return {
         layer: 'L3',
         radius: SHIELD_RADII.L3_APP,
-        color: '#1D4ED8',
-        label: '🛡️ 429 BLOCKED [L3: TOKEN BUCKET]',
+        color: '#0B3AA8',
+        label: '429 BLOCKED [L3: RATE LIMIT]',
       };
     }
     return null;
@@ -1693,20 +1782,19 @@ function resolveBlockingShieldLayer(tag) {
       return {
         layer: 'L3',
         radius: SHIELD_RADII.L3_APP,
-        color: '#1D4ED8',
-        label: '🛡️ BLOCKED [L3: PATH SANITIZER]',
+        color: '#0B3AA8',
+        label: 'BLOCKED [L3: PATH SANITIZER]',
       };
     }
     return null;
   }
 
-  // Mặc định cho các đòn tấn công khác
   if (state.defenseL3Active) {
     return {
       layer: 'L3',
       radius: SHIELD_RADII.L3_APP,
-      color: '#1D4ED8',
-      label: '🛡️ BLOCKED [L3: APP SHIELD]',
+      color: '#0B3AA8',
+      label: 'BLOCKED [L3: APP SHIELD]',
     };
   }
   return null;
@@ -1714,44 +1802,41 @@ function resolveBlockingShieldLayer(tag) {
 
 let bgCacheCanvas = null;
 let cachedTopologyLayout = null;
+let canvasLogicalW = 0;
+let canvasLogicalH = 0;
+let canvasDpr = 1;
 
 function rebuildBlueprintBackgroundCache(w, h) {
   if (!w || !h) return;
   if (!bgCacheCanvas) {
     bgCacheCanvas = document.createElement('canvas');
   }
-  bgCacheCanvas.width = w;
-  bgCacheCanvas.height = h;
+  bgCacheCanvas.width = Math.round(w * canvasDpr);
+  bgCacheCanvas.height = Math.round(h * canvasDpr);
   const bctx = bgCacheCanvas.getContext('2d');
   if (!bctx) return;
+  bctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
 
-  bctx.fillStyle = '#FEFEFF';
+  // 1. Clean #F8FAFC base + soft white radial spotlight so 3D blocks pop cleanly
+  bctx.save();
+  bctx.fillStyle = '#F8FAFC';
   bctx.fillRect(0, 0, w, h);
 
-  // 1. Lưới tọa độ vuông kỹ thuật mờ (Orthogonal Technical Grid #F1F5F9)
-  const sqStep = 20;
-  bctx.save();
-  bctx.beginPath();
-  bctx.strokeStyle = '#F1F5F9';
-  bctx.lineWidth = 1;
-  for (let x = 0; x <= w; x += sqStep) {
-    bctx.moveTo(x + 0.5, 0);
-    bctx.lineTo(x + 0.5, h);
-  }
-  for (let y = 0; y <= h; y += sqStep) {
-    bctx.moveTo(0, y + 0.5);
-    bctx.lineTo(w, y + 0.5);
-  }
-  bctx.stroke();
+  const centerGlow = bctx.createRadialGradient(w * 0.5, h * 0.48, 12, w * 0.5, h * 0.48, Math.max(w, h) * 0.6);
+  centerGlow.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
+  centerGlow.addColorStop(0.65, 'rgba(255, 255, 255, 0.45)');
+  centerGlow.addColorStop(1, 'rgba(248, 250, 252, 0)');
+  bctx.fillStyle = centerGlow;
+  bctx.fillRect(0, 0, w, h);
 
-  // 2. Lưới kim cương Isometric đặc trưng của Protocol Explorer (62.354 x 36, stroke #E4EAF5)
-  const isoW = 62.354;
-  const isoH = 36;
+  // 2. Single ultra-subtle 2:1 isometric diagonal lattice (56 x 28, zero double-grid clutter)
+  const isoW = 56;
+  const isoH = 28;
   bctx.beginPath();
-  bctx.strokeStyle = '#E4EAF5';
-  bctx.lineWidth = 1;
-  const cols = Math.ceil(w / isoW) + 4;
-  const rows = Math.ceil(h / isoH) + 4;
+  bctx.strokeStyle = 'rgba(203, 213, 225, 0.34)';
+  bctx.lineWidth = 0.9;
+  const cols = Math.ceil(w / isoW) + 3;
+  const rows = Math.ceil(h / isoH) + 3;
   for (let r = -2; r < rows; r++) {
     for (let c = -2; c < cols; c++) {
       const x0 = c * isoW;
@@ -1764,19 +1849,19 @@ function rebuildBlueprintBackgroundCache(w, h) {
   }
   bctx.stroke();
 
-  // 3. Hiệu ứng Radial Vignette mờ dần ở rìa vùng vẽ
-  const grad = bctx.createRadialGradient(
+  // 3. Soft radial edge vignette dissolving grid gently toward panel frame
+  const edgeFade = bctx.createRadialGradient(
     w * 0.5,
     h * 0.5,
-    Math.min(w, h) * 0.22,
+    Math.min(w, h) * 0.28,
     w * 0.5,
     h * 0.5,
     Math.max(w, h) * 0.72,
   );
-  grad.addColorStop(0, 'rgba(254, 254, 255, 0)');
-  grad.addColorStop(0.65, 'rgba(254, 254, 255, 0.25)');
-  grad.addColorStop(1, 'rgba(254, 254, 255, 0.85)');
-  bctx.fillStyle = grad;
+  edgeFade.addColorStop(0, 'rgba(248, 250, 252, 0)');
+  edgeFade.addColorStop(0.72, 'rgba(248, 250, 252, 0.28)');
+  edgeFade.addColorStop(1, 'rgba(248, 250, 252, 0.92)');
+  bctx.fillStyle = edgeFade;
   bctx.fillRect(0, 0, w, h);
   bctx.restore();
 }
@@ -1821,17 +1906,27 @@ function initCanvas() {
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
 
+  const wrapper = document.getElementById('canvas-wrapper');
+  if (wrapper && typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => resizeCanvas());
+    ro.observe(wrapper);
+  }
+
   // Vòng lặp animation 60 FPS
   requestAnimationFrame(renderCanvasLoop);
 }
 
 function resizeCanvas() {
   const wrapper = document.getElementById('canvas-wrapper');
-  if (!wrapper || !canvas) return;
+  if (!wrapper || !canvas || !ctx) return;
   const nextW = wrapper.clientWidth;
   const nextH = wrapper.clientHeight;
-  canvas.width = nextW;
-  canvas.height = nextH;
+  canvasDpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvasLogicalW = nextW;
+  canvasLogicalH = nextH;
+  canvas.width = Math.round(nextW * canvasDpr);
+  canvas.height = Math.round(nextH * canvasDpr);
+  ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
   if (nextW > 0 && nextH > 0) {
     rebuildBlueprintBackgroundCache(nextW, nextH);
     refreshTopologyLayoutCache();
@@ -2007,9 +2102,13 @@ function spawnPacketParticles(log) {
       });
     }
 
-    // Hiệu ứng nhấp nháy Hacker Node
+    // Debounce 1200ms chống nhấp nháy liên tục khi bão gói tin
     hackerNode.classList.add('compromised');
-    setTimeout(() => hackerNode.classList.remove('compromised'), 500);
+    if (state.hackerAlertTimer) clearTimeout(state.hackerAlertTimer);
+    state.hackerAlertTimer = setTimeout(() => {
+      hackerNode.classList.remove('compromised');
+      state.hackerAlertTimer = null;
+    }, 1200);
   } else {
     // Lưu lượng Client bình thường:
     // Nếu đang bị ARP Spoofing (MitM), gói tin bị bẻ góc đi vòng qua Node Hacker (Client -> Hacker -> Server)
@@ -2156,26 +2255,71 @@ function renderCanvasLoop() {
 }
 
 function drawBlueprintCanvasBackground() {
-  const w = canvas.width;
-  const h = canvas.height;
-  if (!w || !h) return;
-  if (!bgCacheCanvas || bgCacheCanvas.width !== w || bgCacheCanvas.height !== h) {
+  const w = canvasLogicalW;
+  const h = canvasLogicalH;
+  if (!w || !h || !canvas.width || !canvas.height) return;
+  if (!bgCacheCanvas || bgCacheCanvas.width !== canvas.width || bgCacheCanvas.height !== canvas.height) {
     rebuildBlueprintBackgroundCache(w, h);
   }
   if (bgCacheCanvas) {
-    ctx.drawImage(bgCacheCanvas, 0, 0);
+    ctx.drawImage(bgCacheCanvas, 0, 0, w, h);
   }
 }
 
-function drawDirectionalLane(x1, y1, x2, y2, strokeColor = '#BCCAE6', lineDash = [6, 5], lineWidth = 2) {
+function drawCanvasPillTag(cx, cy, text, borderColor = '#1E293B', textColor = '#1E293B', fontSize = 9) {
+  ctx.save();
+  ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+  const textW = ctx.measureText(text).width;
+  const padX = 6;
+  const w = textW + padX * 2;
+  const h = fontSize + 7;
+  const x = cx - w / 2;
+  const y = cy - h / 2;
+  const r = h / 2;
+
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.lineWidth = 1.25;
+  ctx.strokeStyle = borderColor;
+  ctx.stroke();
+
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, cy + 0.5);
+  ctx.restore();
+}
+
+function drawSharpArrowhead(ex, ey, angle, color = '#1E293B', headLen = 7.5) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - headLen * Math.cos(angle - Math.PI / 6.2), ey - headLen * Math.sin(angle - Math.PI / 6.2));
+  ctx.lineTo(ex - headLen * Math.cos(angle + Math.PI / 6.2), ey - headLen * Math.sin(angle + Math.PI / 6.2));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawDirectionalLane(x1, y1, x2, y2, strokeColor = '#94A3B8', lineDash = [], lineWidth = 1.5, arrowColor = '#1E293B') {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dist = Math.hypot(dx, dy);
   if (dist < 40) return;
 
-  // Rút ngắn điểm đầu & điểm cuối để mũi tên dừng gọn ở mép thẻ Node như Protocol Explorer
-  const padStart = 76;
-  const padEnd = 86;
+  const padStart = 70;
+  const padEnd = 78;
   if (dist <= padStart + padEnd) return;
 
   const ux = dx / dist;
@@ -2189,21 +2333,113 @@ function drawDirectionalLane(x1, y1, x2, y2, strokeColor = '#BCCAE6', lineDash =
   ctx.beginPath();
   ctx.strokeStyle = strokeColor;
   ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
   ctx.setLineDash(lineDash);
   ctx.moveTo(sx, sy);
   ctx.lineTo(ex, ey);
   ctx.stroke();
+  ctx.restore();
 
-  // Vẽ đầu mũi tên sắc nét (marker-end #head-idle)
-  ctx.setLineDash([]);
   const angle = Math.atan2(ey - sy, ex - sx);
-  const headLen = 7.5;
-  ctx.fillStyle = strokeColor;
+  drawSharpArrowhead(ex, ey, angle, arrowColor || strokeColor, 7.5);
+}
+
+function drawIsometricElbowLane(x1, y1, x2, y2, strokeColor = '#94A3B8', lineWidth = 1.5, arrowColor = '#1E293B') {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 90) {
+    drawDirectionalLane(x1, y1, x2, y2, strokeColor, [], lineWidth, arrowColor);
+    return;
+  }
+
+  // Smooth rounded isometric elbow bend from Hacker up-right toward Target
+  const sx = x1 + 52;
+  const sy = y1 - 24;
+  const ex = x2 - 74;
+  const ey = y2 + 24;
+  const elbowX = sx + (ex - sx) * 0.56;
+  const elbowY = sy - (sy - ey) * 0.28;
+
+  ctx.save();
   ctx.beginPath();
-  ctx.moveTo(ex, ey);
-  ctx.lineTo(ex - headLen * Math.cos(angle - Math.PI / 6), ey - headLen * Math.sin(angle - Math.PI / 6));
-  ctx.lineTo(ex - headLen * Math.cos(angle + Math.PI / 6), ey - headLen * Math.sin(angle + Math.PI / 6));
-  ctx.closePath();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.setLineDash([]);
+  ctx.moveTo(sx, sy);
+  ctx.quadraticCurveTo(elbowX, elbowY, ex, ey);
+  ctx.stroke();
+  ctx.restore();
+
+  const endAngle = Math.atan2(ey - elbowY, ex - elbowX);
+  drawSharpArrowhead(ex, ey, endAngle, arrowColor || strokeColor, 7.5);
+}
+
+function drawIsometricShieldPlanes(sX, sY) {
+  const l3AnyActive = Boolean(
+    state.defenseL3Active ||
+      (typeof state.defenseL3Active === 'boolean' &&
+        (state.defenseL3Subflags.anti_sqli ||
+          state.defenseL3Subflags.rate_limit ||
+          state.defenseL3Subflags.input_sanitization)),
+  );
+
+  const metrics = getIsoShieldMetrics(canvasLogicalH);
+  const shieldCy = sY - 4;
+  const layers = [
+    { key: 'L1', active: Boolean(state.defenseL1Active), ...metrics.L1 },
+    { key: 'L2', active: Boolean(state.defenseL2Active), ...metrics.L2 },
+    { key: 'L3', active: l3AnyActive, ...metrics.L3 },
+  ];
+
+  // Draw outer-to-inner concentric 2:1 isometric ground ellipses around Target Server
+  for (const layer of layers) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(sX, shieldCy, layer.rx, layer.ry, 0, 0, Math.PI * 2);
+    if (layer.active) {
+      ctx.fillStyle = layer.fill;
+      ctx.fill();
+      ctx.lineWidth = 1.75;
+      ctx.strokeStyle = layer.color;
+      ctx.setLineDash([]);
+      ctx.stroke();
+    } else {
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = layer.offStroke;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Draw staggered crisp mini capsule pills (L1 / L2 / L3) for active layers along left perimeter
+  for (const layer of layers) {
+    if (!layer.active) continue;
+    const px = sX + Math.cos(layer.pillAngle) * layer.rx;
+    const py = shieldCy + Math.sin(layer.pillAngle) * layer.ry;
+    drawCanvasPillTag(px, py, layer.tag, layer.color, '#1E293B', 8.5);
+  }
+}
+
+function drawGlossyBead(x, y, radius, fillColor, alpha = 1) {
+  const r = Math.max(3.6, Math.min(5.5, radius));
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+  ctx.lineWidth = 1.3;
+  ctx.strokeStyle = '#1E293B';
+  ctx.stroke();
+
+  // Tactile specular glint top-left
+  ctx.beginPath();
+  ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.28, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
   ctx.fill();
   ctx.restore();
 }
@@ -2219,128 +2455,60 @@ function drawNetworkLinks() {
   const hX = layout.hackerPos.x;
   const hY = layout.hackerPos.y;
 
+  // 1. Draw 3 concentric 2:1 isometric 3D shield ground planes under/around ElectroShop
+  drawIsometricShieldPlanes(sX, sY);
+
+  // 2. Clean Solid Isometric Connectors (or MitM Amber Bent Relay)
   if (state.networkState.mitm_active && !state.defenseL1Active) {
-    // Đường thẳng Client -> Server bị vô hiệu hóa khi bị ARP Spoofing
-    drawDirectionalLane(cX, cY, sX, sY, '#CBD5E1', [4, 6], 1.5);
+    drawDirectionalLane(cX, cY, sX, sY, '#CBD5E1', [4, 5], 1.25, '#94A3B8');
+    drawCanvasPillTag((cX + sX) / 2, (cY + sY) / 2 - 14, '✕ DIRECT LINK BYPASSED', '#DC2626', '#991B1B', 8.5);
 
-    ctx.save();
-    ctx.font = '700 10.5px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#DC2626';
-    ctx.textAlign = 'center';
-    ctx.fillText('✕ DIRECT LINK BYPASSED (ARP POISONED)', (cX + sX) / 2, (cY + sY) / 2 - 12);
-    ctx.restore();
-
-    // Đường truyền BẺ GÓC đi vòng qua Node Hacker (Client -> Hacker -> Server) có mũi tên chỉ hướng
-    drawDirectionalLane(cX, cY, hX, hY, '#D97706', [6, 4], 2.2);
-    drawDirectionalLane(hX, hY, sX, sY, '#D97706', [6, 4], 2.2);
-
-    ctx.save();
-    ctx.font = '800 10.5px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#92400E';
-    ctx.textAlign = 'center';
-    ctx.fillText('① MITM INTERCEPT', (cX + hX) / 2 - 28, (cY + hY) / 2 + 14);
-    ctx.fillStyle = '#D97706';
-    ctx.fillText('② RELAY TO SERVER', (hX + sX) / 2 + 32, (hY + sY) / 2 + 14);
-    ctx.restore();
+    drawDirectionalLane(cX, cY, hX, hY, '#D97706', [], 2.0, '#92400E');
+    drawDirectionalLane(hX, hY, sX, sY, '#D97706', [], 2.0, '#92400E');
+    drawCanvasPillTag((cX + hX) / 2 - 22, (cY + hY) / 2 + 12, '① MITM INTERCEPT', '#D97706', '#92400E', 8.5);
+    drawCanvasPillTag((hX + sX) / 2 + 24, (hY + sY) / 2 + 12, '② RELAY TO TARGET', '#D97706', '#92400E', 8.5);
   } else {
-    // Phong cách Protocol Explorer: Đường nối đôi song song hai chiều nét đứt (stroke #94A3B8 / #BCCAE6, dash 6,5) kèm mũi tên
-    drawDirectionalLane(cX, cY - 7, sX, sY - 7, '#94A3B8', [6, 5], 1.85);
-    drawDirectionalLane(sX, sY + 7, cX, cY + 7, '#BCCAE6', [6, 5], 1.65);
+    // Primary Client <-> Target solid rails (crisp solid lines + sharp #1E293B arrowheads)
+    drawDirectionalLane(cX, cY - 6, sX, sY - 6, '#64748B', [], 1.5, '#1E293B');
+    drawDirectionalLane(sX, sY + 8, cX, cY + 8, '#CBD5E1', [], 1.25, '#64748B');
 
-    // Đường nối từ Hacker -> Target Server (song song 2 làn Request/Response)
-    drawDirectionalLane(hX - 5, hY - 5, sX - 5, sY + 12, '#94A3B8', [6, 5], 1.85);
-    drawDirectionalLane(sX + 5, sY + 18, hX + 5, hY + 2, '#BCCAE6', [6, 5], 1.5);
+    // Attacker -> Target clean rounded isometric elbow connector
+    drawIsometricElbowLane(hX, hY, sX, sY, '#94A3B8', 1.5, '#1E293B');
   }
 
-  // Khi công tắc Khiên phòng thủ BẬT: vẽ bức tường chắn nét liền màu xanh Cobalt #1D4ED8 trước Target Server
-  const l3AnyActive = Boolean(
-    state.defenseL3Active ||
-      (typeof state.defenseL3Active === 'boolean' &&
-        (state.defenseL3Subflags.anti_sqli ||
-          state.defenseL3Subflags.rate_limit ||
-          state.defenseL3Subflags.input_sanitization)),
-  );
-  const anyShieldActive = Boolean(state.defenseL1Active || state.defenseL2Active || l3AnyActive);
-
-  if (anyShieldActive) {
-    ctx.save();
-    const activeLayers = [
-      state.defenseL1Active ? { radius: SHIELD_RADII.L1_NETWORK, tag: 'L1' } : null,
-      state.defenseL2Active ? { radius: SHIELD_RADII.L2_OS, tag: 'L2' } : null,
-      l3AnyActive ? { radius: SHIELD_RADII.L3_APP, tag: 'L3' } : null,
-    ].filter(Boolean);
-
-    for (const layer of activeLayers) {
-      ctx.beginPath();
-      ctx.strokeStyle = '#1D4ED8';
-      ctx.lineWidth = 2.4;
-      ctx.setLineDash([]);
-      ctx.arc(sX, sY, layer.radius, Math.PI * 0.58, Math.PI * 1.42);
-      ctx.stroke();
-    }
-
-    // Bức tường chắn thẳng đứng nét liền màu xanh Cobalt #1D4ED8 ngay phía trước mặt Target Server
-    const wallX = layout.wallX;
-    const wallTop = sY - 58;
-    const wallBottom = sY + 58;
-    ctx.beginPath();
-    ctx.strokeStyle = '#1D4ED8';
-    ctx.lineWidth = 3.5;
-    ctx.setLineDash([]);
-    ctx.moveTo(wallX, wallTop);
-    ctx.lineTo(wallX, wallBottom);
-    ctx.stroke();
-
-    ctx.font = '800 10px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#0B3AA8';
-    ctx.textAlign = 'right';
-    ctx.fillText('COBALT SHIELD WALL [ACTIVE]', wallX - 6, wallTop - 6);
-    ctx.restore();
-  }
-
-  // W4-T1: Vẽ đường kết nối Reverse Shell NGƯỢC từ Target Server (.20) về Hacker (.66)
+  // 3. Reverse Shell Outbound Curve (Server -> Hacker)
   if (!state.defenseL2Active && state.osL7State && state.osL7State.reverse_shell && state.osL7State.reverse_shell.active) {
     ctx.save();
     ctx.beginPath();
     ctx.strokeStyle = '#DC2626';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([8, 5]);
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([]);
     const ctrlX = (sX + hX) / 2 + 45;
     const ctrlY = (sY + hY) / 2 + 28;
-    ctx.moveTo(sX, sY);
-    ctx.quadraticCurveTo(ctrlX, ctrlY, hX, hY);
+    ctx.moveTo(sX - 24, sY + 24);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, hX + 36, hY + 6);
     ctx.stroke();
+    ctx.restore();
 
-    // Vẽ mũi tên chỉ chiều từ Server -> Hacker tại điểm giữa đường cong
     const midX = 0.25 * sX + 0.5 * ctrlX + 0.25 * hX;
     const midY = 0.25 * sY + 0.5 * ctrlY + 0.25 * hY;
     const angle = Math.atan2(hY - sY, hX - sX);
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#DC2626';
-    ctx.beginPath();
-    ctx.moveTo(midX + Math.cos(angle) * 9, midY + Math.sin(angle) * 9);
-    ctx.lineTo(midX + Math.cos(angle + 2.5) * 8, midY + Math.sin(angle + 2.5) * 8);
-    ctx.lineTo(midX + Math.cos(angle - 2.5) * 8, midY + Math.sin(angle - 2.5) * 8);
-    ctx.closePath();
-    ctx.fill();
+    drawSharpArrowhead(midX, midY, angle, '#DC2626', 8);
 
-    // Nhãn đường kết nối Reverse Shell ngược
-    ctx.font = '800 10.5px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#991B1B';
-    ctx.textAlign = 'center';
     const port = state.osL7State.reverse_shell.hacker_port || 4444;
-    ctx.fillText(`🐚 REVERSE SHELL (SERVER ➔ HACKER:${port})`, midX + 35, midY + 18);
-    ctx.restore();
+    drawCanvasPillTag(midX + 26, midY + 18, `REVERSE SHELL :${port}`, '#DC2626', '#991B1B', 8.5);
   }
 }
 
 function updateAndDrawParticles() {
+  const isoShields = getIsoShieldMetrics(canvasLogicalH);
+
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.progress += p.speed;
 
     if (p.recoil) {
-      // Hạt độc hại bị Khiên Chắn đánh bật và dội ngược/tan biến về phía Hacker!
+      // Bounce-Back Recoil bead deflected cleanly off the isometric shield perimeter
       const t = Math.min(1, p.progress);
       p.x = p.startX + (p.targetX - p.startX) * t;
       p.y = p.startY + (p.targetY - p.startY) * t - Math.sin(t * Math.PI) * 18;
@@ -2348,63 +2516,59 @@ function updateAndDrawParticles() {
         particles.splice(i, 1);
         continue;
       }
-      ctx.save();
-      ctx.globalAlpha = Math.max(0.08, 1 - t * 0.92);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fillStyle = p.color;
-      ctx.fill();
-      ctx.restore();
+      drawGlossyBead(p.x, p.y, 3.8, p.color, Math.max(0.12, 1 - t * 0.88));
       continue;
     }
 
     if (p.mitmRelay) {
-      // Chuyển động thẳng sắc nét trên đường truyền bẻ góc Client -> Hacker -> Server
       const t = Math.min(1, p.progress);
       p.x = p.startX + (p.targetX - p.startX) * t;
       p.y = p.startY + (p.targetY - p.startY) * t + Math.sin(t * Math.PI) * p.spread;
     } else {
-      // Đường cong Bezier
-      const cpY = (p.startY + p.targetY) / 2 - 20 + p.spread;
+      const cpY = (p.startY + p.targetY) / 2 - 18 + p.spread;
       const cpX = (p.startX + p.targetX) / 2;
-
       const t = p.progress;
       p.x = (1 - t) * (1 - t) * p.startX + 2 * (1 - t) * t * cpX + t * t * p.targetX;
       p.y = (1 - t) * (1 - t) * p.startY + 2 * (1 - t) * t * cpY + t * t * p.targetY;
     }
 
-    // W5-T1: KIỂM TRA VA CHẠM TẠI ĐÚNG LỚP KHIÊN CHẮN TƯƠNG ỨNG (L1 OUTER 152px / L2 MIDDLE 126px / L3 INNER 98px)
+    // Elliptical collision check against the exact 2:1 isometric shield plane (L1 / L2 / L3)
     const isMaliciousParticle = p.type === 'ATTACK' || p.type === 'ARP_SPOOF';
     if (isMaliciousParticle) {
       const shieldMatch = resolveBlockingShieldLayer(p.tag);
-      const distToTarget = Math.hypot(p.targetX - p.x, p.targetY - p.y);
-      if (shieldMatch && distToTarget <= shieldMatch.radius) {
-        // Gói tin độc hại bị chặn đứng và dội ngược lại tại đúng lớp khiên tương ứng!
-        spawnShieldDeflection(p.x, p.y, shieldMatch.color, shieldMatch.label, {
-          x: p.startX,
-          y: p.startY,
-        });
-        particles.splice(i, 1);
-        continue;
+      if (shieldMatch) {
+        const spec = isoShields[shieldMatch.layer] || isoShields.L3;
+        const nx = (p.x - p.targetX) / spec.rx;
+        const ny = (p.y - (p.targetY - 4)) / spec.ry;
+        if (nx * nx + ny * ny <= 1) {
+          spawnShieldDeflection(p.x, p.y, shieldMatch.color, shieldMatch.label, {
+            x: p.startX,
+            y: p.startY,
+          });
+          particles.splice(i, 1);
+          continue;
+        }
       }
     }
 
     if (p.type === 'REVERSE_SHELL' && state.defenseL2Active) {
       const shieldMatch = resolveBlockingShieldLayer('REVERSE_SHELL');
-      const distFromServer = Math.hypot(p.x - p.startX, p.y - p.startY);
-      if (shieldMatch && (distFromServer >= shieldMatch.radius || p.progress >= 0.95)) {
-        spawnShieldDeflection(p.x, p.y, shieldMatch.color, shieldMatch.label, {
-          x: p.startX,
-          y: p.startY,
-        });
-        particles.splice(i, 1);
-        continue;
+      if (shieldMatch) {
+        const spec = isoShields.L2;
+        const nx = (p.x - p.startX) / spec.rx;
+        const ny = (p.y - (p.startY - 4)) / spec.ry;
+        if (nx * nx + ny * ny >= 1 || p.progress >= 0.95) {
+          spawnShieldDeflection(p.x, p.y, shieldMatch.color, shieldMatch.label, {
+            x: p.startX,
+            y: p.startY,
+          });
+          particles.splice(i, 1);
+          continue;
+        }
       }
     }
 
-    // Đã chạm đích của chặng hiện tại
     if (p.progress >= 1) {
-      // Nếu là gói tin MitM vừa tới Node Hacker (chặng 1) -> Bẻ góc chuyển tiếp sang Server (chặng 2)
       if (p.mitmRelay && p.leg === 1) {
         if (state.defenseL1Active || !state.networkState.mitm_active) {
           particles.splice(i, 1);
@@ -2416,55 +2580,44 @@ function updateAndDrawParticles() {
         p.startY = p.targetY;
         p.targetX = p.finalTargetX;
         p.targetY = p.finalTargetY;
-        p.color = '#D97706'; // Đổi sang màu cam cảnh báo gói tin đã bị Hacker đọc trộm!
+        p.color = '#F59E0B';
         if (Math.random() > 0.55) {
           floatingLabels.push({
-            x: p.startX - 55,
-            y: p.startY - 18,
-            text: '🕵️ SNIFFED CREDENTIALS!',
+            x: p.startX,
+            y: p.startY - 22,
+            text: 'SNIFFED CREDENTIALS',
             alpha: 1,
-            color: '#92400E',
+            color: '#D97706',
           });
         }
         continue;
       }
 
       if (isMaliciousParticle && !resolveBlockingShieldLayer(p.tag)) {
-        // Tấn công lọt qua các lớp khiên đang tắt -> Rung đỏ máy chủ
         triggerServerCompromisedVisual();
       }
       particles.splice(i, 1);
       continue;
     }
 
-    // Vẽ hạt gói tin sắc nét trên nền sáng (không dùng hiệu ứng neon loè loẹt)
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-    ctx.fillStyle = p.color;
-    ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.stroke();
-    ctx.restore();
+    // Tactile Glossy Circular Bead (4.6-5.4px + 1.3px #1E293B stroke + specular glint)
+    drawGlossyBead(p.x, p.y, Math.max(4.6, Math.min(5.4, p.size + 1.1)), p.color, 1);
   }
 }
 
-function spawnShieldDeflection(x, y, customColor = '#1D4ED8', customText = '🛡️ BLOCKED [L3]', bounceBackTarget = null) {
-  // 1. Tạo hiệu ứng hạt gói tin vỡ/tan biến tại mặt tường chắn Cobalt #1D4ED8
+function spawnShieldDeflection(x, y, customColor = '#0B3AA8', customText = 'BLOCKED [L3]', bounceBackTarget = null) {
   for (let i = 0; i < 8; i++) {
     shieldImpactSparks.push({
       x,
       y,
-      vx: (Math.random() - 0.5) * 6,
-      vy: (Math.random() - 0.5) * 6,
+      vx: (Math.random() - 0.5) * 5.5,
+      vy: (Math.random() - 0.5) * 5.5,
       color: i % 2 === 0 ? customColor : '#EF4444',
       alpha: 1,
-      size: Math.random() * 2.2 + 1.5,
+      size: Math.random() * 2.0 + 1.6,
     });
   }
 
-  // 2. W5-T1: Hiệu ứng hạt độc hại bị DỘI NGƯỢC & TAN BIẾN (Bounce-Back Recoil) bay trả về phía Hacker
   if (bounceBackTarget && Math.random() > 0.25) {
     const bounceX = x + (bounceBackTarget.x - x) * (0.45 + Math.random() * 0.35) + (Math.random() - 0.5) * 40;
     const bounceY = y + (bounceBackTarget.y - y) * (0.45 + Math.random() * 0.35) + (Math.random() - 0.5) * 30;
@@ -2479,18 +2632,17 @@ function spawnShieldDeflection(x, y, customColor = '#1D4ED8', customText = '🛡
       speed: 0.032 + Math.random() * 0.018,
       type: 'RECOIL',
       recoil: true,
-      color: customColor,
-      size: 2.8,
+      color: '#2563EB',
+      size: 3.8,
       tag: 'DEFLECTED',
       spread: 0,
     });
   }
 
-  // 3. Thêm nhãn chữ nổi chỉ rõ Lớp Khiên nào vừa chặn đòn (L1 / L2 / L3)
   if (Math.random() > 0.32) {
     floatingLabels.push({
-      x: x - 55,
-      y: y - 10,
+      x,
+      y: y - 14,
       text: customText,
       alpha: 1,
       color: customColor,
@@ -2500,8 +2652,10 @@ function spawnShieldDeflection(x, y, customColor = '#1D4ED8', customText = '🛡
 
 function triggerServerCompromisedVisual() {
   const server = document.getElementById('node-server');
+  if (!server) return;
   server.classList.add('compromised');
-  setTimeout(() => {
+  if (state.serverAlertTimer) clearTimeout(state.serverAlertTimer);
+  state.serverAlertTimer = setTimeout(() => {
     const revActive = Boolean(
       !state.defenseL2Active &&
         state.osL7State &&
@@ -2511,7 +2665,8 @@ function triggerServerCompromisedVisual() {
     if (!revActive) {
       server.classList.remove('compromised');
     }
-  }, 400);
+    state.serverAlertTimer = null;
+  }, 1200);
 }
 
 function updateAndDrawSparks() {
@@ -2526,13 +2681,16 @@ function updateAndDrawSparks() {
       continue;
     }
 
-    const col = s.color || '#1D4ED8';
+    const col = s.color || '#0B3AA8';
     ctx.save();
     ctx.globalAlpha = Math.max(0, s.alpha);
     ctx.beginPath();
     ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
     ctx.fillStyle = col;
     ctx.fill();
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = '#1E293B';
+    ctx.stroke();
     ctx.restore();
   }
 }
@@ -2540,20 +2698,18 @@ function updateAndDrawSparks() {
 function updateAndDrawFloatingLabels() {
   for (let i = floatingLabels.length - 1; i >= 0; i--) {
     const l = floatingLabels[i];
-    l.y -= 0.8;
-    l.alpha -= 0.02;
+    l.y -= 0.7;
+    l.alpha -= 0.018;
 
     if (l.alpha <= 0) {
       floatingLabels.splice(i, 1);
       continue;
     }
 
-    const col = l.color || '#1D4ED8';
+    const col = l.color || '#0B3AA8';
     ctx.save();
     ctx.globalAlpha = Math.max(0, l.alpha);
-    ctx.font = '700 11px "JetBrains Mono", monospace';
-    ctx.fillStyle = col;
-    ctx.fillText(l.text, l.x, l.y);
+    drawCanvasPillTag(l.x, l.y, l.text, col, '#1E293B', 9);
     ctx.restore();
   }
 }
@@ -2655,7 +2811,7 @@ function createTableRow(log) {
     <td><code>${escapeHtml(log.client_ip)}</code></td>
     <td><span class="tag-badge tag-${escapeHtml(tag)}">${escapeHtml(tag)}</span></td>
     <td>${escapeHtml(log.defense_action || 'unknown')}</td>
-    <td title="${escapeHtml(payloadStr)}">${truncate(escapeHtml(payloadStr), 25)}</td>
+    <td title="${escapeHtml(payloadStr)}">${escapeHtml(truncate(payloadStr, 36))}</td>
   `;
 
   // Nhấp vào hàng để xem JSON đầy đủ
@@ -2756,6 +2912,17 @@ function initEventListeners() {
   // Tắt Warning banner
   document.getElementById('btn-dismiss-warning').addEventListener('click', () => {
     document.getElementById('warning-banner').classList.add('hidden');
+    state.warningCount = 0;
+    state.warningLastTag = '';
+    state.warningLastLog = null;
+    if (state.warningTimer) {
+      clearTimeout(state.warningTimer);
+      state.warningTimer = null;
+    }
+    if (state.warningFlushTimer) {
+      clearTimeout(state.warningFlushTimer);
+      state.warningFlushTimer = null;
+    }
   });
 
   // Đóng Modal Inspector
@@ -2904,17 +3071,134 @@ function initEventListeners() {
     ecResetLabBtn.addEventListener('click', () => triggerOneTouchLabReset());
   }
 
-  // Chuyển đổi Workspace Views (topology | telemetry | packets | edgecases | all)
+  // Chuyển đổi Center Workspace Views (topology | packets | edgecases | analytics)
   document.querySelectorAll('.pe-ws-tab[data-ws-target]').forEach((tab) => {
     tab.addEventListener('click', () => {
       const target = tab.getAttribute('data-ws-target');
       if (target) switchWorkspaceView(target);
     });
   });
+
+  initProtocolExplorerShellControls();
+}
+
+function setRightPanelTab(tabName) {
+  const nextTab = tabName === 'inspector' ? 'inspector' : 'shield';
+  state.activeRightTab = nextTab;
+
+  document.querySelectorAll('.pe-right-tab[data-right-tab]').forEach((btn) => {
+    const active = btn.getAttribute('data-right-tab') === nextTab;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  const shieldPane = document.getElementById('pe-right-pane-shield');
+  const inspPane = document.getElementById('pe-right-pane-inspector');
+  if (shieldPane) shieldPane.classList.toggle('is-hidden', nextTab !== 'shield');
+  if (inspPane) inspPane.classList.toggle('is-hidden', nextTab !== 'inspector');
+}
+
+function selectActiveInspectorCard(cardId, openInspectorTab = true) {
+  const cards = document.querySelectorAll('.pe-insp-card');
+  if (!cards.length) return;
+  const exists = Array.from(cards).some((c) => c.id === cardId);
+  const nextId = exists ? cardId : 'syn-rst-card';
+  state.activeInspectorCard = nextId;
+
+  cards.forEach((c) => {
+    c.classList.toggle('is-hidden', c.id !== nextId);
+  });
+  document.querySelectorAll('[data-inspect-target]').forEach((el) => {
+    el.classList.toggle('is-active', el.getAttribute('data-inspect-target') === nextId);
+  });
+
+  if (openInspectorTab) {
+    setRightPanelTab('inspector');
+  }
+}
+
+function initProtocolExplorerShellControls() {
+  // 1. Left Explorer Filter Pills (ALL | ATTACKS | INSPECT)
+  document.querySelectorAll('.pe-filter-pill[data-explorer-filter]').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const mode = pill.getAttribute('data-explorer-filter') || 'all';
+      document.querySelectorAll('.pe-filter-pill[data-explorer-filter]').forEach((p) => {
+        p.classList.toggle('is-active', p === pill);
+      });
+      document.querySelectorAll('.pe-explorer-section[data-explorer-group]').forEach((sec) => {
+        const grp = sec.getAttribute('data-explorer-group');
+        sec.classList.toggle('is-hidden', mode !== 'all' && grp !== mode);
+      });
+    });
+  });
+
+  // 2. Left Single-Open Accordion (L1 / L2 / L3) + Sync Inspector Card
+  document.querySelectorAll('.pe-acc-item .pe-acc-trigger').forEach((trigger) => {
+    trigger.addEventListener('click', () => {
+      const item = trigger.closest('.pe-acc-item');
+      if (!item) return;
+      const wasOpen = item.classList.contains('is-expanded');
+      document.querySelectorAll('.pe-acc-item').forEach((other) => {
+        other.classList.remove('is-expanded');
+        const btn = other.querySelector('.pe-acc-trigger');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+      });
+      if (!wasOpen) {
+        item.classList.add('is-expanded');
+        trigger.setAttribute('aria-expanded', 'true');
+        const syncCard = item.getAttribute('data-sync-inspector');
+        if (syncCard && state.activeRightTab === 'inspector') {
+          selectActiveInspectorCard(syncCard, false);
+        }
+      }
+    });
+  });
+
+  // 3. Left 6 Inspector Rows & Right Quickbar -> Switch Right Panel to INSPECTOR
+  document.querySelectorAll('[data-inspect-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-inspect-target');
+      if (targetId) selectActiveInspectorCard(targetId, true);
+    });
+  });
+
+  // 4. Right Panel Tab Switcher (SHIELD | INSPECTOR)
+  document.querySelectorAll('.pe-right-tab[data-right-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tabName = btn.getAttribute('data-right-tab');
+      if (tabName) setRightPanelTab(tabName);
+    });
+  });
+
+  // 5. Top Bar M1·M2·M3 LAN Popover Toggle + Outside Click / Escape Close
+  const popBtn = document.getElementById('btn-lan-popover-toggle');
+  const popEl = document.getElementById('lan-heartbeat-bar');
+  if (popBtn && popEl) {
+    const closePopover = () => {
+      popEl.classList.add('is-hidden');
+      popBtn.setAttribute('aria-expanded', 'false');
+    };
+    popBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = popEl.classList.contains('is-hidden');
+      popEl.classList.toggle('is-hidden', !willOpen);
+      popBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+    document.addEventListener('click', (e) => {
+      if (!popEl.classList.contains('is-hidden') && !popEl.contains(e.target) && !popBtn.contains(e.target)) {
+        closePopover();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closePopover();
+    });
+    const openCfgBtn = document.getElementById('btn-open-lan-config');
+    if (openCfgBtn) openCfgBtn.addEventListener('click', closePopover);
+  }
 }
 
 function switchWorkspaceView(target) {
-  const allowedViews = new Set(['topology', 'telemetry', 'packets', 'edgecases', 'all']);
+  const allowedViews = new Set(['topology', 'telemetry', 'packets', 'edgecases', 'analytics', 'all']);
   const nextView = allowedViews.has(target) ? target : 'topology';
   document.body.setAttribute('data-active-workspace', nextView);
 
@@ -2943,10 +3227,12 @@ function switchWorkspaceView(target) {
       renderEdgeCaseItemsList();
     }
   }
-  if (nextView === 'topology' || nextView === 'all') {
+  if (nextView === 'analytics') {
+    requestAnimationFrame(() => renderAnalyticsDashboard());
+  }
+  if (nextView === 'topology' || nextView === 'telemetry' || nextView === 'all') {
     requestAnimationFrame(() => {
       resizeCanvas();
-      renderAnalyticsDashboard();
       renderCorrelationIncidents();
     });
   }
@@ -4100,7 +4386,7 @@ function renderRulesCatalogTable() {
       <td><span class="pr-rule-id-chip">${escapeHtml(rule.rule_id)}</span></td>
       <td>
         <strong>${escapeHtml(rule.name)}</strong> ${tierBadge}
-        <div class="pr-rule-desc">${escapeHtml(rule.description)}</div>
+        <div class="pr-rule-desc" title="${escapeHtml(rule.description)}">${escapeHtml(rule.description)}</div>
       </td>
       <td><span class="pr-layer-chip ${layerInfo.cls}">${layerInfo.label}</span></td>
       <td><span class="pr-osi-badge">${escapeHtml(osiLabel)}</span></td>
@@ -4187,8 +4473,7 @@ function renderActiveIpBlocklist() {
   if (countEl) countEl.textContent = String(entries.length);
 
   if (entries.length === 0) {
-    listEl.innerHTML =
-      '<div class="blocklist-empty">Chưa có IP nào bị chặn. Quản trị viên có thể bấm BLOCK IP thủ công hoặc bật AUTO-MITIGATION.</div>';
+    listEl.innerHTML = '<div class="blocklist-empty">No blocked IPs</div>';
     return;
   }
 
@@ -4395,26 +4680,28 @@ function drawAnalyticsLayerChart(analytics) {
   const maxVal = Math.max(4, ...rows.map((r) => Math.max(r.exploited, r.blocked)));
   const chartX = 128;
   const maxBarW = 248;
+  const valX = chartX + maxBarW + 8;
 
   let html = '';
-  // Grid lines dọc
   for (let i = 0; i <= 4; i++) {
     const gx = chartX + (maxBarW * i) / 4;
-    html += `<line x1="${gx}" y1="6" x2="${gx}" y2="118" stroke="#E3E9F3" stroke-width="1" stroke-dasharray="3 3"/>`;
+    html += `<line x1="${gx}" y1="6" x2="${gx}" y2="118" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3 3"/>`;
   }
 
   rows.forEach((row, idx) => {
     const yBase = 14 + idx * 37;
     const expW = row.exploited > 0 ? Math.max(6, Math.round((row.exploited / maxVal) * maxBarW)) : 0;
     const blkW = row.blocked > 0 ? Math.max(6, Math.round((row.blocked / maxVal) * maxBarW)) : 0;
+    const expColor = row.exploited > 0 ? '#991B1B' : '#94A3B8';
+    const blkColor = row.blocked > 0 ? '#0B3AA8' : '#94A3B8';
 
-    html += `<text x="6" y="${yBase + 16}" font-size="10" font-weight="700" fill="#23458F" font-family="JetBrains Mono, monospace">${escapeHtml(row.label)}</text>`;
-    // Thanh Exploited (Trước khi bật khiên — đỏ)
-    html += `<rect x="${chartX}" y="${yBase}" width="${expW}" height="11" rx="2" fill="#EF4444"/>`;
-    html += `<text x="${chartX + expW + 5}" y="${yBase + 9}" font-size="9.5" font-weight="700" fill="#991B1B" font-family="JetBrains Mono, monospace">${row.exploited}</text>`;
-    // Thanh Blocked (Sau khi bật khiên / Auto-Mitigation — xanh cobalt)
-    html += `<rect x="${chartX}" y="${yBase + 14}" width="${blkW}" height="11" rx="2" fill="#1D4ED8"/>`;
-    html += `<text x="${chartX + blkW + 5}" y="${yBase + 23}" font-size="9.5" font-weight="700" fill="#0032A0" font-family="JetBrains Mono, monospace">${row.blocked}</text>`;
+    html += `<text x="6" y="${yBase + 16}" font-size="10" font-weight="700" fill="#334155" font-family="JetBrains Mono, monospace">${escapeHtml(row.label)}</text>`;
+    html += `<rect x="${chartX}" y="${yBase}" width="${maxBarW}" height="10" rx="2" fill="#F1F5F9"/>`;
+    html += `<rect x="${chartX}" y="${yBase + 13}" width="${maxBarW}" height="10" rx="2" fill="#F1F5F9"/>`;
+    if (expW > 0) html += `<rect x="${chartX}" y="${yBase}" width="${expW}" height="10" rx="2" fill="#EF4444"/>`;
+    html += `<text x="${valX}" y="${yBase + 8.5}" font-size="9.5" font-weight="700" fill="${expColor}" font-family="JetBrains Mono, monospace">${row.exploited}</text>`;
+    if (blkW > 0) html += `<rect x="${chartX}" y="${yBase + 13}" width="${blkW}" height="10" rx="2" fill="#0B3AA8"/>`;
+    html += `<text x="${valX}" y="${yBase + 21.5}" font-size="9.5" font-weight="700" fill="${blkColor}" font-family="JetBrains Mono, monospace">${row.blocked}</text>`;
   });
 
   svg.innerHTML = html;
@@ -4858,11 +5145,11 @@ function renderCorrelationIncidents() {
   }
   if (card) {
     card.classList.toggle('card-alert-red', hasDetected);
+    card.classList.toggle('is-empty', incidents.length === 0);
   }
 
   if (incidents.length === 0) {
-    listEl.innerHTML =
-      '<div class="corr-empty">Chưa phát hiện sự cố phối hợp đa lớp (&ge; 2 lớp phòng thủ từ cùng một IP nguồn trong cửa sổ tương quan).</div>';
+    listEl.innerHTML = '<div class="corr-empty">No multi-layer incidents detected.</div>';
     return;
   }
 
@@ -5111,7 +5398,7 @@ function renderEdgeCaseScenarioList() {
           <span class="ec-scenario-name">${escapeHtml(sc.title || sc.scenario)}</span>
           <span class="ec-progress-badge ${progressCls}">${passed}/${total}</span>
         </div>
-        <div class="ec-scenario-desc">${escapeHtml(sc.description || '')}</div>
+        <div class="ec-scenario-desc" title="${escapeHtml(sc.description || '')}">${escapeHtml(sc.description || '')}</div>
       `;
       btn.addEventListener('click', () => {
         state.edgeCases.selectedScenario = sc.scenario;

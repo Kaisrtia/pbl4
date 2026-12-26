@@ -14,7 +14,7 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #f8fafc;
+  background: #eef2f6;
 }
 
 ::-webkit-scrollbar-thumb {
@@ -26,13 +26,46 @@ body {
   background: #94a3b8;
 }
 
-#drawer-wire-box::-webkit-scrollbar-track {
-  background: #020617;
+/* Dark Technical Console 4px Scrollbar */
+.drawer-dark-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #334155 #0b1120;
 }
 
-#drawer-wire-box::-webkit-scrollbar-thumb {
+.drawer-dark-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.drawer-dark-scroll::-webkit-scrollbar-track {
+  background: #0b1120;
+}
+
+.drawer-dark-scroll::-webkit-scrollbar-thumb {
   background: #334155;
   border-radius: 9999px;
+}
+
+.drawer-dark-scroll::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+#drawer-wire-box {
+  scrollbar-color: #334155 #070b14;
+}
+
+#drawer-wire-box::-webkit-scrollbar-track {
+  background: #070b14;
+}
+
+/* Hide scrollbar for horizontal filter pills ribbon */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 @font-face { font-family: 'Material Symbols Outlined'; font-style: normal; font-weight: 400; font-display: block; src: url('assets/icons.woff2') format('woff2'); }
