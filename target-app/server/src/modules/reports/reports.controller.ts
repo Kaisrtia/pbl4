@@ -17,6 +17,10 @@ import {
 } from '@nestjs/swagger';
 import { ReportsService } from './reports.service';
 import { DynamicRateLimitGuard } from '../defense/guards/dynamic-rate-limit.guard';
+import {
+  parseHeavyDelayMs,
+  parseHeavyIterations,
+} from '../../common/utils/heavy-params.util';
 
 @ApiTags('Reports')
 @Controller('reports')
@@ -48,8 +52,8 @@ export class ReportsController {
     @Query('iterations') iterations?: string,
     @Query('delay_ms') delayMs?: string,
   ) {
-    const iter = iterations ? parseInt(iterations, 10) : 100000;
-    const delay = delayMs ? parseInt(delayMs, 10) : 0;
+    const iter = parseHeavyIterations(iterations);
+    const delay = parseHeavyDelayMs(delayMs);
     return this.reportsService.generateHeavyAnalytics(iter, delay);
   }
 
@@ -72,8 +76,8 @@ export class ReportsController {
     @Body('iterations') iterations?: number,
     @Body('delay_ms') delayMs?: number,
   ) {
-    const iter = iterations || 100000;
-    const delay = delayMs || 0;
+    const iter = parseHeavyIterations(iterations);
+    const delay = parseHeavyDelayMs(delayMs);
     return this.reportsService.generateHeavyAnalytics(iter, delay);
   }
 }
