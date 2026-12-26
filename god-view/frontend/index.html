@@ -62,6 +62,11 @@
         <span>PACKETS &amp; RULES</span>
         <span id="pe-rules-hit-badge" class="pe-ws-tab-count">0 HITS</span>
       </button>
+      <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="edgecases">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 2h4M7 2v4l-3.8 6.3A1 1 0 0 0 4 13.8h8a1 1 0 0 0 .8-1.5L9 6V2"/><path d="M5.2 10h5.6"/></svg>
+        <span>EDGE CASE LAB</span>
+        <span id="pe-edgecases-count-badge" class="pe-ws-tab-count">15 CASES</span>
+      </button>
       <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="all">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect x="9" y="9" width="5.5" height="5.5" rx="1"/></svg>
         <span>FULL VIEW</span>
@@ -158,6 +163,17 @@
         LAN CONFIG
       </button>
     </div>
+  </section>
+
+  <!-- MIX-04: MIX CAMPAIGN STATUS BAR (Concurrent Mix vs Rapid Rotation) -->
+  <section class="mix-campaign-bar hidden" id="mix-campaign-bar" aria-label="Trạng thái chiến dịch tấn công Mix" aria-live="polite">
+    <div class="mix-bar-left">
+      <span id="mix-mode-badge" class="mix-mode-pill">CONCURRENT MIX</span>
+      <span id="mix-state-badge" class="badge badge-normal">IDLE</span>
+      <span id="mix-campaign-id" class="mix-campaign-id">--</span>
+    </div>
+    <div class="mix-bar-center" id="mix-bar-details"></div>
+    <div class="mix-bar-right" id="mix-bar-meta"></div>
   </section>
 
   <!-- W6-T1: 1-TOUCH LAB RESET CONFIRMATION BANNER -->
@@ -891,6 +907,82 @@
     </div>
 
     <!-- =========================================================================
+         WORKSPACE VIEW 4 (EC-UI-02): EDGE CASE LAB (2-LIST ARCHITECTURE)
+         ========================================================================= -->
+    <div class="pe-edgecases-stage" id="ws-pane-edgecases" aria-label="Edge Case Lab 2-List">
+      <div class="ec-layout">
+        <!-- LIST 1 (TRÁI): 6 KỊCH BẢN CHÍNH CHIA THEO 3 LỚP PHÒNG THỦ -->
+        <aside class="card ec-scenario-card" aria-label="Danh sách 6 kịch bản tấn công chính">
+          <div class="card-header">
+            <div class="card-title">
+              6 KỊCH BẢN CHÍNH
+              <span id="ec-summary-badge" class="badge badge-normal">0 / 15 PASS</span>
+            </div>
+            <div class="card-badges">
+              <button type="button" id="btn-ec-refresh" class="cyber-btn btn-sm" title="Tải lại danh mục Edge Case từ Backend">
+                TẢI LẠI
+              </button>
+            </div>
+          </div>
+          <div class="ec-scenario-list" id="ec-scenario-list">
+            <div class="sniffer-empty">Đang tải danh mục 6 kịch bản Edge Case...</div>
+          </div>
+        </aside>
+
+        <!-- LIST 2 (PHẢI): CÁC EDGE CASE THUỘC KỊCH BẢN ĐANG CHỌN -->
+        <section class="card ec-cases-card" aria-label="Danh sách Edge Case của kịch bản đang chọn">
+          <div class="card-header ec-cases-header">
+            <div class="ec-selected-heading">
+              <div class="card-title">
+                <span id="ec-selected-scenario-title">CHỌN KỊCH BẢN Ở DANH SÁCH BÊN TRÁI</span>
+                <span id="ec-selected-layer-badge" class="badge badge-shield">L1 · NETWORK</span>
+              </div>
+              <div class="ec-selected-desc" id="ec-selected-scenario-desc">
+                Chọn 1 trong 6 kịch bản chính để xem danh sách Edge Case và chạy kiểm chứng trực tiếp.
+              </div>
+            </div>
+            <div class="ec-header-actions">
+              <button type="button" id="btn-ec-run-scenario" class="cyber-btn btn-sm btn-ec-run-all" disabled>
+                CHẠY TẤT CẢ CASE KỊCH BẢN NÀY
+              </button>
+              <button type="button" id="btn-ec-reset-lab" class="cyber-btn btn-sm btn-danger" title="Khôi phục trạng thái sạch toàn Lab (1-Touch Reset Lab)">
+                RESET LAB
+              </button>
+            </div>
+          </div>
+
+          <div id="ec-feedback-banner" class="ec-feedback hidden" role="status" aria-live="polite"></div>
+
+          <div class="ec-case-list" id="ec-case-list">
+            <div class="sniffer-empty">Đang tải danh sách Edge Case...</div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- =========================================================================
+         CORR-04: COORDINATED MULTI-LAYER INCIDENTS CARD
+         ========================================================================= -->
+    <section class="card correlation-card" id="correlation-incidents-card" aria-label="Sự cố tấn công phối hợp đa lớp">
+      <div class="card-header">
+        <div class="card-title">
+          COORDINATED MULTI-LAYER INCIDENTS
+          <span id="corr-count-badge" class="badge badge-normal">0 INCIDENTS</span>
+        </div>
+        <div class="card-badges">
+          <span id="corr-escalated-badge" class="badge badge-shield inactive">0 ESCALATED</span>
+          <span id="corr-max-risk-badge" class="badge badge-normal">MAX RISK: 0/100</span>
+        </div>
+      </div>
+      <div id="corr-feedback" class="corr-feedback hidden" role="status" aria-live="polite"></div>
+      <div class="corr-body" id="correlation-incidents-list" aria-live="polite">
+        <div class="corr-empty">
+          Chưa phát hiện sự cố phối hợp đa lớp (&ge; 2 lớp phòng thủ từ cùng một IP nguồn trong cửa sổ tương quan).
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
          DASHBOARD ANALYTICS & BEFORE/AFTER DEFENSE COMPARISON + EXPORT SNAPSHOT
          ========================================================================= -->
     <section class="card analytics-card" id="analytics-dashboard-section" aria-label="Thống Kê Phòng Thủ 3 Lớp & Xuất Báo Cáo">
@@ -1161,22 +1253,6 @@
     if (typeof io === 'undefined') {
       document.write('<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"><\/script>');
     }
-    // Workspace Tab Switcher (Preserves all DOM elements & triggers canvas resize)
-    document.addEventListener('DOMContentLoaded', () => {
-      const tabs = document.querySelectorAll('.pe-ws-tab[data-ws-target]');
-      tabs.forEach((tab) => {
-        tab.addEventListener('click', () => {
-          const target = tab.getAttribute('data-ws-target');
-          document.body.setAttribute('data-active-workspace', target);
-          tabs.forEach((t) => {
-            const active = t === tab;
-            t.classList.toggle('is-active', active);
-            t.setAttribute('aria-selected', active ? 'true' : 'false');
-          });
-          window.dispatchEvent(new Event('resize'));
-        });
-      });
-    });
   </script>
   <script src="app.js"></script>
 </body>

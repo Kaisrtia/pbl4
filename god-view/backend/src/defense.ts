@@ -46,6 +46,7 @@ export interface AutoMitigationTriggerOutcome {
   triggered: boolean;
   blocked_ip: string | null;
   shield_enabled: DefenseLayerId | null;
+  shields_enabled: DefenseLayerId[];
   entry: IpBlockEntry | null;
   reaction_latency_ms: number | null;
 }
@@ -68,11 +69,26 @@ export interface ThreeMachineResetResult {
   target_blocklist_cleared: boolean;
   target_agent_reset: boolean;
   attacker_reset: boolean;
+  attacker_mix_stopped?: boolean;
+  attacker_runs_stopped?: boolean;
 }
 
 function normalizeIpKey(ip: string): string {
   const cleaned = String(ip || '').trim().replace(/^::ffff:/, '');
   return cleaned === '::1' ? '127.0.0.1' : cleaned;
+}
+
+/**
+ * EC-SQLI-02: Hợp nhất mức chặn Blocklist theo nguyên tắc CHỈ NÂNG CẤP
+ * (L3_APP_BAN + L1_IPTABLES -> BOTH; không bao giờ hạ từ BOTH xuống L3_APP_BAN).
+ */
+export function mergeEnforcement(
+  existing: IpBlockEnforcementLayer | undefined,
+  incoming: IpBlockEnforcementLayer,
+): IpBlockEnforcementLayer {
+  if (!existing || existing === incoming) return incoming;
+  if (existing === 'BOTH' || incoming === 'BOTH') return 'BOTH';
+  return 'BOTH';
 }
 
 /**
@@ -92,6 +108,7 @@ export class TargetDefense {
   private targetUrl: string;
   private targetAgentUrl: string;
   private attackerUrl: string;
+  private attackerApiToken?: string;
   private pending: Promise<unknown> = Promise.resolve();
 
   // F3-T1: Auto-Mitigation & Active IP Blocklist State
@@ -100,6 +117,7 @@ export class TargetDefense {
   private autoEnableShieldEnabled = true;
   private whitelistIps: Set<string> = new Set(['127.0.0.1', '::1']);
   private readonly blocklist = new Map<string, IpBlockEntry>();
+  private readonly inFlightBlocks = new Map<string, Promise<IpBlockExecutionResult>>();
   private autoMitigationUpdatedAt = new Date().toISOString();
   private lastReactionMs: number | null = null;
   private totalReactionMs = 0;
@@ -110,15 +128,31 @@ export class TargetDefense {
     options?: {
       targetAgentUrl?: string;
       attackerUrl?: string;
+      attackerApiToken?: string;
       whitelistIps?: string[];
     },
   ) {
     this.targetUrl = targetUrl.trim().replace(/\/+$/, '');
     this.targetAgentUrl = (options?.targetAgentUrl || '').trim().replace(/\/+$/, '');
     this.attackerUrl = (options?.attackerUrl || '').trim().replace(/\/+$/, '');
+    if (options?.attackerApiToken !== undefined) {
+      this.attackerApiToken = options.attackerApiToken.trim();
+    }
     if (Array.isArray(options?.whitelistIps)) {
       this.setWhitelistIps(options.whitelistIps);
     }
+  }
+
+  private getAttackerHeaders(): Record<string, string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const token =
+      this.attackerApiToken !== undefined
+        ? this.attackerApiToken
+        : (process.env.ATTACKER_API_TOKEN || '').trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
   }
 
   getTargetUrl(): string {
@@ -158,6 +192,21 @@ export class TargetDefense {
   isWhitelisted(ip: string): boolean {
     const norm = normalizeIpKey(ip);
     return this.whitelistIps.has(norm) || norm === 'localhost';
+  }
+
+  isIpBlocked(ip: string): boolean {
+    const norm = normalizeIpKey(ip);
+    const entry = this.blocklist.get(norm);
+    if (!entry) return false;
+    if (entry.expires_at) {
+      const expMs = Date.parse(entry.expires_at);
+      if (Number.isFinite(expMs) && expMs <= Date.now()) {
+        this.blocklist.delete(norm);
+        this.autoMitigationUpdatedAt = new Date().toISOString();
+        return false;
+      }
+    }
+    return Boolean(entry.active);
   }
 
   /**
@@ -260,9 +309,20 @@ export class TargetDefense {
       );
     }
 
-    const enforcement: IpBlockEnforcementLayer = params.enforcement || 'BOTH';
-    const nowIso = new Date().toISOString();
     const existing = this.blocklist.get(normIp);
+    const enforcement: IpBlockEnforcementLayer = mergeEnforcement(
+      existing?.enforcement,
+      params.enforcement || 'BOTH',
+    );
+    const inFlightKey = `${normIp}:${enforcement}`;
+    if (params.source === 'AUTO_RULE') {
+      const existingInFlight = this.inFlightBlocks.get(inFlightKey);
+      if (existingInFlight) {
+        return existingInFlight;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
     const expiresAt =
       typeof params.duration_ms === 'number' && params.duration_ms > 0
         ? new Date(Date.now() + params.duration_ms).toISOString()
@@ -282,62 +342,75 @@ export class TargetDefense {
     this.blocklist.set(normIp, entry);
     this.autoMitigationUpdatedAt = nowIso;
 
-    let l1Synced = false;
-    let l3Synced = false;
+    const executeSync = (async (): Promise<IpBlockExecutionResult> => {
+      let l1Synced = false;
+      let l3Synced = false;
 
-    const tasks: Promise<void>[] = [];
+      const tasks: Promise<void>[] = [];
 
-    if (enforcement === 'L3_APP_BAN' || enforcement === 'BOTH') {
-      tasks.push(
-        fetch(`${this.targetUrl}/api/defense/blocklist/block`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ip: normIp,
-            mode: params.source === 'AUTO_RULE' ? 'AUTO' : 'MANUAL',
-            rule_id: entry.rule_id ?? undefined,
-            reason: `[${params.source}] ${entry.reason}`,
-            duration_ms: params.duration_ms ?? null,
-          }),
-          signal: AbortSignal.timeout(1500),
-        })
-          .then((res) => {
-            if (res.ok) l3Synced = true;
+      if (enforcement === 'L3_APP_BAN' || enforcement === 'BOTH') {
+        tasks.push(
+          fetch(`${this.targetUrl}/api/defense/blocklist/block`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ip: normIp,
+              mode: params.source === 'AUTO_RULE' ? 'AUTO' : 'MANUAL',
+              rule_id: entry.rule_id ?? undefined,
+              reason: `[${params.source}] ${entry.reason}`,
+              duration_ms: params.duration_ms ?? null,
+            }),
+            signal: AbortSignal.timeout(1500),
           })
-          .catch(() => {
-            l3Synced = false;
-          }),
-      );
+            .then((res) => {
+              if (res.ok) l3Synced = true;
+            })
+            .catch(() => {
+              l3Synced = false;
+            }),
+        );
+      }
+
+      if ((enforcement === 'L1_IPTABLES' || enforcement === 'BOTH') && this.targetAgentUrl) {
+        tasks.push(
+          fetch(`${this.targetAgentUrl}/api/blocklist/block`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              schema_version: '2.0',
+              action: 'BLOCK',
+              ip: normIp,
+              source: params.source,
+              enforcement,
+              reason: entry.reason,
+              rule_id: entry.rule_id,
+              requested_at: nowIso,
+            }),
+            signal: AbortSignal.timeout(1500),
+          })
+            .then((res) => {
+              if (res.ok) l1Synced = true;
+            })
+            .catch(() => {
+              l1Synced = false;
+            }),
+        );
+      }
+
+      await Promise.all(tasks);
+      return { entry: { ...entry }, l1_synced: l1Synced, l3_synced: l3Synced };
+    })();
+
+    if (params.source === 'AUTO_RULE') {
+      this.inFlightBlocks.set(inFlightKey, executeSync);
+      executeSync.finally(() => {
+        if (this.inFlightBlocks.get(inFlightKey) === executeSync) {
+          this.inFlightBlocks.delete(inFlightKey);
+        }
+      });
     }
 
-    if ((enforcement === 'L1_IPTABLES' || enforcement === 'BOTH') && this.targetAgentUrl) {
-      tasks.push(
-        fetch(`${this.targetAgentUrl}/api/blocklist/block`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            schema_version: '2.0',
-            action: 'BLOCK',
-            ip: normIp,
-            source: params.source,
-            enforcement,
-            reason: entry.reason,
-            rule_id: entry.rule_id,
-            requested_at: nowIso,
-          }),
-          signal: AbortSignal.timeout(1500),
-        })
-          .then((res) => {
-            if (res.ok) l1Synced = true;
-          })
-          .catch(() => {
-            l1Synced = false;
-          }),
-      );
-    }
-
-    await Promise.all(tasks);
-    return { entry: { ...entry }, l1_synced: l1Synced, l3_synced: l3Synced };
+    return executeSync;
   }
 
   /**
@@ -351,6 +424,11 @@ export class TargetDefense {
   }> {
     const normIp = normalizeIpKey(ip);
     const removed = this.blocklist.delete(normIp);
+    for (const key of this.inFlightBlocks.keys()) {
+      if (key.startsWith(`${normIp}:`)) {
+        this.inFlightBlocks.delete(key);
+      }
+    }
     this.autoMitigationUpdatedAt = new Date().toISOString();
 
     let l1Synced = false;
@@ -403,6 +481,7 @@ export class TargetDefense {
   async clearBlocklist(): Promise<{ cleared_count: number; l1_synced: boolean; l3_synced: boolean }> {
     const clearedCount = this.blocklist.size;
     this.blocklist.clear();
+    this.inFlightBlocks.clear();
     this.autoMitigationUpdatedAt = new Date().toISOString();
 
     let l1Synced = false;
@@ -455,17 +534,20 @@ export class TargetDefense {
     if (!isValidIpv4OrHost(normIp)) {
       return { changed: false, entry: null };
     }
-    // Bỏ qua nếu bản ghi từ Target đã hết hạn
+    const existing = this.blocklist.get(normIp);
+    // Bỏ qua nếu bản ghi từ Target đã hết hạn (chỉ xóa entry thuần L3_APP_BAN, giữ nguyên BOTH / L1_IPTABLES)
     if (params.expires_at) {
       const expMs = Date.parse(params.expires_at);
       if (Number.isFinite(expMs) && expMs <= Date.now()) {
-        const existed = this.blocklist.delete(normIp);
-        if (existed) this.autoMitigationUpdatedAt = new Date().toISOString();
-        return { changed: existed, entry: null };
+        if (existing?.enforcement === 'L3_APP_BAN') {
+          this.blocklist.delete(normIp);
+          this.autoMitigationUpdatedAt = new Date().toISOString();
+          return { changed: true, entry: null };
+        }
+        return { changed: false, entry: existing ? { ...existing } : null };
       }
     }
 
-    const existing = this.blocklist.get(normIp);
     const source: IpBlockActionSource =
       String(params.mode || '').toUpperCase() === 'MANUAL' ? 'MANUAL_ADMIN' : 'AUTO_RULE';
     const nextReason =
@@ -480,14 +562,20 @@ export class TargetDefense {
       ? Math.max(existing?.hit_count || 0, params.violation_count || 1)
       : Math.max((existing?.hit_count || 0) + 1, params.violation_count || 1);
 
+    const nextEnforcement = mergeEnforcement(existing?.enforcement, 'L3_APP_BAN');
+    const nextExpiresAt =
+      existing && existing.enforcement !== 'L3_APP_BAN' && existing.expires_at === null
+        ? null
+        : params.expires_at ?? existing?.expires_at ?? null;
+
     const entry: IpBlockEntry = {
       ip: normIp,
       reason: nextReason,
       rule_id: nextRuleId,
       source: existing?.source || source,
-      enforcement: existing?.enforcement || 'L3_APP_BAN',
+      enforcement: nextEnforcement,
       blocked_at: existing?.blocked_at || params.blocked_at || nowIso,
-      expires_at: params.expires_at ?? existing?.expires_at ?? null,
+      expires_at: nextExpiresAt,
       active: true,
       hit_count: nextHitCount,
     };
@@ -496,6 +584,7 @@ export class TargetDefense {
       !existing ||
       existing.reason !== entry.reason ||
       existing.rule_id !== entry.rule_id ||
+      existing.enforcement !== entry.enforcement ||
       existing.expires_at !== entry.expires_at ||
       existing.hit_count !== entry.hit_count;
 
@@ -578,38 +667,94 @@ export class TargetDefense {
         triggered: false,
         blocked_ip: null,
         shield_enabled: null,
+        shields_enabled: [],
         entry: null,
         reaction_latency_ms: null,
       };
     }
 
     const t0 = performance.now();
-    let shieldEnabled: DefenseLayerId | null = null;
+    const shieldsEnabled: DefenseLayerId[] = [];
     let blockedIp: string | null = null;
     let entry: IpBlockEntry | null = null;
+    const isDistributedSpoofedSyn =
+      hit.rule_id === 'L1-SYN-001' && Boolean(hit.metadata?.distributed_spoofed_syn);
+    const isWhitelistSpoofSyn =
+      hit.rule_id === 'L1-SYN-001' &&
+      !isDistributedSpoofedSyn &&
+      (Boolean(hit.metadata?.whitelist_spoof_suspected) || this.isWhitelisted(hit.src_ip));
+    const isArpMacMismatch = Boolean(hit.metadata?.arp_mac_mismatch);
+    const requiresProtocolSynShields = isDistributedSpoofedSyn || isWhitelistSpoofSyn;
 
     // 1) Tự động bật lớp khiên tương ứng nếu Auto-Enable Shield đang bật (đồng bộ thật tới Máy 1)
     if (this.autoEnableShieldEnabled) {
-      if (hit.defense_layer === 'L1_NETWORK' && !this.l1Network) {
+      if (requiresProtocolSynShields) {
+        // EC-S2-01 & EC-S2-02: SYN Flood giả mạo IP ngẫu nhiên hoặc giả mạo IP Whitelist
+        // -> bật đồng thời Khiên giao thức L1 (SYN rate-limit) + L2 (tcp_syncookies)
+        const syncTasks: Promise<void>[] = [];
+        if (!this.l1Network) {
+          shieldsEnabled.push('l1');
+          syncTasks.push(this.setLayerAndSync('l1', true).then(() => undefined));
+        }
+        if (!this.l2Os) {
+          shieldsEnabled.push('l2');
+          syncTasks.push(this.setLayerAndSync('l2', true).then(() => undefined));
+        }
+        if (syncTasks.length > 0) {
+          await Promise.all(syncTasks);
+        }
+      } else if ((isArpMacMismatch || hit.defense_layer === 'L1_NETWORK') && !this.l1Network) {
         await this.setLayerAndSync('l1', true);
-        shieldEnabled = 'l1';
+        shieldsEnabled.push('l1');
       } else if (hit.defense_layer === 'L2_OS' && !this.l2Os) {
         await this.setLayerAndSync('l2', true);
-        shieldEnabled = 'l2';
+        shieldsEnabled.push('l2');
       } else if (hit.defense_layer === 'L3_APP' && this.state !== true) {
         try {
           await this.change(true);
-          shieldEnabled = 'l3';
+          shieldsEnabled.push('l3');
         } catch {
           // Target App offline; vẫn tiếp tục ghi nhận blocklist cục bộ
         }
       }
     }
 
-    // 2) Tự động chặn IP nguồn khi Auto-Block IP đang bật (áp dụng cho mọi rule tấn công hợp lệ, kể cả S1 SSH Chain)
-    const shouldBlock = this.autoBlockIpEnabled;
+    const shieldEnabled: DefenseLayerId | null = shieldsEnabled[0] ?? null;
 
-    if (shouldBlock && isValidIpv4OrHost(hit.src_ip) && !this.isWhitelisted(hit.src_ip)) {
+    // 2) Tự động chặn IP nguồn khi Auto-Block IP đang bật
+    // EC-S2-01 & EC-S2-02: Không chặn IP rác (random spoof) và tuyệt đối không khóa IP Whitelist (SIEM Monitor)
+    // EC-S5-01: Không chặn nhầm IP nạn nhân (Target/Client) khi ARP Reply giả mạo MAC lệch
+    const shouldBlock = this.autoBlockIpEnabled && !requiresProtocolSynShields && !isArpMacMismatch;
+
+    if (isDistributedSpoofedSyn) {
+      hit.metadata = {
+        ...(hit.metadata || {}),
+        mitigation_strategy: 'PROTOCOL_SHIELD_L1_L2',
+        ip_block_skipped_reason: 'distributed_spoofed_syn',
+      };
+      if (shieldsEnabled.length > 0 && hit.mitigation_applied === 'NONE') {
+        hit.mitigation_applied = 'SHIELD_BLOCKED';
+      }
+    } else if (isWhitelistSpoofSyn) {
+      hit.metadata = {
+        ...(hit.metadata || {}),
+        whitelist_spoof_suspected: true,
+        mitigation_strategy: 'PROTOCOL_SHIELD_L1_L2',
+        ip_block_skipped_reason: 'whitelist_protected',
+      };
+      if (shieldsEnabled.length > 0 && hit.mitigation_applied === 'NONE') {
+        hit.mitigation_applied = 'SHIELD_BLOCKED';
+      }
+    } else if (isArpMacMismatch) {
+      hit.metadata = {
+        ...(hit.metadata || {}),
+        mitigation_strategy: 'STATIC_ARP_SHIELD_L1',
+        ip_block_skipped_reason: 'arp_spoofed_victim_ip',
+      };
+      if ((shieldsEnabled.length > 0 || this.l1Network) && hit.mitigation_applied === 'NONE') {
+        hit.mitigation_applied = 'SHIELD_BLOCKED';
+      }
+    } else if (shouldBlock && isValidIpv4OrHost(hit.src_ip) && !this.isWhitelisted(hit.src_ip)) {
       try {
         const enforcement: IpBlockEnforcementLayer = 'BOTH';
         const res = await this.blockIp({
@@ -629,7 +774,7 @@ export class TargetDefense {
       hit.mitigation_applied = 'SHIELD_BLOCKED';
     }
 
-    const triggered = Boolean(blockedIp || shieldEnabled);
+    const triggered = Boolean(blockedIp || shieldsEnabled.length > 0);
     let reactionLatencyMs: number | null = null;
     if (triggered) {
       reactionLatencyMs = Math.max(1, Math.round((performance.now() - t0) * 10) / 10);
@@ -643,6 +788,7 @@ export class TargetDefense {
       triggered,
       blocked_ip: blockedIp,
       shield_enabled: shieldEnabled,
+      shields_enabled: shieldsEnabled,
       entry,
       reaction_latency_ms: reactionLatencyMs,
     };
@@ -721,6 +867,7 @@ export class TargetDefense {
     this.l1Network = false;
     this.l2Os = false;
     this.blocklist.clear();
+    this.inFlightBlocks.clear();
     this.lastReactionMs = null;
     this.totalReactionMs = 0;
     this.totalAutoActions = 0;
@@ -731,6 +878,8 @@ export class TargetDefense {
     let targetBlocklistCleared = false;
     let targetAgentReset = false;
     let attackerReset = false;
+    let attackerMixStopped = false;
+    let attackerRunsStopped = false;
 
     const resetTargetPromise = (async () => {
       let shouldFallbackToggle = false;
@@ -817,15 +966,30 @@ export class TargetDefense {
           .catch(() => undefined)
       : Promise.resolve();
 
-    const resetAttackerPromise = this.attackerUrl
-      ? fetch(`${this.attackerUrl}/api/runs/stop-all`, {
+    const attackerHeaders = this.getAttackerHeaders();
+
+    const stopAttackerMixPromise = this.attackerUrl
+      ? fetch(`${this.attackerUrl}/api/v1/mix/stop`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: attackerHeaders,
           body: JSON.stringify({ source: 'god-view-1-touch-reset' }),
           signal: AbortSignal.timeout(1200),
         })
           .then((res) => {
-            if (res.ok) attackerReset = true;
+            if (res.ok) attackerMixStopped = true;
+          })
+          .catch(() => undefined)
+      : Promise.resolve();
+
+    const resetAttackerPromise = this.attackerUrl
+      ? fetch(`${this.attackerUrl}/api/runs/stop-all`, {
+          method: 'POST',
+          headers: attackerHeaders,
+          body: JSON.stringify({ source: 'god-view-1-touch-reset' }),
+          signal: AbortSignal.timeout(1200),
+        })
+          .then((res) => {
+            if (res.ok) attackerRunsStopped = true;
           })
           .catch(() => undefined)
       : Promise.resolve();
@@ -834,8 +998,11 @@ export class TargetDefense {
       resetTargetPromise,
       clearTargetBlocklistPromise,
       resetAgentPromise,
+      stopAttackerMixPromise,
       resetAttackerPromise,
     ]);
+
+    attackerReset = attackerMixStopped || attackerRunsStopped;
 
     // Nếu công tắc Auto-Mitigation vẫn đang bật trên Monitor sau Reset Lab, đồng bộ lại cờ auto_block xuống Target
     if (this.autoMitigationEnabled && this.autoBlockIpEnabled && targetReset) {
@@ -857,6 +1024,8 @@ export class TargetDefense {
       target_blocklist_cleared: targetBlocklistCleared,
       target_agent_reset: targetAgentReset,
       attacker_reset: attackerReset,
+      attacker_mix_stopped: attackerMixStopped,
+      attacker_runs_stopped: attackerRunsStopped,
     };
   }
 

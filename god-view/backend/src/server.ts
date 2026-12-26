@@ -28,6 +28,9 @@ import type { AttackEvent } from '@shared/schemas/attack-event';
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 import { TargetDefense, isDefenseSubFlag, isDefenseLayerId } from './defense';
+import { MixCampaignTracker, MixValidationError } from './mix-campaign';
+import { MultiLayerCorrelationEngine } from './correlation-engine';
+import { EdgeCaseRunner } from './edge-case-runner';
 
 const app = express();
 const server = http.createServer(app);
@@ -56,6 +59,161 @@ const defense = new TargetDefense(initialLanEndpoints.target_app_url, {
   whitelistIps: initialLanEndpoints.whitelist_ips,
 });
 const detectionEngine = new DetectionRulesEngine({ maxPackets: 300, maxHits: 200 });
+const mixCampaign = new MixCampaignTracker();
+const correlationEngine = new MultiLayerCorrelationEngine({ windowMs: 25_000 });
+const pendingEscalationIps = new Set<string>();
+let correlationDirty = false;
+
+detectionEngine.setRuleSignalListener((signal) => {
+  if (isResettingLab) return;
+  const rec = correlationEngine.recordSignal({
+    source_ip: signal.source_ip,
+    rule_id: signal.rule_id,
+    timestamp: signal.timestamp,
+  });
+  if (rec.changed) {
+    correlationDirty = true;
+  }
+  if (rec.shouldEscalate && rec.incident) {
+    pendingEscalationIps.add(rec.incident.source_ip);
+  }
+});
+
+function broadcastMixCampaign() {
+  io.emit('MIX_CAMPAIGN_UPDATE', {
+    mix_campaign: mixCampaign.getState(),
+  });
+}
+
+function broadcastCorrelation() {
+  io.emit('CORRELATION_UPDATE', {
+    incidents: correlationEngine.getIncidents(),
+    summary: correlationEngine.getSummary(),
+  });
+}
+
+/**
+ * CORR-02 & CORR-06: Tự động leo thang chặn mạnh ở tầng L1 (BOTH / CORR-MULTI-L1) khi một IP
+ * tấn công >= 2 lớp trong cửa sổ trượt 25s, tôn trọng tuyệt đối Monitor Whitelist.
+ */
+async function flushCorrelationEscalations(): Promise<void> {
+  const startEpoch = labResetEpoch;
+  if (isResettingLab) {
+    pendingEscalationIps.clear();
+    correlationDirty = false;
+    return;
+  }
+
+  const ipsToProcess = [...pendingEscalationIps];
+  pendingEscalationIps.clear();
+  let shieldChanged = false;
+  let autoMitChanged = false;
+
+  if (ipsToProcess.length > 0) {
+    const autoState = defense.getAutoMitigationState();
+    const incidents = correlationEngine.getIncidents();
+
+    for (const sourceIp of ipsToProcess) {
+      if (isResettingLab || startEpoch !== labResetEpoch) return;
+      const incident = incidents.find((inc) => inc.source_ip === sourceIp);
+      if (!incident) continue;
+
+      if (defense.isWhitelisted(sourceIp)) {
+        let l1EnabledNow = false;
+        if (autoState.enabled && autoState.auto_enable_shield && !defense.l1Network) {
+          await defense.setLayerAndSync('l1', true);
+          if (isResettingLab || startEpoch !== labResetEpoch) return;
+          applyLayerSideEffects('l1', true);
+          l1EnabledNow = true;
+          shieldChanged = true;
+        }
+        correlationEngine.markWhitelistProtected(sourceIp, {
+          l1ShieldEnabled: l1EnabledNow || defense.l1Network,
+        });
+        correlationDirty = true;
+        continue;
+      }
+
+      if (!autoState.enabled) {
+        continue;
+      }
+
+      let l1EnabledNow = false;
+      if (autoState.auto_enable_shield && !defense.l1Network) {
+        await defense.setLayerAndSync('l1', true);
+        if (isResettingLab || startEpoch !== labResetEpoch) return;
+        applyLayerSideEffects('l1', true);
+        l1EnabledNow = true;
+        shieldChanged = true;
+      }
+
+      if (autoState.auto_block_ip) {
+        try {
+          const res = await defense.blockIp({
+            ip: sourceIp,
+            reason: `Multi-layer coordinated attack (${incident.layers.join(' + ')}, risk=${incident.risk_score}/100)`,
+            source: 'AUTO_RULE',
+            enforcement: 'BOTH',
+            rule_id: 'CORR-MULTI-L1',
+          });
+          if (isResettingLab || startEpoch !== labResetEpoch) return;
+          correlationEngine.markEscalated(sourceIp, {
+            enforcement: res.entry.enforcement,
+            l1ShieldEnabled: l1EnabledNow || defense.l1Network,
+          });
+          autoMitChanged = true;
+          correlationDirty = true;
+        } catch {
+          // Bỏ qua nếu IP thuộc whitelist hoặc không hợp lệ
+        }
+      } else if (autoState.auto_enable_shield && (l1EnabledNow || defense.l1Network)) {
+        correlationEngine.markEscalated(sourceIp, {
+          enforcement: 'L1_IPTABLES',
+          l1ShieldEnabled: true,
+        });
+        correlationDirty = true;
+      }
+    }
+  }
+
+  if (isResettingLab || startEpoch !== labResetEpoch) return;
+  if (shieldChanged) broadcastDefense();
+  if (autoMitChanged) broadcastAutoMitigation();
+  if (correlationDirty) {
+    correlationDirty = false;
+    broadcastCorrelation();
+  }
+}
+
+const edgeCaseRunner = new EdgeCaseRunner({
+  getBaseUrl: () => {
+    const addr = server.address();
+    if (addr && typeof addr === 'object') {
+      return `http://127.0.0.1:${addr.port}`;
+    }
+    return `http://127.0.0.1:${config.port}`;
+  },
+  getNodes: () => config.nodes,
+  resetLocalLabForTest: async () => {
+    await defense.setAutoMitigation({
+      enabled: false,
+      auto_block_ip: true,
+      auto_enable_shield: true,
+    });
+    await Promise.all([
+      defense.setLayerAndSync('l1', false),
+      defense.setLayerAndSync('l2', false),
+      defense.change(false).catch(() => undefined),
+    ]);
+    await defense.clearBlocklist();
+    clearLocalTelemetryState();
+    socketMetrics.source = 'simulated';
+    broadcastDefense();
+    broadcastAutoMitigation();
+    broadcastMixCampaign();
+    broadcastCorrelation();
+  },
+});
 
 function broadcastAutoMitigation() {
   io.emit('AUTO_MITIGATION_UPDATE', {
@@ -67,52 +225,69 @@ interface ProcessRuleHitsResult {
   anyTriggered: boolean;
   shieldChanged: boolean;
   enabledShields: Set<'l1' | 'l2' | 'l3'>;
+  blockedIps: Set<string>;
 }
 
 async function processRuleHitsWithAutoMitigation(
   hits: DetectionRuleHitEvent[],
 ): Promise<ProcessRuleHitsResult> {
+  const startEpoch = labResetEpoch;
   const result: ProcessRuleHitsResult = {
     anyTriggered: false,
     shieldChanged: false,
     enabledShields: new Set(),
+    blockedIps: new Set(),
   };
   if (!hits.length || isResettingLab) return result;
   for (const hit of hits) {
+    if (isResettingLab || startEpoch !== labResetEpoch) return result;
     const prevMitigation = hit.mitigation_applied;
     const rule = detectionEngine.getRule(hit.rule_id);
     const outcome = await defense.handleRuleHitAutoMitigation(hit, rule);
+    if (isResettingLab || startEpoch !== labResetEpoch) return result;
     if (outcome.triggered) {
       result.anyTriggered = true;
+      if (outcome.blocked_ip) {
+        result.blockedIps.add(outcome.blocked_ip);
+      }
       detectionEngine.markHitMitigated(hit, prevMitigation);
-      if (outcome.shield_enabled === 'l1' || outcome.shield_enabled === 'l2') {
-        applyLayerSideEffects(outcome.shield_enabled, true);
-        result.shieldChanged = true;
-        result.enabledShields.add(outcome.shield_enabled);
-      } else if (outcome.shield_enabled === 'l3') {
-        if (osL7State.reverse_shell.active && osL7State.reverse_shell.kind !== 'ssh_chain') {
-          osL7State.pstree = createCleanProcessTree();
-          osL7State.suspicious_processes = [];
-          osL7State.reverse_shell = {
-            ...osL7State.reverse_shell,
-            active: false,
-            spawned_at: null,
-            shell_cmd: null,
-            pid: null,
-          };
-          osL7State.fd_metrics.process_count = countTreeProcesses(osL7State.pstree);
-          osL7State.last_updated = new Date().toISOString();
-          io.emit('OS_L7_STATE_UPDATE', {
-            os_l7_state: osL7State,
-            metrics: socketMetrics,
-          });
+      const newlyEnabledShields =
+        Array.isArray(outcome.shields_enabled) && outcome.shields_enabled.length > 0
+          ? outcome.shields_enabled
+          : outcome.shield_enabled
+            ? [outcome.shield_enabled]
+            : [];
+
+      for (const layer of newlyEnabledShields) {
+        if (layer === 'l1' || layer === 'l2') {
+          applyLayerSideEffects(layer, true);
+          result.shieldChanged = true;
+          result.enabledShields.add(layer);
+        } else if (layer === 'l3') {
+          if (osL7State.reverse_shell.active && osL7State.reverse_shell.kind !== 'ssh_chain') {
+            osL7State.pstree = createCleanProcessTree();
+            osL7State.suspicious_processes = [];
+            osL7State.reverse_shell = {
+              ...osL7State.reverse_shell,
+              active: false,
+              spawned_at: null,
+              shell_cmd: null,
+              pid: null,
+            };
+            osL7State.fd_metrics.process_count = countTreeProcesses(osL7State.pstree);
+            osL7State.last_updated = new Date().toISOString();
+            io.emit('OS_L7_STATE_UPDATE', {
+              os_l7_state: osL7State,
+              metrics: socketMetrics,
+            });
+          }
+          result.shieldChanged = true;
+          result.enabledShields.add('l3');
         }
-        result.shieldChanged = true;
-        result.enabledShields.add('l3');
       }
     }
   }
-  if (isResettingLab) return result;
+  if (isResettingLab || startEpoch !== labResetEpoch) return result;
   io.emit('RULE_HIT_UPDATE', {
     hits,
     rule_stats: detectionEngine.getRuleStats(),
@@ -139,7 +314,8 @@ const activeS3Runs = new Map<string, number>();
 const activeS1Runs = new Map<string, number>();
 let lastS3EndedAtMs = 0;
 const S3_RUN_TTL_MS = 60_000;
-const S3_SSH_SUPPRESS_GRACE_MS = 5_000;
+// EC-S1-01: Giảm grace window xuống 1500ms để S1 chạy ngay sau S3 không bị nuốt gói SSH đầu
+const S3_SSH_SUPPRESS_GRACE_MS = 1_500;
 
 function pruneActiveRuns(runs: Map<string, number>, nowMs: number) {
   for (const [runId, ts] of runs.entries()) {
@@ -473,7 +649,7 @@ function updateKillChainStageFromTag(tag: string, blocked: boolean, blockedByLab
   else if (tag === 'SQL_INJECTION' || tag === 'BRUTE_FORCE') stageNum = 2;
   else if (tag === 'COMMAND_INJECTION' || tag === 'REVERSE_SHELL') stageNum = 3;
   else if (tag === 'PATH_TRAVERSAL') stageNum = 4;
-  else if (tag === 'SYN_FLOOD' || tag === 'FD_EXHAUSTION') stageNum = 5;
+  else if (tag === 'SYN_FLOOD' || tag === 'FD_EXHAUSTION' || tag === 'HEAVY_DOS') stageNum = 5;
 
   if (!stageNum) return;
 
@@ -499,10 +675,13 @@ function computeFdStatus(openFds: number, maxFds: number): 'NORMAL' | 'WARNING' 
 }
 
 function updateFdMetrics(openFds: number, maxFds?: number, extraFile?: string) {
-  if (typeof maxFds === 'number' && maxFds > 0) {
-    osL7State.fd_metrics.max_fds = maxFds;
+  if (typeof maxFds === 'number' && Number.isFinite(maxFds) && maxFds > 0) {
+    osL7State.fd_metrics.max_fds = Math.round(maxFds);
+  } else if (!Number.isFinite(osL7State.fd_metrics.max_fds) || osL7State.fd_metrics.max_fds <= 0) {
+    osL7State.fd_metrics.max_fds = defense.l2Os ? 512 : 1024;
   }
-  const clamped = Math.max(12, Math.min(osL7State.fd_metrics.max_fds, Math.round(openFds)));
+  const safeOpen = Number.isFinite(openFds) ? openFds : osL7State.fd_metrics.open_fds;
+  const clamped = Math.max(12, Math.min(osL7State.fd_metrics.max_fds, Math.round(safeOpen)));
   osL7State.fd_metrics.open_fds = clamped;
   if (clamped > osL7State.fd_metrics.peak_fds) {
     osL7State.fd_metrics.peak_fds = clamped;
@@ -821,7 +1000,11 @@ function updateOsAndL7FromLog(log: TelemetryLog, options?: { autoMitigatedL3?: b
           : typeof log.rule_match?.observed_value === 'number'
             ? log.rule_match.observed_value
             : null;
-    const blocked = log.status_code === 429 || log.defense_action === 'rate_limited';
+    const blocked =
+      log.status_code === 429 ||
+      log.status_code === 403 ||
+      log.defense_action === 'rate_limited' ||
+      log.defense_action === 'blocked';
     appendL7Alert({
       timestamp: ts,
       category: 'HEAVY_DOS',
@@ -962,6 +1145,7 @@ function updateTcpMetrics(log: TelemetryLog) {
 }
 
 let isResettingLab = false;
+let labResetEpoch = 0;
 
 // Giảm dần các kết nối SYN_RECV theo chu kỳ nếu không có bão gói tin tiếp diễn (chỉ áp dụng ở chế độ simulated)
 const synDecayInterval = setInterval(() => {
@@ -1019,6 +1203,15 @@ server.on('close', () => clearInterval(synPpsTickInterval));
  * Điểm tiếp nhận bản tin TelemetryLog từ Target App, Client hoặc Attacker
  */
 app.post('/api/telemetry', async (req: Request, res: Response) => {
+  if (isResettingLab) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset in progress; incoming telemetry ignored.',
+    });
+    return;
+  }
+  const requestResetEpoch = labResetEpoch;
   const log: TelemetryLog = req.body;
 
   if (!log || !log.endpoint || typeof log.status_code !== 'number') {
@@ -1049,9 +1242,18 @@ app.post('/api/telemetry', async (req: Request, res: Response) => {
     anyTriggered: false,
     shieldChanged: false,
     enabledShields: new Set(),
+    blockedIps: new Set(),
   };
   if (l7Detection.rule_hit) {
     autoMitigationResult = await processRuleHitsWithAutoMitigation([l7Detection.rule_hit]);
+  }
+  if (isResettingLab || requestResetEpoch !== labResetEpoch) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset occurred during telemetry processing; stale telemetry discarded.',
+    });
+    return;
   }
 
   const autoMitState = defense.getAutoMitigationState();
@@ -1130,6 +1332,30 @@ app.post('/api/telemetry', async (req: Request, res: Response) => {
     }
   }
 
+  // MIX-02: Tự động trích xuất metadata Mix từ bản tin L7 Telemetry (tương thích ngược)
+  try {
+    const mixFromTel = mixCampaign.extractFromTelemetry(log);
+    if (mixFromTel.s1PhaseActivated) {
+      lastS3EndedAtMs = 0;
+    }
+    if (mixFromTel.changed) {
+      broadcastMixCampaign();
+    }
+  } catch {
+    // Bỏ qua metadata Mix không hợp lệ trên bản tin L7 bình thường
+  }
+
+  // CORR-02 & CORR-06: Đẩy mọi cảnh báo tương quan đa lớp (kể cả khi Adaptive Cooldown gộp)
+  await flushCorrelationEscalations();
+  if (isResettingLab || requestResetEpoch !== labResetEpoch) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset occurred during telemetry processing; stale telemetry discarded.',
+    });
+    return;
+  }
+
   // 3. Phát tán sự kiện thời gian thực qua WebSocket
   io.emit('GOD_VIEW_UPDATE', {
     log,
@@ -1141,6 +1367,7 @@ app.post('/api/telemetry', async (req: Request, res: Response) => {
     defense_l3_state: defense.state,
     defense_layers: defense.getLayersState(),
   });
+
   io.emit('PACKET_CAPTURE_UPDATE', {
     packets: [l7Detection.packet],
     packet_stats: detectionEngine.getPacketStats(),
@@ -1178,16 +1405,9 @@ app.get('/api/telemetry/history', (req: Request, res: Response) => {
  * Xóa rỗng toàn bộ Ring Buffer trong RAM
  */
 app.delete('/api/telemetry/clear', (req: Request, res: Response) => {
-  telemetryBuffer.clear();
-  attackEvents.clear();
-  resetScenarioRunTrackers();
-  socketMetrics.syn_recv = 0;
-  socketMetrics.established = 12;
-  socketMetrics.time_wait = 4;
-  resetNetworkState();
-  resetOsL7State();
-  resetKillChainState();
-  detectionEngine.reset();
+  clearLocalTelemetryState();
+  broadcastMixCampaign();
+  broadcastCorrelation();
 
   // Phát tín hiệu reset đến tất cả client đang kết nối
   io.emit('GOD_VIEW_RESET', {
@@ -1199,6 +1419,9 @@ app.delete('/api/telemetry/clear', (req: Request, res: Response) => {
     metrics: socketMetrics,
     defense_layers: defense.getLayersState(),
     detection_snapshot: detectionEngine.getSnapshot(),
+    mix_campaign: mixCampaign.getState(),
+    incidents: correlationEngine.getIncidents(),
+    correlation_summary: correlationEngine.getSummary(),
   });
 
   res.status(200).json({
@@ -1224,61 +1447,85 @@ function clearLocalTelemetryState() {
   resetOsL7State();
   resetKillChainState();
   detectionEngine.reset();
+  mixCampaign.reset();
+  correlationEngine.reset();
+  pendingEscalationIps.clear();
+  correlationDirty = false;
 }
 
-async function performFullLabReset(): Promise<LabResetSummary> {
-  const startTime = performance.now();
-  isResettingLab = true;
-  clearLocalTelemetryState();
+let activeResetPromise: Promise<LabResetSummary> | null = null;
 
-  let targetResetResult;
-  try {
-    targetResetResult = await defense.resetTargetAndLayers();
-  } finally {
-    // Dọn lại một lần nữa sau khi các lệnh stop-all / reset từ 3 máy hoàn tất để loại bỏ hoàn toàn gói tin đến trễ trong lúc reset
-    clearLocalTelemetryState();
-    isResettingLab = false;
+async function performFullLabReset(): Promise<LabResetSummary> {
+  if (activeResetPromise) {
+    return activeResetPromise;
   }
 
-  const elapsedMs = Math.max(1, Math.round(performance.now() - startTime));
-  const now = new Date().toISOString();
+  activeResetPromise = (async () => {
+    const startTime = performance.now();
+    isResettingLab = true;
+    labResetEpoch += 1;
+    clearLocalTelemetryState();
+    edgeCaseRunner.resetResults();
 
-  const summary: LabResetSummary = {
-    network_arp_restored: true,
-    mitm_disabled: true,
-    os_reverse_shell_killed: true,
-    fd_table_reset: true,
-    telemetry_buffer_cleared: true,
-    defense_shields_reset: true,
-    target_app_reset: targetResetResult.target_reset,
-    target_reset_details: targetResetResult.target_details,
-    elapsed_ms: elapsedMs,
-    within_3s_sla: elapsedMs <= 3000,
-    timestamp: now,
-  };
+    let targetResetResult;
+    try {
+      targetResetResult = await defense.resetTargetAndLayers();
+    } finally {
+      // Dọn lại một lần nữa sau khi các lệnh stop-all / reset từ 3 máy hoàn tất để loại bỏ hoàn toàn gói tin đến trễ trong lúc reset
+      clearLocalTelemetryState();
+      edgeCaseRunner.resetResults();
+      isResettingLab = false;
+    }
 
-  broadcastDefense();
-  broadcastAutoMitigation();
-  io.emit('GOD_VIEW_RESET', {
-    message: `Khôi phục trạng thái sạch toàn Lab 3 máy (1-Touch Reset) hoàn tất trong ${elapsedMs}ms (< 3000ms SLA).`,
-    timestamp: now,
-    reset_summary: {
-      ...summary,
-      target_blocklist_cleared: targetResetResult.target_blocklist_cleared,
-      target_agent_reset: targetResetResult.target_agent_reset,
-      attacker_reset: targetResetResult.attacker_reset,
-    },
-    network_state: networkState,
-    os_l7_state: osL7State,
-    kill_chain: killChainState,
-    metrics: socketMetrics,
-    defense_l3_state: defense.state,
-    defense_layers: defense.getLayersState(),
-    detection_snapshot: detectionEngine.getSnapshot(),
-    auto_mitigation: defense.getAutoMitigationState(),
+    const elapsedMs = Math.max(1, Math.round(performance.now() - startTime));
+    const now = new Date().toISOString();
+
+    const summary: LabResetSummary = {
+      network_arp_restored: true,
+      mitm_disabled: true,
+      os_reverse_shell_killed: true,
+      fd_table_reset: true,
+      telemetry_buffer_cleared: true,
+      defense_shields_reset: true,
+      target_app_reset: targetResetResult.target_reset,
+      target_reset_details: targetResetResult.target_details,
+      elapsed_ms: elapsedMs,
+      within_3s_sla: elapsedMs <= 3000,
+      timestamp: now,
+    };
+
+    broadcastDefense();
+    broadcastAutoMitigation();
+    broadcastMixCampaign();
+    broadcastCorrelation();
+    io.emit('GOD_VIEW_RESET', {
+      message: `Khôi phục trạng thái sạch toàn Lab 3 máy (1-Touch Reset) hoàn tất trong ${elapsedMs}ms (< 3000ms SLA).`,
+      timestamp: now,
+      reset_summary: {
+        ...summary,
+        target_blocklist_cleared: targetResetResult.target_blocklist_cleared,
+        target_agent_reset: targetResetResult.target_agent_reset,
+        attacker_reset: targetResetResult.attacker_reset,
+      },
+      network_state: networkState,
+      os_l7_state: osL7State,
+      kill_chain: killChainState,
+      metrics: socketMetrics,
+      defense_l3_state: defense.state,
+      defense_layers: defense.getLayersState(),
+      detection_snapshot: detectionEngine.getSnapshot(),
+      auto_mitigation: defense.getAutoMitigationState(),
+      mix_campaign: mixCampaign.getState(),
+      incidents: correlationEngine.getIncidents(),
+      correlation_summary: correlationEngine.getSummary(),
+    });
+
+    return summary;
+  })().finally(() => {
+    activeResetPromise = null;
   });
 
-  return summary;
+  return activeResetPromise;
 }
 
 app.post('/api/lab/reset', async (_req: Request, res: Response) => {
@@ -1388,21 +1635,56 @@ app.post('/api/telemetry/network', (req: Request, res: Response) => {
  * POST /api/telemetry/host
  * Điểm tiếp nhận thông số Kernel/OS & Network (/proc/net/tcp, /proc/net/arp, lsof, pstree) từ Telemetry Agent
  */
+function restoreCleanArpTable(nowIso: string = new Date().toISOString()) {
+  networkState.mitm_active = false;
+  networkState.arp_table = networkState.arp_table.map((entry) => ({
+    ...entry,
+    mac: entry.expected_mac || entry.mac,
+    spoofed: false,
+    updated_at: nowIso,
+  }));
+  networkState.last_updated = nowIso;
+}
+
+function isArpEntrySpoofed(entry: ArpCacheEntry | null | undefined): boolean {
+  if (!entry) return true;
+  if (entry.spoofed) return true;
+  const exp = entry.expected_mac?.trim().toLowerCase();
+  const obs = entry.mac?.trim().toLowerCase();
+  return Boolean(exp && obs && exp !== obs);
+}
+
 function applyHostArpTable(arpTable: ArpCacheEntry[], nowIso: string) {
   if (defense.l1Network) {
-    const cleanEntries = arpTable.filter((entry) => !entry?.spoofed);
+    // EC-S5-03: Khiên L1 (Static ARP) đang BẬT -> lọc bỏ mọi entry spoofed đến trễ và khóa cứng mitm_active = false
+    const cleanEntries = arpTable
+      .filter((entry) => entry && entry.ip && !isArpEntrySpoofed(entry))
+      .map((entry) => ({ ...entry, spoofed: false }));
     if (cleanEntries.length > 0) {
       networkState.arp_table = mergeArpTable(networkState.arp_table, cleanEntries);
     }
-    networkState.mitm_active = false;
+    restoreCleanArpTable(nowIso);
   } else {
-    networkState.arp_table = mergeArpTable(networkState.arp_table, arpTable);
+    const normalized = arpTable.map((entry) => ({
+      ...entry,
+      spoofed: isArpEntrySpoofed(entry),
+    }));
+    networkState.arp_table = mergeArpTable(networkState.arp_table, normalized);
     networkState.mitm_active = networkState.arp_table.some((entry: ArpCacheEntry) => Boolean(entry.spoofed));
   }
   networkState.last_updated = nowIso;
 }
 
 app.post('/api/telemetry/host', async (req: Request, res: Response) => {
+  if (isResettingLab) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset in progress; incoming host telemetry ignored.',
+    });
+    return;
+  }
+  const requestResetEpoch = labResetEpoch;
   const { metrics, arp_table, pstree, reverse_shell } = req.body || {};
   if (!metrics || typeof metrics !== 'object') {
     res.status(400).json({ success: false, message: 'Missing metrics payload' });
@@ -1425,6 +1707,15 @@ app.post('/api/telemetry/host', async (req: Request, res: Response) => {
       : [];
     if (clientRuleHits.length > 0) {
       await processRuleHitsWithAutoMitigation(clientRuleHits);
+    }
+    await flushCorrelationEscalations();
+    if (isResettingLab || requestResetEpoch !== labResetEpoch) {
+      res.status(200).json({
+        success: true,
+        ignored_during_reset: true,
+        message: 'Lab reset occurred during host telemetry processing; stale payload discarded.',
+      });
+      return;
     }
 
     if (Array.isArray(arp_table)) {
@@ -1461,6 +1752,15 @@ app.post('/api/telemetry/host', async (req: Request, res: Response) => {
   if (hostRuleHits.length > 0) {
     await processRuleHitsWithAutoMitigation(hostRuleHits);
   }
+  await flushCorrelationEscalations();
+  if (isResettingLab || requestResetEpoch !== labResetEpoch) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset occurred during host telemetry processing; stale payload discarded.',
+    });
+    return;
+  }
 
   // Tôn trọng Khiên Mạng L1: không cho phép arp_table từ host_agent ghi đè spoofed/mitm_active=true khi L1 đang BẬT
   if (Array.isArray(arp_table)) {
@@ -1476,14 +1776,28 @@ app.post('/api/telemetry/host', async (req: Request, res: Response) => {
   socketMetrics.source = 'host_agent';
   socketMetrics.last_updated = nowIso;
 
-  if (typeof metrics.open_fds === 'number') {
+  if (typeof metrics.open_fds === 'number' || Boolean(metrics.hit_emfile)) {
+    const incomingOpenFds =
+      typeof metrics.open_fds === 'number' && Number.isFinite(metrics.open_fds)
+        ? metrics.open_fds
+        : osL7State.fd_metrics.open_fds;
+    const hitEmfile = Boolean(metrics.hit_emfile);
     if (defense.l2Os) {
-      updateFdMetrics(Math.min(metrics.open_fds, 180), 512);
+      updateFdMetrics(Math.min(incomingOpenFds, 180), 512);
     } else {
+      const validMaxFds =
+        typeof metrics.max_fds === 'number' && Number.isFinite(metrics.max_fds) && metrics.max_fds > 0
+          ? metrics.max_fds
+          : osL7State.fd_metrics.max_fds > 0
+            ? osL7State.fd_metrics.max_fds
+            : 1024;
       updateFdMetrics(
-        metrics.open_fds,
-        typeof metrics.max_fds === 'number' ? metrics.max_fds : undefined,
+        hitEmfile ? Math.max(incomingOpenFds, validMaxFds) : incomingOpenFds,
+        validMaxFds,
       );
+      if (hitEmfile) {
+        osL7State.fd_metrics.status = 'EXHAUSTED';
+      }
     }
   }
   if (typeof metrics.process_count === 'number') {
@@ -1627,9 +1941,8 @@ app.post('/api/telemetry/os', (req: Request, res: Response) => {
  */
 function applyLayerSideEffects(layer: 'l1' | 'l2', active: boolean) {
   if (layer === 'l1' && active) {
-    // Khi bật Khiên Mạng L1 (Static ARP + iptables): khóa cứng bảng ARP sạch, tắt MitM và hạ SYN_RECV
-    networkState.mitm_active = false;
-    networkState.arp_table = createCleanArpTable();
+    // Khi bật Khiên Mạng L1 (Static ARP + iptables): giữ nguyên MAC thật trên LAN, khóa sạch ARP, tắt MitM và hạ SYN_RECV
+    restoreCleanArpTable();
     if (socketMetrics.source !== 'host_agent') {
       socketMetrics.syn_recv = Math.min(socketMetrics.syn_recv, 12);
       recordSynHistory(socketMetrics.syn_recv);
@@ -1818,6 +2131,15 @@ app.get('/api/defense/status', async (_req: Request, res: Response) => {
 
 // Attack events are not HTTP logs. Preserve the worker evidence and run_id.
 app.post('/api/events/attack', async (req: Request, res: Response) => {
+  if (isResettingLab) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset in progress; incoming attack event ignored.',
+    });
+    return;
+  }
+  const requestResetEpoch = labResetEpoch;
   const event = req.body;
   if (!validateAttack(event) || (event.event_type === 'WORKER_EVENT' && event.payload.run_id !== event.run_id)) {
     res.status(400).json({ success: false, message: 'Invalid attacker event v1' });
@@ -1833,6 +2155,17 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
     });
     return;
   }
+  // MIX-02: Validate & trích xuất metadata Mix TRƯỚC khi ghi attackEvents / cập nhật tracker
+  let mixFromAtk: ReturnType<MixCampaignTracker['extractFromAttackEvent']> | null = null;
+  try {
+    mixFromAtk = mixCampaign.extractFromAttackEvent(event);
+  } catch (err) {
+    if (err instanceof MixValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
+  }
+
   attackEvents.set(event.event_id, event);
   if (attackEvents.size > config.maxBufferSize) attackEvents.delete(attackEvents.keys().next().value!);
   lanHeartbeat.recordSighting('attacker_events');
@@ -1848,18 +2181,35 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
       activeS3Runs.set(event.run_id, nowMs);
     }
   } else if (event.scenario === 'S1') {
+    // EC-S1-01: Xóa ngay grace window của S3 khi có sự kiện S1 để không nuốt gói SSH đầu
+    lastS3EndedAtMs = 0;
     if (stepState === 'COMPLETED' || stepState === 'FAILED' || stepState === 'STOPPED' || stepState === 'RESULT') {
       activeS1Runs.delete(event.run_id);
     } else {
       activeS1Runs.set(event.run_id, nowMs);
-      lastS3EndedAtMs = 0;
     }
+  }
+
+  if (mixFromAtk?.s1PhaseActivated) {
+    lastS3EndedAtMs = 0;
+  }
+  if (mixFromAtk?.changed) {
+    broadcastMixCampaign();
   }
 
   // Đánh giá Rule Engine & chạy Auto-Mitigation TRƯỚC khi cập nhật trạng thái S1/S2/S3/S5 để không bị race condition
   const atkRuleHit = detectionEngine.evaluateAttackEvent(event, defense.getLayersState());
   if (atkRuleHit) {
     await processRuleHitsWithAutoMitigation([atkRuleHit]);
+  }
+  await flushCorrelationEscalations();
+  if (isResettingLab || requestResetEpoch !== labResetEpoch) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset occurred during attack event processing; stale event discarded.',
+    });
+    return;
   }
   const atkPacket = detectionEngine.recordAttackEventPacket(
     event,
@@ -1945,14 +2295,38 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
       io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
       io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
     }
-  } else if (event.scenario === 'S5' && isActiveOrDone) {
-    const blocked = Boolean(defense.l1Network || outcomeBlocked);
-    if (!blocked && p.peer_binding === 'MISMATCH') {
-      poisonArpCache();
+  } else if (event.scenario === 'S5') {
+    const cleanupPending =
+      typeof p.cleanup_pending === 'boolean'
+        ? p.cleanup_pending
+        : typeof resultObj.cleanup_pending === 'boolean'
+          ? resultObj.cleanup_pending
+          : undefined;
+    const isS5StoppedOrCleaned =
+      stepState === 'STOPPED' ||
+      ((stepState === 'COMPLETED' || stepState === 'RESULT' || stepState === 'FAILED') &&
+        cleanupPending === false);
+
+    if (isS5StoppedOrCleaned) {
+      // EC-S5-02: Tự gỡ trạng thái MITM và khôi phục bảng ARP sạch khi S5 dừng/hoàn tất dọn dẹp
+      restoreCleanArpTable(new Date().toISOString());
+      if (isActiveOrDone) {
+        const blocked = Boolean(defense.l1Network || outcomeBlocked);
+        updateKillChainStageFromTag('ARP_SPOOF', blocked, blocked ? 'L1_NETWORK_SHIELD' : null);
+        io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
+      }
+      io.emit('NETWORK_STATE_UPDATE', { network_state: networkState, metrics: socketMetrics });
+    } else if (isActiveOrDone) {
+      const blocked = Boolean(defense.l1Network || outcomeBlocked);
+      if (!blocked && p.peer_binding === 'MISMATCH') {
+        poisonArpCache();
+      } else if (defense.l1Network) {
+        restoreCleanArpTable(new Date().toISOString());
+      }
+      updateKillChainStageFromTag('ARP_SPOOF', blocked, blocked ? 'L1_NETWORK_SHIELD' : null);
+      io.emit('NETWORK_STATE_UPDATE', { network_state: networkState, metrics: socketMetrics });
+      io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
     }
-    updateKillChainStageFromTag('ARP_SPOOF', blocked, blocked ? 'L1_NETWORK_SHIELD' : null);
-    io.emit('NETWORK_STATE_UPDATE', { network_state: networkState, metrics: socketMetrics });
-    io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
   }
 
   if (atkPacket) {
@@ -1986,7 +2360,16 @@ app.get('/api/events/attack', (req: Request, res: Response) => {
  * Nhận gói tin thật (đơn lẻ hoặc batch { packets: [...] }) từ Live Packet Sniffer Agent (TV2 Scapy/tcpdump/libpcap)
  * Quy trình: Đọc (Capture) -> Phân tích (Detection Rules Engine) -> Đánh chặn (OBSERVED / FLAGGED / DROPPED)
  */
-app.post('/api/telemetry/packets', (req: Request, res: Response) => {
+app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
+  if (isResettingLab) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset in progress; incoming packet batch ignored.',
+    });
+    return;
+  }
+  const requestResetEpoch = labResetEpoch;
   const body = req.body;
   const rawList: Partial<CapturedPacketEvent>[] = Array.isArray(body?.packets)
     ? body.packets
@@ -2005,16 +2388,35 @@ app.post('/api/telemetry/packets', (req: Request, res: Response) => {
   }
 
   lanHeartbeat.recordSighting('target_packet_sniffer');
-  const defenseState = defense.getLayersState();
   const acceptedPackets: CapturedPacketEvent[] = [];
-  const generatedHits = [];
+  const generatedHits: DetectionRuleHitEvent[] = [];
   const errors: string[] = [];
 
   const suppressSshRule = isS3SuppressingSshPackets();
+  const whitelistIps = defense.getAutoMitigationState().whitelist_ips;
+  const expectedMacByIp: Record<string, string> = {};
+  for (const entry of networkState.arp_table) {
+    if (entry.ip && entry.expected_mac) {
+      expectedMacByIp[entry.ip] = entry.expected_mac;
+    }
+  }
   for (const item of rawList.slice(0, 100)) {
     try {
-      const result = detectionEngine.ingestCapturedPacket(item, defenseState, config.nodes, {
+      const defenseState = defense.getLayersState();
+      const srcIpBlocked = typeof item?.src_ip === 'string' && defense.isIpBlocked(item.src_ip);
+      const normalizedItem: Partial<CapturedPacketEvent> =
+        srcIpBlocked && item.verdict !== 'DROPPED'
+          ? {
+              ...item,
+              verdict: 'DROPPED',
+              blocked_by_layer: item.blocked_by_layer || 'L1_NETWORK',
+            }
+          : item;
+
+      const result = detectionEngine.ingestCapturedPacket(normalizedItem, defenseState, config.nodes, {
         suppressSshRule,
+        whitelistIps,
+        expectedMacByIp,
       });
       acceptedPackets.push(result.packet);
       if (result.rule_hit) {
@@ -2034,10 +2436,110 @@ app.post('/api/telemetry/packets', (req: Request, res: Response) => {
     return;
   }
 
+  // BF-01: Chạy và chờ Auto-Mitigation TRƯỚC khi phát UI & trả response để đồng bộ verdict/thống kê DROPPED
+  if (generatedHits.length > 0) {
+    const mitigationResult = await processRuleHitsWithAutoMitigation(generatedHits);
+    if (isResettingLab || requestResetEpoch !== labResetEpoch) {
+      res.status(200).json({
+        success: true,
+        ignored_during_reset: true,
+        message: 'Lab reset occurred during packet batch processing; stale batch discarded.',
+      });
+      return;
+    }
+    if (mitigationResult.anyTriggered) {
+      let firstMitigatedIdx = acceptedPackets.length;
+      const packetIndexById = new Map<string, number>();
+      acceptedPackets.forEach((pkt, idx) => packetIndexById.set(pkt.packet_id, idx));
+
+      for (const hit of generatedHits) {
+        if (hit.mitigation_applied === 'NONE' || !hit.packet_id) continue;
+        const idx = packetIndexById.get(hit.packet_id);
+        if (idx !== undefined) {
+          if (idx < firstMitigatedIdx) firstMitigatedIdx = idx;
+          detectionEngine.markPacketDropped(acceptedPackets[idx], hit.defense_layer);
+        }
+      }
+
+      const synShieldEnabled =
+        mitigationResult.enabledShields.has('l1') || mitigationResult.enabledShields.has('l2');
+      const synShieldLayer = mitigationResult.enabledShields.has('l1') ? 'L1_NETWORK' : 'L2_OS';
+
+      for (let i = firstMitigatedIdx; i < acceptedPackets.length; i++) {
+        const pkt = acceptedPackets[i];
+        if (pkt.verdict === 'DROPPED') continue;
+        const isIpNowBlocked =
+          mitigationResult.blockedIps.has(pkt.src_ip) || defense.isIpBlocked(pkt.src_ip);
+        const isSynOnly =
+          pkt.protocol === 'TCP' &&
+          Array.isArray(pkt.tcp_flags) &&
+          pkt.tcp_flags.includes('SYN') &&
+          !pkt.tcp_flags.includes('ACK');
+
+        if (isIpNowBlocked) {
+          detectionEngine.markPacketDropped(pkt, pkt.blocked_by_layer || 'L1_NETWORK');
+        } else if (isSynOnly && synShieldEnabled) {
+          detectionEngine.markPacketDropped(pkt, synShieldLayer);
+        } else if (pkt.verdict === 'FLAGGED' && pkt.matched_rule_id) {
+          const rule = detectionEngine.getRule(pkt.matched_rule_id);
+          const layerId =
+            rule?.defense_layer === 'L1_NETWORK'
+              ? 'l1'
+              : rule?.defense_layer === 'L2_OS'
+                ? 'l2'
+                : rule?.defense_layer === 'L3_APP'
+                  ? 'l3'
+                  : null;
+          if (rule && layerId && mitigationResult.enabledShields.has(layerId)) {
+            detectionEngine.markPacketDropped(pkt, rule.defense_layer);
+          }
+        }
+      }
+    }
+  }
+
+  await flushCorrelationEscalations();
+  if (isResettingLab || requestResetEpoch !== labResetEpoch) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset occurred during packet batch processing; stale batch discarded.',
+    });
+    return;
+  }
+
   io.emit('PACKET_CAPTURE_UPDATE', {
     packets: acceptedPackets,
     packet_stats: detectionEngine.getPacketStats(),
   });
+
+  // EC-S5-01 & EC-S5-03: Cập nhật bảng ARP khi bắt gói ARP REPLY thật giả mạo IP Target/Client (chỉ khi Khiên L1 TẮT)
+  let arpStateChanged = false;
+  const arpUpdateNowIso = new Date().toISOString();
+  for (const pkt of acceptedPackets) {
+    if (pkt.protocol === 'ARP' && pkt.arp_opcode === 'REPLY' && pkt.matched_rule_id === 'L1-ARP-001') {
+      if (defense.l1Network) {
+        restoreCleanArpTable(arpUpdateNowIso);
+        arpStateChanged = true;
+      } else {
+        const idx = networkState.arp_table.findIndex((entry) => entry.ip === pkt.src_ip);
+        if (idx >= 0) {
+          networkState.arp_table[idx] = {
+            ...networkState.arp_table[idx],
+            mac: pkt.src_mac || DEFAULT_MACS.attacker,
+            spoofed: true,
+            updated_at: arpUpdateNowIso,
+          };
+          networkState.mitm_active = true;
+          networkState.last_updated = arpUpdateNowIso;
+          arpStateChanged = true;
+        } else if (pkt.metadata?.spoofed) {
+          poisonArpCache(pkt.src_mac || DEFAULT_MACS.attacker);
+          arpStateChanged = true;
+        }
+      }
+    }
+  }
 
   // Tính tốc độ gói TCP SYN thật (không có ACK) mỗi giây từ dữ liệu PCAP của lan_packets.py
   let capturedSynCount = 0;
@@ -2057,14 +2559,12 @@ app.post('/api/telemetry/packets', (req: Request, res: Response) => {
   }
   if (capturedSynCount > 0) {
     recordCapturedSynPackets(capturedSynCount, capturedSynDroppedCount);
+  }
+  if (capturedSynCount > 0 || arpStateChanged) {
     io.emit('NETWORK_STATE_UPDATE', {
       network_state: networkState,
       metrics: socketMetrics,
     });
-  }
-
-  if (generatedHits.length > 0) {
-    void processRuleHitsWithAutoMitigation(generatedHits);
   }
 
   res.status(200).json({
@@ -2074,6 +2574,7 @@ app.post('/api/telemetry/packets', (req: Request, res: Response) => {
     packets: acceptedPackets,
     rule_hits: generatedHits,
     packet_stats: detectionEngine.getPacketStats(),
+    rule_stats: detectionEngine.getRuleStats(),
     errors: errors.length > 0 ? errors : undefined,
   });
 });
@@ -2187,6 +2688,13 @@ app.post('/api/defense/auto-mitigation', async (req: Request, res: Response) => 
     auto_block_ip: typeof auto_block_ip === 'boolean' ? auto_block_ip : undefined,
     auto_enable_shield: typeof auto_enable_shield === 'boolean' ? auto_enable_shield : undefined,
   });
+  // EC-DOS-02: Khi bật Auto-Mitigation từ OFF -> ON hoặc bật lại auto_block_ip lúc đang ARM, xóa Adaptive Cooldown cũ để chặn tức thì
+  if (
+    (!current.enabled && updated.enabled) ||
+    (updated.enabled && !current.auto_block_ip && updated.auto_block_ip)
+  ) {
+    detectionEngine.clearCooldowns();
+  }
   broadcastAutoMitigation();
   res.status(200).json({
     success: true,
@@ -2235,10 +2743,17 @@ app.post('/api/defense/blocklist/block', async (req: Request, res: Response) => 
       rule_id: null,
       duration_ms: typeof duration_ms === 'number' ? duration_ms : null,
     });
+    const escalatedIncident = correlationEngine.markEscalated(result.entry.ip, {
+      enforcement: result.entry.enforcement,
+      l1ShieldEnabled: defense.l1Network,
+    });
     broadcastAutoMitigation();
+    if (escalatedIncident) {
+      broadcastCorrelation();
+    }
     res.status(200).json({
       success: true,
-      message: `Đã chặn thủ công IP ${result.entry.ip} (${validEnforcement}).`,
+      message: `Đã chặn thủ công IP ${result.entry.ip} (${result.entry.enforcement}).`,
       ...result,
       auto_mitigation: defense.getAutoMitigationState(),
     });
@@ -2358,6 +2873,9 @@ app.get('/api/analytics/summary', (_req: Request, res: Response) => {
       avg_auto_reaction_ms: autoState.metrics.avg_reaction_ms,
       total_auto_actions: autoState.metrics.total_auto_actions,
     },
+    correlation: correlationEngine.getSummary(),
+    incidents: correlationEngine.getIncidents(),
+    mix_campaign: mixCampaign.getState(),
     defense_layers: defense.getLayersState(),
     packet_stats: packetStats,
     rule_stats: ruleStats,
@@ -2451,6 +2969,97 @@ app.get('/api/health', (req: Request, res: Response) => {
 });
 
 // ==========================================
+// EC-UI-01: EDGE CASE REGISTRY & REAL RUNNER APIs (6 KỊCH BẢN CHÍNH · 15 EDGE CASES · KHÔNG S4/S6)
+// ==========================================
+
+app.get('/api/edge-cases', (_req: Request, res: Response) => {
+  res.status(200).json({
+    success: true,
+    ...edgeCaseRunner.getCatalog(),
+  });
+});
+
+app.post('/api/edge-cases/run', async (req: Request, res: Response) => {
+  try {
+    const { scenario, case_id, run_all } = req.body || {};
+    const outcome = await edgeCaseRunner.runCase({
+      scenario: typeof scenario === 'string' ? scenario : undefined,
+      case_id: typeof case_id === 'string' ? case_id : undefined,
+      run_all: Boolean(run_all),
+    });
+    res.status(200).json({
+      success: true,
+      ...outcome,
+      catalog: edgeCaseRunner.getCatalog(),
+    });
+  } catch (err) {
+    const status =
+      typeof (err as { statusCode?: number })?.statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 400;
+    res.status(status).json({
+      success: false,
+      message: err instanceof Error ? err.message : 'Không thể chạy Edge Case.',
+    });
+  }
+});
+
+// ==========================================
+// MIX-02 & MIX-03: MIX CAMPAIGN APIs (CONCURRENT & ROTATION · REJECT S4/S6)
+// ==========================================
+
+app.post('/api/events/mix', (req: Request, res: Response) => {
+  if (isResettingLab) {
+    res.status(200).json({
+      success: true,
+      ignored_during_reset: true,
+      message: 'Lab reset in progress; incoming mix event ignored.',
+    });
+    return;
+  }
+  try {
+    const result = mixCampaign.ingestMixEvent((req.body || {}) as Record<string, unknown>);
+    if (result.s1PhaseActivated) {
+      lastS3EndedAtMs = 0;
+    }
+    if (result.changed) {
+      broadcastMixCampaign();
+    }
+    res.status(200).json({
+      success: true,
+      mix_campaign: result.state,
+    });
+  } catch (err) {
+    const status = err instanceof MixValidationError ? err.statusCode : 400;
+    res.status(status).json({
+      success: false,
+      message: err instanceof Error ? err.message : 'Sự kiện Mix không hợp lệ.',
+    });
+  }
+});
+
+app.get('/api/mix/status', (_req: Request, res: Response) => {
+  res.status(200).json({
+    success: true,
+    mix_campaign: mixCampaign.getState(),
+  });
+});
+
+// ==========================================
+// CORR-03: MULTI-LAYER CORRELATION INCIDENTS API
+// ==========================================
+
+app.get('/api/incidents', (_req: Request, res: Response) => {
+  const incidents = correlationEngine.getIncidents();
+  res.status(200).json({
+    success: true,
+    count: incidents.length,
+    summary: correlationEngine.getSummary(),
+    incidents,
+  });
+});
+
+// ==========================================
 // SERVE STATIC FRONTEND (god-view/client/)
 // ==========================================
 app.use(express.static(config.clientDir));
@@ -2487,6 +3096,9 @@ io.on('connection', (socket) => {
     defense_layers: defense.getLayersState(),
     detection_snapshot: detectionEngine.getSnapshot(),
     auto_mitigation: defense.getAutoMitigationState(),
+    mix_campaign: mixCampaign.getState(),
+    incidents: correlationEngine.getIncidents(),
+    correlation_summary: correlationEngine.getSummary(),
     capacity: telemetryBuffer.getCapacity(),
   });
 
@@ -2548,4 +3160,14 @@ server.listen(config.port, config.host, () => {
   console.log('====================================================');
 });
 
-export { app, server, io, lanConfigManager, lanHeartbeat, detectionEngine };
+export {
+  app,
+  server,
+  io,
+  lanConfigManager,
+  lanHeartbeat,
+  detectionEngine,
+  mixCampaign,
+  correlationEngine,
+  edgeCaseRunner,
+};
