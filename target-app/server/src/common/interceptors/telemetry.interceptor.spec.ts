@@ -188,4 +188,78 @@ describe('TelemetryInterceptor (F1-T3 LAN Delivery)', () => {
       await new Promise<void>((resolve) => mockHub.close(() => resolve()));
     }
   });
+
+  it('EC-07: forwards Mix Campaign headers (X-PBL4-Campaign-Id, X-PBL4-Mix-Mode, X-PBL4-Phase-Index) to God-View', async () => {
+    const received: any[] = [];
+    const mockHub = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => mockHub.listen(0, '127.0.0.1', resolve));
+    const address = mockHub.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    const prevUrl = process.env.GODVIEW_TELEMETRY_URL;
+    process.env.GODVIEW_TELEMETRY_URL = `http://127.0.0.1:${port}/api/telemetry`;
+
+    try {
+      const interceptor = new TelemetryInterceptor();
+      const mockContext: any = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'POST',
+            originalUrl: '/api/auth/login',
+            headers: {
+              'user-agent': 'PBL4-L7-Attack-CLI/1.0',
+              'x-pbl4-campaign-id': 'camp-22-12',
+              'x-pbl4-mix-mode': 'rotation',
+              'x-pbl4-phase-index': '3',
+              'x-pbl4-scenario': 'L7_SQLI',
+            },
+            socket: { remoteAddress: '::ffff:192.168.1.66' },
+            query: {},
+            body: { username: "admin' --", password: 'x' },
+          }),
+          getResponse: () => ({
+            statusCode: 401,
+            headersSent: false,
+            setHeader: vi.fn(),
+            getHeaders: () => ({}),
+          }),
+        }),
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        interceptor
+          .intercept(mockContext, { handle: () => of({ ok: false }) })
+          .subscribe({ next: () => {}, error: reject, complete: resolve });
+      });
+
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(received).toHaveLength(1);
+      expect(received[0].metadata).toMatchObject({
+        campaign_id: 'camp-22-12',
+        mix_mode: 'rotation',
+        phase_index: 3,
+        scenario: 'L7_SQLI',
+      });
+      expect(received[0].payload_summary).toMatchObject({
+        campaign_id: 'camp-22-12',
+        mix_mode: 'rotation',
+      });
+    } finally {
+      if (prevUrl === undefined) delete process.env.GODVIEW_TELEMETRY_URL;
+      else process.env.GODVIEW_TELEMETRY_URL = prevUrl;
+      await new Promise<void>((resolve) => mockHub.close(() => resolve()));
+    }
+  });
 });

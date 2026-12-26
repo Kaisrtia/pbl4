@@ -24,19 +24,73 @@ export interface TelemetryDeliveryStats {
   target_url: string;
   sent_count: number;
   error_count: number;
+  dropped_count: number;
+  in_flight: number;
   last_sent_at: string | null;
   last_error: string | null;
   last_error_at: string | null;
 }
 
+const MAX_INFLIGHT_TELEMETRY = 64;
+const httpTelemetryAgent = new http.Agent({
+  keepAlive: true,
+  maxSockets: 16,
+  maxFreeSockets: 4,
+});
+const httpsTelemetryAgent = new https.Agent({
+  keepAlive: true,
+  maxSockets: 16,
+  maxFreeSockets: 4,
+});
+
 const deliveryStats: TelemetryDeliveryStats = {
   target_url: envConfig.godviewTelemetryUrl,
   sent_count: 0,
   error_count: 0,
+  dropped_count: 0,
+  in_flight: 0,
   last_sent_at: null,
   last_error: null,
   last_error_at: null,
 };
+
+export interface MixHeaderMetadata {
+  campaign_id?: string;
+  mix_mode?: string;
+  phase_index?: number;
+  scenario?: string;
+}
+
+export function extractMixMetadata(
+  headers?: Record<string, unknown>,
+): MixHeaderMetadata | null {
+  if (!headers) return null;
+  const readStr = (key: string): string | undefined => {
+    const val = headers[key];
+    if (typeof val === 'string' && val.trim()) return val.trim().slice(0, 80);
+    if (Array.isArray(val) && typeof val[0] === 'string' && val[0].trim()) {
+      return val[0].trim().slice(0, 80);
+    }
+    return undefined;
+  };
+  const campaignId = readStr('x-pbl4-campaign-id');
+  const mixMode = readStr('x-pbl4-mix-mode');
+  const scenario = readStr('x-pbl4-scenario');
+  const rawPhase = readStr('x-pbl4-phase-index');
+  const phaseIndex =
+    rawPhase !== undefined && /^\d+$/.test(rawPhase)
+      ? Number(rawPhase)
+      : undefined;
+  if (!campaignId && !mixMode && !scenario && phaseIndex === undefined) {
+    return null;
+  }
+  return {
+    ...(campaignId ? { campaign_id: campaignId } : {}),
+    ...(mixMode ? { mix_mode: mixMode } : {}),
+    ...(phaseIndex !== undefined ? { phase_index: phaseIndex } : {}),
+    ...(scenario ? { scenario } : {}),
+  };
+}
 
 export function getTelemetryDeliveryStats(): TelemetryDeliveryStats {
   return {
@@ -51,6 +105,12 @@ export function sendTelemetryPayload(payload: Record<string, unknown>): void {
     process.env.GODVIEW_TELEMETRY_URL || envConfig.godviewTelemetryUrl;
   deliveryStats.target_url = targetUrl;
 
+  // Chặn bão mở socket telemetry dưới tải Concurrent Mix gây cạn ulimit -n của Target (EC-07)
+  if (deliveryStats.in_flight >= MAX_INFLIGHT_TELEMETRY) {
+    deliveryStats.dropped_count += 1;
+    return;
+  }
+
   try {
     const url = new URL(targetUrl);
     const isHttps = url.protocol === 'https:';
@@ -62,6 +122,7 @@ export function sendTelemetryPayload(payload: Record<string, unknown>): void {
       port: url.port || (isHttps ? 443 : 80),
       path: `${url.pathname}${url.search}`,
       method: 'POST',
+      agent: isHttps ? httpsTelemetryAgent : httpTelemetryAgent,
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(data),
@@ -70,10 +131,15 @@ export function sendTelemetryPayload(payload: Record<string, unknown>): void {
       timeout: envConfig.godviewTimeoutMs,
     };
 
+    deliveryStats.in_flight += 1;
     let settled = false;
+    const finishInFlight = () => {
+      deliveryStats.in_flight = Math.max(0, deliveryStats.in_flight - 1);
+    };
     const recordError = (msg: string) => {
       if (settled) return;
       settled = true;
+      finishInFlight();
       deliveryStats.error_count += 1;
       deliveryStats.last_error = msg;
       deliveryStats.last_error_at = new Date().toISOString();
@@ -83,6 +149,7 @@ export function sendTelemetryPayload(payload: Record<string, unknown>): void {
       res.resume();
       if (!settled) {
         settled = true;
+        finishInFlight();
         if ((res.statusCode || 500) >= 200 && (res.statusCode || 500) < 300) {
           deliveryStats.sent_count += 1;
           deliveryStats.last_sent_at = new Date().toISOString();
@@ -215,6 +282,8 @@ export class TelemetryInterceptor implements NestInterceptor {
       }
     }
 
+    const mixMeta = extractMixMetadata(req.headers);
+
     const payload = {
       timestamp: new Date().toISOString(),
       method,
@@ -227,6 +296,7 @@ export class TelemetryInterceptor implements NestInterceptor {
         query: req.query,
         body_preview: req.method === 'POST' ? req.body : undefined,
         user_agent: req.headers['user-agent'],
+        ...(mixMeta || {}),
         ...(ruleMatch
           ? {
               rule_id: ruleMatch.rule_id,
@@ -242,17 +312,26 @@ export class TelemetryInterceptor implements NestInterceptor {
       defense_action: violationResult?.auto_blocked
         ? 'blocked'
         : evaluation.defense_action,
-      ...(ruleMatch
+      ...(ruleMatch || mixMeta
         ? {
-            rule_id: ruleMatch.rule_id,
-            rule_match: ruleMatch,
+            ...(ruleMatch
+              ? {
+                  rule_id: ruleMatch.rule_id,
+                  rule_match: ruleMatch,
+                }
+              : {}),
             metadata: {
-              layer: ruleMatch.layer,
-              rule_id: ruleMatch.rule_id,
-              rule_name: ruleMatch.rule_name,
-              severity: ruleMatch.severity,
-              threshold: ruleMatch.threshold,
-              observed_value: ruleMatch.observed_value,
+              ...(ruleMatch
+                ? {
+                    layer: ruleMatch.layer,
+                    rule_id: ruleMatch.rule_id,
+                    rule_name: ruleMatch.rule_name,
+                    severity: ruleMatch.severity,
+                    threshold: ruleMatch.threshold,
+                    observed_value: ruleMatch.observed_value,
+                  }
+                : {}),
+              ...(mixMeta || {}),
               ...(violationResult
                 ? {
                     l7_violation_count: violationResult.violation_count,
