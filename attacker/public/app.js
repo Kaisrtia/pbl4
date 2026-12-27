@@ -47,8 +47,17 @@ function makeStatusIconPill(state) {
   return pill;
 }
 
+const TARGET_FILE_SUGGESTIONS = [
+  'rd-confidential-hardware-blueprint.pdf',
+  'sample_report.txt',
+  'arduino-uno-r4-datasheet.pdf',
+  'esp32-technical-reference.pdf',
+  'hc-sr04-ultrasonic-pinout.pdf',
+  'lm2596-buck-schematic.pdf',
+];
+
 const DEFAULT_SCENARIOS = [
-  { id: 'S1', layer: 'L2', name: 'SSH tới máy server', description: 'Kết nối SSH thật tới Target Server và giữ phiên an toàn (sẵn sàng mở rộng thao tác hậu SSH).', defaults: { hold_sec: 5 } },
+  { id: 'S1', layer: 'L2', name: 'SSH tới máy server', description: 'Kết nối SSH thật tới Target Server, đọc file theo tên hoặc đường dẫn tùy chọn qua SFTP và giữ phiên.', defaults: { hold_sec: 5, target_file: 'rd-confidential-hardware-blueprint.pdf' } },
   { id: 'S2', layer: 'L1', name: 'ARP Spoofing (L2 MitM)', description: 'Đầu độc bảng ARP và khôi phục hai endpoint sau khi hoàn tất.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
   { id: 'S3', layer: 'L3', name: 'DDoS tầng ứng dụng (L7)', description: 'Bắn đồng thời nhiều luồng HTTP nặng (GET /api/reports/analytics) kiểm chứng Khiên L3 Rate Limit & Auto-Block.', defaults: { concurrency: 6, duration_sec: 8, interval_ms: 200, iterations: 80000 } },
 ];
@@ -112,24 +121,51 @@ function selectScenario(scenarioId) {
   renderParameters();
 }
 
+function populateTargetFileSuggestions(extraFiles = []) {
+  const list = $('target-file-suggestions');
+  if (!list) return;
+  const merged = [...new Set([...TARGET_FILE_SUGGESTIONS, ...extraFiles])];
+  list.replaceChildren();
+  for (const name of merged) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    list.append(opt);
+  }
+}
+
 function renderParameters() {
   const val = currentScenarioId;
   const activeDefs = definitions.length ? definitions : DEFAULT_SCENARIOS;
   const definition = activeDefs.find(s => s.id === val);
   $('description').textContent = definition?.description || 'Chọn kịch bản từ thanh SCENARIOS bên trái.';
   $('parameters').replaceChildren();
+  populateTargetFileSuggestions();
   for (const [name, value] of Object.entries(definition?.defaults || {})) {
     const label = document.createElement('label');
     label.textContent = name;
     const input = document.createElement('input');
-    input.type = 'number';
-    input.step = name === 'interval_ms' ? '50' : name === 'iterations' ? '10000' : '1';
-    input.min = name === 'interval_ms'
-      ? '50'
-      : name === 'iterations'
-        ? '10000'
-        : (name === 'observe' || (val === 'S1' && name === 'hold_sec')) ? '0' : '1';
-    input.value = value;
+    if (typeof value === 'string') {
+      label.className = 'param-wide';
+      input.type = 'text';
+      input.value = value;
+      input.dataset.paramType = 'string';
+      input.spellcheck = false;
+      input.autocomplete = 'off';
+      if (name === 'target_file') {
+        input.setAttribute('list', 'target-file-suggestions');
+        input.placeholder = 'Tên file trong data/public hoặc đường dẫn đầy đủ (vd: /app/package.json, ~/test.txt)';
+      }
+    } else {
+      input.type = 'number';
+      input.dataset.paramType = 'number';
+      input.step = name === 'interval_ms' ? '50' : name === 'iterations' ? '10000' : '1';
+      input.min = name === 'interval_ms'
+        ? '50'
+        : name === 'iterations'
+          ? '10000'
+          : (name === 'observe' || (val === 'S1' && name === 'hold_sec')) ? '0' : '1';
+      input.value = value;
+    }
     input.dataset.parameter = name;
     label.append(input);
     $('parameters').append(label);
@@ -176,7 +212,7 @@ function classifyLogLine(payload) {
   const txt = JSON.stringify(payload || {}).toUpperCase();
   if (txt.includes('BLOCKED') || txt.includes('DROPPED') || txt.includes('MITIGAT') || txt.includes('RATE_LIMITED') || txt.includes('IP_BANNED')) return ['is-blocked', 'BLOCKED'];
   if (txt.includes('ERROR') || txt.includes('FAILED') || txt.includes('TIMEOUT')) return ['is-error', 'ERROR'];
-  if (txt.includes('EXPLOIT') || txt.includes('COMPROMIS') || txt.includes('CONNECTED') || txt.includes('ARP_REPLY')) return ['is-exploited', 'ACTIVE'];
+  if (txt.includes('EXPLOIT') || txt.includes('COMPROMIS') || txt.includes('CONNECTED') || txt.includes('FILE_EXTRACTED') || txt.includes('ARP_REPLY')) return ['is-exploited', 'ACTIVE'];
   if (txt.includes('COMPLETED') || txt.includes('DONE') || txt.includes('CLEAN')) return ['is-ok', 'OK'];
   return ['is-sent', 'SENT'];
 }
@@ -213,6 +249,148 @@ function renderEvents(events) {
     const wrap = $('console-scroll');
     if (wrap) wrap.scrollTop = wrap.scrollHeight;
   }
+}
+
+let lastRenderedFileKey = '';
+
+function renderCapturedFile(run) {
+  const container = $('captured-file');
+  const badge = $('captured-file-badge');
+  if (!container) return;
+
+  const file = run?.result?.measurements?.captured_file;
+  const hasFile = Boolean(file && typeof file === 'object' && typeof file.filename === 'string');
+  if (badge) badge.hidden = !hasFile;
+
+  const renderKey = hasFile ? `${run.run_id}:${file.filename}:${file.sha256 || ''}` : `empty:${run?.run_id || ''}:${run?.state || ''}`;
+  if (renderKey === lastRenderedFileKey) return;
+  lastRenderedFileKey = renderKey;
+
+  container.replaceChildren();
+  if (!hasFile) {
+    const empty = document.createElement('div');
+    empty.className = 'cf-empty';
+    empty.textContent = run
+      ? `Lần chạy ${run.scenario} (${run.state}) chưa có file trích xuất.`
+      : 'Chưa có file nào được trích xuất cho lần chạy này. Chọn kịch bản S1 và bấm LAUNCH để lấy file từ target-app.';
+    container.append(empty);
+    return;
+  }
+
+  if (Array.isArray(file.available_files) && file.available_files.length) {
+    populateTargetFileSuggestions(file.available_files);
+  }
+
+  const card = document.createElement('div');
+  card.className = 'cf-card';
+
+  const head = document.createElement('div');
+  head.className = 'cf-head';
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'cf-title-row';
+
+  const tag = document.createElement('span');
+  tag.className = 'cf-pill';
+  tag.textContent = 'SFTP EXTRACTED';
+
+  const nameEl = document.createElement('span');
+  nameEl.className = 'cf-filename';
+  nameEl.textContent = file.filename;
+
+  titleWrap.append(tag, nameEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'cf-actions';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'btn btn-xs';
+  copyBtn.textContent = 'Copy';
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(String(file.content || ''));
+      copyBtn.textContent = 'Copied';
+      setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1200);
+    } catch {
+      notice('Không thể copy vào clipboard.');
+    }
+  };
+
+  const dlBtn = document.createElement('button');
+  dlBtn.type = 'button';
+  dlBtn.className = 'btn btn-xs btn-amber';
+  dlBtn.textContent = 'Download';
+  dlBtn.onclick = () => {
+    const blob = new Blob([String(file.content || '')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.filename;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  actions.append(copyBtn, dlBtn);
+  head.append(titleWrap, actions);
+
+  const meta = document.createElement('div');
+  meta.className = 'cf-meta-grid';
+  const rows = [
+    ['REMOTE PATH', String(file.remote_path || '—')],
+    ['SIZE', `${Number(file.size_bytes || 0).toLocaleString()} bytes${file.truncated ? ' (truncated to 16 KB)' : ''}`],
+    ['SHA-256', String(file.sha256 || '—')],
+  ];
+  for (const [label, value] of rows) {
+    const row = document.createElement('div');
+    row.className = 'cf-meta-row';
+    const k = document.createElement('span');
+    k.className = 'cf-meta-key';
+    k.textContent = label;
+    const v = document.createElement('span');
+    v.className = 'cf-meta-val';
+    v.textContent = value;
+    row.append(k, v);
+    meta.append(row);
+  }
+
+  const contentPre = document.createElement('pre');
+  contentPre.className = 'cf-content';
+  contentPre.textContent = String(file.content || '');
+
+  card.append(head, meta, contentPre);
+
+  if (Array.isArray(file.available_files) && file.available_files.length) {
+    const avail = document.createElement('div');
+    avail.className = 'cf-avail-wrap';
+    const availLabel = document.createElement('span');
+    availLabel.className = 'cf-avail-label';
+    availLabel.textContent = 'Files khác trong target-app/server/data/public (click để chọn cho lần chạy sau):';
+    avail.append(availLabel);
+
+    const chips = document.createElement('div');
+    chips.className = 'cf-chips';
+    for (const candidate of file.available_files) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'cf-file-chip' + (candidate === file.filename ? ' is-current' : '');
+      chip.textContent = candidate;
+      chip.title = `Chọn ${candidate} làm target_file cho S1`;
+      chip.onclick = () => {
+        if (currentScenarioId !== 'S1') selectScenario('S1');
+        const input = document.querySelector('[data-parameter="target_file"]');
+        if (input) input.value = candidate;
+        notice(`Đã chọn target_file = ${candidate}. Bấm LAUNCH để lấy file này.`);
+      };
+      chips.append(chip);
+    }
+    avail.append(chips);
+    card.append(avail);
+  }
+
+  container.append(card);
 }
 
 function buttons() {
@@ -270,7 +448,8 @@ async function refresh() {
 
   const run = runs.find(r => r.run_id === selected);
   if (run) {
-    if (run.run_id === requested && ['COMPLETED', 'FAILED', 'STOPPED'].includes(run.state)) {
+    const justFinishedRequested = run.run_id === requested && ['COMPLETED', 'FAILED', 'STOPPED'].includes(run.state);
+    if (justFinishedRequested) {
       notice(`Lần chạy ${run.scenario}: ${run.state}.${run.cleanup_pending ? ' Cần kiểm tra dọn dẹp phía Target.' : ''}`);
       requested = null;
     }
@@ -279,8 +458,14 @@ async function refresh() {
     $('state').textContent = run.state;
     applyBadgeClass($('state'), run.state);
     $('result').textContent = JSON.stringify({ state: run.state, error: run.error, cleanup_pending: run.cleanup_pending, result: run.result || null }, null, 2);
+    renderCapturedFile(run);
+    if (justFinishedRequested && run.result?.measurements?.captured_file) {
+      switchTab('data-console-tab', 'data-console-pane', 'file');
+    }
     const events = await api('events?run_id=' + encodeURIComponent(run.run_id));
     renderEvents(events);
+  } else {
+    renderCapturedFile(null);
   }
   buttons();
 }
@@ -429,7 +614,11 @@ $('start').onclick = async () => {
   busy = true; buttons();
   try {
     const parameters = {};
-    document.querySelectorAll('[data-parameter]').forEach(input => { parameters[input.dataset.parameter] = Number(input.value); });
+    document.querySelectorAll('[data-parameter]').forEach(input => {
+      parameters[input.dataset.parameter] = input.dataset.paramType === 'string'
+        ? input.value.trim()
+        : Number(input.value);
+    });
     const run = await api('runs', 'POST', { scenario: currentScenarioId, parameters });
     selected = run.run_id; requested = run.run_id;
     notice('Đã nhận yêu cầu; đang chờ worker.');

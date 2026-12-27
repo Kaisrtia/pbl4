@@ -128,9 +128,7 @@ async function resetOnline(targetUrl) {
     console.log(`  • L7 IP Blocklist & Trackers:   ${summary?.l7_blocklist_cleared ? C.green + `ĐÃ DỌN (${blocklistReset.cleared_ips ?? 0} IP, ${blocklistReset.cleared_trackers ?? 0} tracker)` : C.yellow + 'N/A'}${C.reset}`);
     console.log(`  • Cấu hình Khiên L3:`);
     console.log(`    - Master Shield:        ${summary?.defense_flags_reset?.l3_master ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
-    console.log(`    - Anti-SQLi:            ${summary?.defense_flags_reset?.anti_sqli ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
     console.log(`    - Rate Limit:           ${summary?.defense_flags_reset?.rate_limit ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
-    console.log(`    - Input Sanitization:   ${summary?.defense_flags_reset?.input_sanitization ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
     if (typeof summary?.defense_flags_reset?.auto_block === 'boolean') {
       console.log(`    - L7 Auto-Block:        ${summary.defense_flags_reset.auto_block ? C.green + 'BẬT' : C.red + 'TẮT'}${C.reset}`);
     }

@@ -34,6 +34,11 @@ test('validation accepts only S1, S2, S3 and enforces parameter bounds', () => {
     { scenario: 'S1', target: '8.8.8.8' },
     { scenario: 'S1', parameters: { hold_sec: -1 } },
     { scenario: 'S1', parameters: { hold_sec: 31 } },
+    { scenario: 'S1', parameters: { target_file: '' } },
+    { scenario: 'S1', parameters: { target_file: '   ' } },
+    { scenario: 'S1', parameters: { target_file: 'bad\x00path' } },
+    { scenario: 'S1', parameters: { target_file: 'bad\npath' } },
+    { scenario: 'S1', parameters: { target_file: 123 } },
     { scenario: 'S2', parameters: { observe: 2 } },
     { scenario: 'S2', parameters: { interval_sec: 0 } },
     { scenario: 'S3', parameters: { concurrency: 0 } },
@@ -41,8 +46,9 @@ test('validation accepts only S1, S2, S3 and enforces parameter bounds', () => {
     { scenario: 'S3', parameters: { iterations: 999999 } },
   ]) assert.throws(() => validateStart(input));
 
-  assert.deepEqual(validateStart({ scenario: 'S1' }).parameters, { hold_sec: 5 });
-  assert.deepEqual(validateStart({ scenario: 'S1', parameters: { hold_sec: 0 } }).parameters, { hold_sec: 0 });
+  assert.deepEqual(validateStart({ scenario: 'S1' }).parameters, { hold_sec: 5, target_file: 'rd-confidential-hardware-blueprint.pdf' });
+  assert.deepEqual(validateStart({ scenario: 'S1', parameters: { hold_sec: 0, target_file: '/etc/hostname' } }).parameters, { hold_sec: 0, target_file: '/etc/hostname' });
+  assert.deepEqual(validateStart({ scenario: 'S1', parameters: { hold_sec: 0, target_file: 'target-app/server/package.json' } }).parameters, { hold_sec: 0, target_file: 'target-app/server/package.json' });
   assert.deepEqual(validateStart({ scenario: 'S2' }).parameters, { duration_sec: 8, interval_sec: 2, observe: 1 });
   assert.deepEqual(validateStart({ scenario: 'S3' }).parameters, { concurrency: 6, duration_sec: 8, interval_ms: 200, iterations: 80000 });
 });

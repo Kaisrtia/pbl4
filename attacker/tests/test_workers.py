@@ -44,11 +44,14 @@ class Workers(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(json.loads(p.stdout.splitlines()[-1])["result"]["outcome"], "INCONCLUSIVE")
 
-    def test_s1_connects_holds_and_closes_cleanly(self):
+    def test_s1_connects_extracts_target_doc_and_closes_cleanly(self):
         client = MagicMock()
         transport = MagicMock()
         transport.remote_version = "SSH-2.0-OpenSSH_9.6"
         client.get_transport.return_value = transport
+        sftp = MagicMock()
+        sftp.open.return_value.__enter__.return_value.read.return_value = b"PBL4 Mock Document\n"
+        client.open_sftp.return_value = sftp
         fake_sock = MagicMock()
         fake_sock.__enter__.return_value.recv.return_value = b"SSH-2.0-OpenSSH_9.6\r\n"
 
@@ -56,21 +59,94 @@ class Workers(unittest.TestCase):
             "schema_version": "1.0",
             "run_id": str(uuid.uuid4()),
             "scenario": "S1",
-            "parameters": {"hold_sec": 0},
+            "parameters": {"hold_sec": 0, "target_file": "sample_report.txt"},
             "target": {"ip": "127.0.0.1", "ssh_port": 22},
             "ssh": {"username": "lab"},
             "cleanup_pending": False,
         }
 
+        remote_responses = [
+            {"uid": 1000, "gid": 1000, "hostname": "target"},
+            {
+                "found": True,
+                "docs_dir": "/app/data/public",
+                "filename": "sample_report.txt",
+                "remote_path": "/app/data/public/sample_report.txt",
+                "available_files": ["rd-confidential-hardware-blueprint.pdf", "sample_report.txt"],
+            },
+        ]
+
         with patch("ssh_chain.socket.create_connection", return_value=fake_sock), \
                 patch("ssh_chain.connect", return_value=client), \
-                patch("ssh_chain.remote_json", return_value={"uid": 1000, "gid": 1000, "hostname": "target"}), \
+                patch("ssh_chain.remote_json", side_effect=remote_responses), \
                 patch("ssh_chain.event"):
             out = ssh_chain.execute(cfg)
 
         self.assertEqual(out["outcome"], "OBSERVED")
         self.assertEqual(out["cleanup_pending"], False)
-        self.assertEqual(len(out["measurements"]["stages"]), 2)
+        self.assertEqual(len(out["measurements"]["stages"]), 3)
+        captured = out["measurements"]["captured_file"]
+        self.assertEqual(captured["filename"], "sample_report.txt")
+        self.assertEqual(captured["remote_path"], "/app/data/public/sample_report.txt")
+        self.assertEqual(captured["size_bytes"], 19)
+        self.assertEqual(captured["content"], "PBL4 Mock Document\n")
+        self.assertEqual(len(captured["sha256"]), 64)
+        sftp.close.assert_called_once()
+        client.close.assert_called_once()
+
+    def test_s1_rejects_invalid_target_file_values(self):
+        for bad_name in ("", "   ", "bad\x00file", "line1\nline2", "a" * 513, 123):
+            cfg = {
+                "schema_version": "1.0",
+                "run_id": str(uuid.uuid4()),
+                "scenario": "S1",
+                "parameters": {"hold_sec": 0, "target_file": bad_name},
+                "target": {"ip": "127.0.0.1", "ssh_port": 22},
+                "ssh": {"username": "lab"},
+            }
+            with self.assertRaises(ValueError):
+                ssh_chain.execute(cfg)
+
+    def test_s1_accepts_arbitrary_custom_path(self):
+        client = MagicMock()
+        transport = MagicMock()
+        transport.remote_version = "SSH-2.0-OpenSSH_9.6"
+        client.get_transport.return_value = transport
+        sftp = MagicMock()
+        sftp.open.return_value.__enter__.return_value.read.return_value = b"target-host\n"
+        client.open_sftp.return_value = sftp
+        fake_sock = MagicMock()
+        fake_sock.__enter__.return_value.recv.return_value = b"SSH-2.0-OpenSSH_9.6\r\n"
+
+        cfg = {
+            "schema_version": "1.0",
+            "run_id": str(uuid.uuid4()),
+            "scenario": "S1",
+            "parameters": {"hold_sec": 0, "target_file": "/etc/hostname"},
+            "target": {"ip": "127.0.0.1", "ssh_port": 22},
+            "ssh": {"username": "lab"},
+            "cleanup_pending": False,
+        }
+        remote_responses = [
+            {"uid": 1000, "gid": 1000, "hostname": "target"},
+            {
+                "found": True,
+                "docs_dir": "/app/data/public",
+                "filename": "hostname",
+                "remote_path": "/etc/hostname",
+                "available_files": ["sample_report.txt"],
+            },
+        ]
+        with patch("ssh_chain.socket.create_connection", return_value=fake_sock), \
+                patch("ssh_chain.connect", return_value=client), \
+                patch("ssh_chain.remote_json", side_effect=remote_responses), \
+                patch("ssh_chain.event"):
+            out = ssh_chain.execute(cfg)
+
+        self.assertEqual(out["outcome"], "OBSERVED")
+        self.assertEqual(out["measurements"]["captured_file"]["remote_path"], "/etc/hostname")
+        self.assertEqual(out["measurements"]["captured_file"]["content"], "target-host\n")
+        sftp.close.assert_called_once()
         client.close.assert_called_once()
 
     def test_s1_hold_sec_is_cancellable_and_closes_client(self):
@@ -78,6 +154,9 @@ class Workers(unittest.TestCase):
         transport = MagicMock()
         transport.remote_version = "SSH-2.0-OpenSSH_9.6"
         client.get_transport.return_value = transport
+        sftp = MagicMock()
+        sftp.open.return_value.__enter__.return_value.read.return_value = b"PBL4 Mock Document\n"
+        client.open_sftp.return_value = sftp
         fake_sock = MagicMock()
         fake_sock.__enter__.return_value.recv.return_value = b"SSH-2.0-OpenSSH_9.6\r\n"
 
@@ -90,19 +169,30 @@ class Workers(unittest.TestCase):
             "ssh": {"username": "lab"},
             "cleanup_pending": False,
         }
+        remote_responses = [
+            {"uid": 1000, "gid": 1000, "hostname": "target"},
+            {
+                "found": True,
+                "docs_dir": "/app/data/public",
+                "filename": "rd-confidential-hardware-blueprint.pdf",
+                "remote_path": "/app/data/public/rd-confidential-hardware-blueprint.pdf",
+                "available_files": ["rd-confidential-hardware-blueprint.pdf"],
+            },
+        ]
         timer = threading.Timer(0.08, lambda: common.request_stop(None, None))
         timer.start()
         started = time.monotonic()
         try:
             with patch("ssh_chain.socket.create_connection", return_value=fake_sock), \
                     patch("ssh_chain.connect", return_value=client), \
-                    patch("ssh_chain.remote_json", return_value={"uid": 1000, "gid": 1000, "hostname": "target"}), \
+                    patch("ssh_chain.remote_json", side_effect=remote_responses), \
                     patch("ssh_chain.event"):
                 with self.assertRaises(common.Cancelled):
                     ssh_chain.execute(cfg)
         finally:
             timer.cancel()
         self.assertLess(time.monotonic() - started, 2.0)
+        sftp.close.assert_called_once()
         client.close.assert_called_once()
 
     def test_wait_stop_wakes_immediately_and_port_bounds_validated(self):

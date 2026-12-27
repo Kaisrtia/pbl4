@@ -116,8 +116,24 @@ test('God-View Hub handles S1 (SSH), S2 (ARP Spoof), S3 (App DDoS), rules, auto-
   const osAfterS1 = (await (await fetch(`${base}/api/telemetry/os`)).json()) as { os_l7_state: { reverse_shell: { active: boolean } } };
   assert.equal(osAfterS1.os_l7_state.reverse_shell.active, true);
 
-  // 3. S2 ARP Spoofing packet triggers L1-ARP-001 and marks MITM active
+  // 3. First clean ARP REPLY learns real MAC (no false positive against DEFAULT_MACS), then spoofed MAC triggers L1-ARP-001
   const cfg = (await (await fetch(`${base}/api/config`)).json()) as { nodes: { target: string; client: string; attacker: string } };
+  const cleanArp = await fetch(`${base}/api/telemetry/packets`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      protocol: 'ARP',
+      osi_layer: 2,
+      arp_opcode: 'REPLY',
+      src_ip: cfg.nodes.target,
+      src_mac: '2a:ae:39:2a:bf:97',
+      dst_ip: cfg.nodes.client,
+    }),
+  });
+  assert.equal(cleanArp.status, 200);
+  const cleanArpData = (await cleanArp.json()) as { rule_hits: Array<{ rule_id: string }> };
+  assert.equal(cleanArpData.rule_hits.length, 0);
+
   const s2Pkt = await fetch(`${base}/api/telemetry/packets`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

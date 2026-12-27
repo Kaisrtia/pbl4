@@ -99,7 +99,7 @@ export class Runs {
     if (this.journalError) throw new Error(this.journalError);
     const input = validateStart(body);
     if (isL7Scenario(input.scenario)) {
-      return this.spawnL7Run(input.scenario, input.parameters).run;
+      return this.spawnL7Run(input.scenario, input.parameters as Record<string, number>).run;
     }
     return this.spawnHostRun(input.scenario, input.parameters).run;
   }
@@ -210,7 +210,7 @@ export class Runs {
     return { run, closed };
   }
 
-  private spawnHostRun(scenario: HostScenario, parameters: Record<string, number>) {
+  private spawnHostRun(scenario: HostScenario, parameters: Record<string, number | string>) {
     const run: Run = {
       run_id: randomUUID(),
       scenario,

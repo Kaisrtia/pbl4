@@ -1,14 +1,33 @@
 import { InputError, integer } from '../config.js';
 import type { DefenseLayer, HostScenario, L7Scenario, Scenario } from '../types.js';
 
+export const DEFAULT_TARGET_FILE = 'rd-confidential-hardware-blueprint.pdf';
+export const TARGET_APP_DEMO_FILES = [
+  'rd-confidential-hardware-blueprint.pdf',
+  'sample_report.txt',
+  'arduino-uno-r4-datasheet.pdf',
+  'esp32-technical-reference.pdf',
+  'hc-sr04-ultrasonic-pinout.pdf',
+  'lm2596-buck-schematic.pdf',
+] as const;
+
+function safeTargetFile(value: unknown, name: string): string {
+  if (typeof value !== 'string') throw new InputError(`${name} must be a path string`);
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new InputError(`${name} must be a non-empty file path (max 512 chars, no control characters)`);
+  }
+  return trimmed;
+}
+
 export const hostScenarios = [
   {
     id: 'S1' as HostScenario,
     layer: 'L2' as DefenseLayer,
     name: 'SSH tới máy server',
     script: 'ssh_chain.py',
-    description: 'Kết nối SSH thật tới Target Server và giữ phiên an toàn (sẵn sàng mở rộng thao tác hậu SSH).',
-    defaults: { hold_sec: 5 },
+    description: 'Kết nối SSH thật tới Target Server, đọc file theo tên hoặc đường dẫn tùy chọn qua SFTP và giữ phiên.',
+    defaults: { hold_sec: 5, target_file: DEFAULT_TARGET_FILE },
   },
   {
     id: 'S2' as HostScenario,
@@ -49,15 +68,19 @@ export function scenarioCatalog() {
   ];
 }
 
-export function validateScenarioParameters(scenario: Scenario, raw: unknown): Record<string, number> {
+export function validateScenarioParameters(scenario: Scenario, raw: unknown): Record<string, number | string> {
   const parameters = raw ?? {};
   if (typeof parameters !== 'object' || !parameters || Array.isArray(parameters)) {
     throw new InputError(`parameters for ${scenario} must be an object`);
   }
   const p = parameters as Record<string, unknown>;
   if (scenario === 'S1') {
-    if (Object.keys(p).some(k => k !== 'hold_sec')) throw new InputError('Unknown scenario parameter');
-    return { hold_sec: integer(p.hold_sec ?? 5, 'hold_sec', 0, 30) };
+    const allowed = new Set(['hold_sec', 'target_file']);
+    if (Object.keys(p).some(k => !allowed.has(k))) throw new InputError('Unknown scenario parameter');
+    return {
+      hold_sec: integer(p.hold_sec ?? 5, 'hold_sec', 0, 30),
+      target_file: safeTargetFile(p.target_file ?? DEFAULT_TARGET_FILE, 'target_file'),
+    };
   }
   if (scenario === 'S2') {
     const allowed = new Set(['duration_sec', 'interval_sec', 'observe']);
@@ -79,7 +102,7 @@ export function validateScenarioParameters(scenario: Scenario, raw: unknown): Re
   };
 }
 
-export function validateStart(body: unknown): { scenario: Scenario; parameters: Record<string, number> } {
+export function validateStart(body: unknown): { scenario: Scenario; parameters: Record<string, number | string> } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new InputError('Expected a JSON object');
   const b = body as Record<string, unknown>;
   if (Object.keys(b).some(k => !['scenario', 'parameters'].includes(k))) throw new InputError('Unknown request field');

@@ -17,7 +17,7 @@ export interface Run {
   run_id: string;
   scenario: Scenario;
   state: State;
-  parameters: Record<string, number>;
+  parameters: Record<string, number | string>;
   started_at: string;
   ended_at?: string;
   result?: WorkerResult;

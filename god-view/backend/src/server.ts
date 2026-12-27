@@ -1321,23 +1321,54 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
   const errors: string[] = [];
 
   const expectedMacByIp: Record<string, string> = {};
-  for (const entry of networkState.arp_table) {
-    if (entry.ip && entry.expected_mac) expectedMacByIp[entry.ip] = entry.expected_mac;
+  for (const [ip, mac] of learnedMacByIp.entries()) {
+    expectedMacByIp[ip] = mac;
   }
+  const learnedAttackerMac = learnedMacByIp.get(config.nodes.attacker);
+  let arpStateChanged = false;
+  const arpUpdateNowIso = new Date().toISOString();
 
   for (const item of rawList.slice(0, 100)) {
     try {
       const defenseState = defense.getLayersState();
       const srcIpBlocked = typeof item?.src_ip === 'string' && defense.isIpBlocked(item.src_ip);
-      const normalizedItem: Partial<CapturedPacketEvent> =
+      let normalizedItem: Partial<CapturedPacketEvent> =
         srcIpBlocked && item.verdict !== 'DROPPED'
           ? { ...item, verdict: 'DROPPED', blocked_by_layer: item.blocked_by_layer || 'L1_NETWORK' }
           : item;
+      const rawSrcMac = typeof normalizedItem?.src_mac === 'string' ? normalizedItem.src_mac.trim().toLowerCase() : '';
+      if (
+        String(normalizedItem?.protocol || '').toUpperCase() === 'ARP' &&
+        normalizedItem?.arp_opcode === 'REPLY' &&
+        learnedAttackerMac &&
+        rawSrcMac === learnedAttackerMac &&
+        normalizedItem?.src_ip &&
+        normalizedItem.src_ip !== config.nodes.attacker
+      ) {
+        normalizedItem = {
+          ...normalizedItem,
+          metadata: { ...(normalizedItem.metadata || {}), spoofed: true },
+        };
+      }
       const result = detectionEngine.ingestCapturedPacket(normalizedItem, defenseState, config.nodes, {
         expectedMacByIp,
       });
       acceptedPackets.push(result.packet);
-      if (result.rule_hit) generatedHits.push(result.rule_hit);
+      if (result.rule_hit) {
+        generatedHits.push(result.rule_hit);
+      } else if (
+        result.packet.protocol === 'ARP' &&
+        result.packet.arp_opcode === 'REPLY' &&
+        result.packet.matched_rule_id !== 'L1-ARP-001' &&
+        !result.packet.metadata?.spoofed &&
+        result.packet.verdict === 'OBSERVED'
+      ) {
+        if (learnNodeBaselineMac(result.packet.src_ip, result.packet.src_mac, result.packet.iface, arpUpdateNowIso)) {
+          const learned = learnedMacByIp.get(result.packet.src_ip);
+          if (learned) expectedMacByIp[result.packet.src_ip] = learned;
+          arpStateChanged = true;
+        }
+      }
     } catch (err) {
       errors.push(err instanceof Error ? err.message : 'Invalid packet payload');
     }
@@ -1402,19 +1433,7 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
     packet_stats: detectionEngine.getPacketStats(),
   });
 
-  let arpStateChanged = false;
-  const arpUpdateNowIso = new Date().toISOString();
   for (const pkt of acceptedPackets) {
-    if (
-      pkt.protocol === 'ARP' &&
-      pkt.src_ip === config.nodes.attacker &&
-      pkt.matched_rule_id !== 'L1-ARP-001' &&
-      !pkt.metadata?.spoofed &&
-      pkt.verdict === 'OBSERVED'
-    ) {
-      if (learnNodeBaselineMac(pkt.src_ip, pkt.src_mac, pkt.iface, arpUpdateNowIso)) arpStateChanged = true;
-      continue;
-    }
     if (pkt.protocol === 'ARP' && pkt.arp_opcode === 'REPLY' && pkt.matched_rule_id === 'L1-ARP-001') {
       if (defense.l1Network) {
         restoreCleanArpTable(arpUpdateNowIso);
