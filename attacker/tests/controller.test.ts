@@ -129,7 +129,7 @@ test('HTTP auth, input errors (including removed S4/S6) and no false start', asy
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('replay parameters are bounded and execution mode is controller-owned', () => {
+test('S5 parameters are bounded and execution mode is controller-owned', () => {
   assert.deepEqual(validateStart({ scenario: 'S5' }).parameters, { duration_sec: 8, interval_sec: 2, observe: 1 });
   for (const body of [
     { scenario: 'S5', execution_mode: 'real' },
@@ -141,20 +141,29 @@ test('replay parameters are bounded and execution mode is controller-owned', () 
   ]) assert.throws(() => validateStart(body));
 });
 
-test('controller starts and stops the bundled replay worker and labels every event', async () => {
+test('controller selects the real S5 worker, passes LAN scope, and labels every event', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pbl4-replay-'));
   const config = loadConfig({ ATTACKER_DATA_DIR: dir, GODVIEW_TELEMETRY_URL: 'http://127.0.0.1:1' });
+  config.arp.client_ip = '192.168.9.30';
   config.port = 0;
-  const app = await startServer(config);
+  const app = await startServer(config, { launch: (script) => {
+    assert.equal(script, 'arp_spoof.py');
+    return { command: process.execPath, args: [resolve('tests/fixtures/worker.mjs'), 's5-scope'] };
+  } });
   try {
     const run = app.runs.start({ scenario: 'S5' });
     await until(() => run.state === 'RUNNING');
+    await until(() => app.telemetry.events(run.run_id).some(e => e.payload.stage === 'TEST_SCOPE'));
+    const scope = app.telemetry.events(run.run_id).find(e => e.payload.stage === 'TEST_SCOPE')!.payload;
+    assert.deepEqual(scope.arp, config.arp);
+    assert.equal(scope.attacker_ip, config.attackerIp);
+    assert.equal((scope.target as { ip: string }).ip, config.targetIp);
     assert.throws(() => app.runs.start({ scenario: 'S2' }), ConflictError);
     app.runs.stop(run.run_id);
     await until(() => run.state === 'STOPPED');
-    assert.equal(run.execution_mode, 'simulated');
+    assert.equal(run.execution_mode, 'real');
     assert.equal(run.cleanup_pending, false);
-    assert.ok(app.telemetry.events(run.run_id).every(event => event.execution_mode === 'simulated'));
+    assert.ok(app.telemetry.events(run.run_id).every(event => event.execution_mode === 'real'));
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -204,7 +213,7 @@ test('EC-06: strict Bearer prefix required and POST /api/runs/stop-all supports 
     GODVIEW_TELEMETRY_URL: 'http://127.0.0.1:1/api/events/attack',
   });
   config.port = 0;
-  const app = await startServer(config);
+  const app = await startServer(config, { launch: () => ({ command: process.execPath, args: [resolve('tests/fixtures/worker.mjs'), 'stop'] }) });
   const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   try {
     // Raw token without "Bearer " prefix must be rejected.

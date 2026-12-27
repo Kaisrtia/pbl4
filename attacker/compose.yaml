@@ -10,6 +10,9 @@ services:
       HACKER_IP: ${HACKER_IP:-172.20.0.66}
       SERVER_IP: ${SERVER_IP:-172.20.0.20}
       SERVER_PORT: ${SERVER_PORT:-8000}
+      S5_CLIENT_IP: ${S5_CLIENT_IP:-}
+      S5_TARGET_MAC: ${S5_TARGET_MAC:-}
+      S5_CLIENT_MAC: ${S5_CLIENT_MAC:-}
       TARGET_SSH_PORT: ${TARGET_SSH_PORT:-22}
       GODVIEW_TELEMETRY_URL: ${GODVIEW_TELEMETRY_URL:-http://172.20.0.99:8080/api/events/attack}
       LAB_SSH_USER: ${LAB_SSH_USER:-lab}
@@ -20,7 +23,11 @@ services:
     ports:
       - "127.0.0.1:${HACKER_API_PORT:-9000}:${HACKER_API_PORT:-9000}"
     cap_drop: [ALL]
-    cap_add: [NET_RAW]
+    cap_add: [NET_RAW, NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.send_redirects: "0"
+      net.ipv4.conf.default.send_redirects: "0"
     security_opt: [no-new-privileges:true]
     volumes:
       - ${LAB_SECRETS_DIR:?Set the directory containing verified SSH credentials}:/run/lab-secrets:ro

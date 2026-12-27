@@ -118,7 +118,8 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
           target_app_url: config.targetAppUrl,
           attacker_ip: config.attackerIp, limits: config.limits,
           telemetry: telemetry.status(), journal_error: runs.journalError, corrupted_run_files: runs.corruptedFiles,
-          execution_mode: 'mixed', execution_modes: ['real', 'simulated'] }); return;
+          arp: config.arp,
+          execution_mode: 'real', execution_modes: ['real'] }); return;
       }
       if (url.pathname === '/api/v1/preflight' && req.method === 'GET') {
         const [ssh, http] = await Promise.all([reachable(config.targetIp, config.sshPort), reachable(config.targetIp, config.httpPort)]);

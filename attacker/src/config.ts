@@ -36,6 +36,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     host: env.ATTACKER_BIND || '127.0.0.1',
     port: port('HACKER_API_PORT', 9000),
     attackerIp, targetIp,
+    arp: {
+      client_ip: env.S5_CLIENT_IP || env.CLIENT_IP || env.GODVIEW_IP || '',
+      interface: env.S5_INTERFACE || '',
+      target_mac: env.S5_TARGET_MAC || '',
+      client_mac: env.S5_CLIENT_MAC || '',
+    },
     httpPort, sshPort: port('TARGET_SSH_PORT', 22),
     targetAppUrl,
     telemetryUrl,

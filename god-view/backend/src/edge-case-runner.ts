@@ -337,12 +337,13 @@ const EDGE_CASE_DEFS: EdgeCaseInternalDef[] = [
     case_id: 'EC-S5-02',
     scenario: 'S5',
     layer: 'L1_NETWORK',
-    title: 'Tự gỡ trạng thái MITM khi S5 dừng & khôi phục ARP sạch',
-    flow_description: 'Nhiễm độc ARP -> gửi sự kiện S5 STOPPED kèm cleanup_pending=false.',
-    expected_behavior: 'Khôi phục bảng ARP về spoofed=false và tắt networkState.mitm_active=false.',
+    title: 'Khôi phục ARP theo bằng chứng host sau khi S5 dừng',
+    flow_description: 'Nhiễm độc ARP -> S5 STOPPED -> telemetry host xác nhận MAC đúng.',
+    expected_behavior: 'STOPPED giữ trạng thái quan sát, telemetry host sạch mới gỡ cảnh báo ARP.',
     execute: async (ctx) => {
       const base = ctx.getBaseUrl();
       const nodes = ctx.getNodes();
+      const baseline = await getJson<{ network_state: { arp_table: Array<{ ip: string; mac: string; expected_mac?: string; spoofed: boolean }> } }>(base, '/api/telemetry/network');
       await postJson(base, '/api/telemetry/packets', {
         protocol: 'ARP',
         osi_layer: 2,
@@ -364,18 +365,26 @@ const EDGE_CASE_DEFS: EdgeCaseInternalDef[] = [
           payload: { state: 'STOPPED', cleanup_pending: false },
         }),
       );
+      const stopped = await getJson<{ network_state: { mitm_active: boolean } }>(base, '/api/telemetry/network');
+      await postJson(base, '/api/telemetry/host', {
+        node: 'target-server', metrics: {},
+        arp_table: baseline.data.network_state.arp_table.map(row => ({
+          ...row, mac: row.expected_mac || row.mac, spoofed: false, updated_at: new Date().toISOString(),
+        })),
+      });
       const cleaned = await getJson<{ network_state: { mitm_active: boolean; arp_table: Array<{ spoofed: boolean }> } }>(
         base,
         '/api/telemetry/network',
       );
       const allClean = cleaned.data.network_state.arp_table.every((e) => !e.spoofed);
-      const ok = poisoned.data.network_state.mitm_active && !cleaned.data.network_state.mitm_active && allClean;
+      const ok = poisoned.data.network_state.mitm_active && stopped.data.network_state.mitm_active && !cleaned.data.network_state.mitm_active && allClean;
       return {
         pass: ok,
         observed: `before_mitm=${poisoned.data.network_state.mitm_active} -> after_mitm=${cleaned.data.network_state.mitm_active}, all_arp_clean=${allClean}`,
         steps: [
           { step: 'Kích hoạt MITM giả lập', detail: `mitm_active=${poisoned.data.network_state.mitm_active}`, ok: poisoned.data.network_state.mitm_active },
-          { step: 'Dừng S5 (cleanup_pending=false)', detail: `mitm_active=${cleaned.data.network_state.mitm_active}, all_arp_clean=${allClean}`, ok: !cleaned.data.network_state.mitm_active && allClean },
+          { step: 'Dừng S5, chờ bằng chứng host', detail: `mitm_active=${stopped.data.network_state.mitm_active}`, ok: stopped.data.network_state.mitm_active },
+          { step: 'Host báo MAC đã khôi phục', detail: `mitm_active=${cleaned.data.network_state.mitm_active}, all_arp_clean=${allClean}`, ok: !cleaned.data.network_state.mitm_active && allClean },
         ],
       };
     },
