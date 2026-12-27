@@ -1985,9 +1985,106 @@ function refreshTopologyLayoutCache() {
   return cachedTopologyLayout;
 }
 
+let topologyRenderMode = '2d';
+
+function isTopology3DActive() {
+  return Boolean(topologyRenderMode === '3d' && window.CyberTopology3D && window.CyberTopology3D.active);
+}
+
+function updateTopologyModeButtons() {
+  const btn3d = document.getElementById('btn-topo-mode-3d');
+  const btn2d = document.getElementById('btn-topo-mode-2d');
+  const is3d = isTopology3DActive();
+  if (btn3d) {
+    btn3d.classList.toggle('is-active', is3d);
+    btn3d.disabled = Boolean(window.CyberTopology3D && window.CyberTopology3D.initialized && !window.CyberTopology3D.supported);
+  }
+  if (btn2d) btn2d.classList.toggle('is-active', !is3d);
+}
+
+function setTopologyRenderMode(mode) {
+  const want3d = mode === '3d';
+  const engine = window.CyberTopology3D;
+  if (want3d && engine && engine.supported) {
+    topologyRenderMode = '3d';
+    engine.setActive(true);
+    try { localStorage.setItem('cyber_topology_mode', '3d'); } catch (_e) {}
+  } else {
+    topologyRenderMode = '2d';
+    if (engine) engine.setActive(false);
+    try { localStorage.setItem('cyber_topology_mode', '2d'); } catch (_e) {}
+    resizeCanvas();
+  }
+  updateTopologyModeButtons();
+}
+
+function initTopology3DIfReady() {
+  const wrapper = document.getElementById('canvas-wrapper');
+  const engine = window.CyberTopology3D;
+  if (!wrapper || !engine || engine.initialized) return;
+
+  const ok = engine.init(wrapper, {
+    getState: () => {
+      const serverEl = document.getElementById('node-server');
+      const hackerEl = document.getElementById('node-hacker');
+      const revShell = state.osL7State ? state.osL7State.reverse_shell : null;
+      return {
+        defenseL1Active: Boolean(state.defenseL1Active),
+        defenseL2Active: Boolean(state.defenseL2Active),
+        defenseL3Active: Boolean(state.defenseL3Active),
+        defenseL3Subflags: state.defenseL3Subflags || {},
+        mitmActive: Boolean(state.networkState && state.networkState.mitm_active && !state.defenseL1Active),
+        reverseShell: revShell,
+        isSshChain: Boolean(revShell && isSshChainSession(revShell)),
+        serverCompromised: Boolean(serverEl && serverEl.classList.contains('compromised')),
+        hackerActive: Boolean(hackerEl && hackerEl.classList.contains('compromised')),
+        fdRatio: state.osL7State
+          ? (state.osL7State.open_fds || 0) / Math.max(1, state.osL7State.max_fds || 512)
+          : 0,
+        synRecv: state.networkState ? state.networkState.syn_recv || 0 : 0,
+      };
+    },
+    resolveBlockingShieldLayer: (tag) => resolveBlockingShieldLayer(tag),
+    isVisibleAttackTag: (tag) => isVisibleAttackTag(tag),
+    triggerServerCompromisedVisual: () => triggerServerCompromisedVisual(),
+    pulseHackerAlert: () => {
+      const hackerNode = document.getElementById('node-hacker');
+      if (!hackerNode) return;
+      hackerNode.classList.add('compromised');
+      if (state.hackerAlertTimer) clearTimeout(state.hackerAlertTimer);
+      state.hackerAlertTimer = setTimeout(() => {
+        hackerNode.classList.remove('compromised');
+        state.hackerAlertTimer = null;
+      }, 1200);
+    },
+    reportFps: (fps) => {
+      state.perf.currentFps = fps;
+    },
+  });
+
+  if (ok) {
+    let saved = '3d';
+    try { saved = localStorage.getItem('cyber_topology_mode') || '3d'; } catch (_e) {}
+    setTopologyRenderMode(saved === '2d' ? '2d' : '3d');
+  } else {
+    setTopologyRenderMode('2d');
+  }
+}
+
 function initCanvas() {
   canvas = document.getElementById('topology-canvas');
   ctx = canvas.getContext('2d');
+
+  const btn3d = document.getElementById('btn-topo-mode-3d');
+  const btn2d = document.getElementById('btn-topo-mode-2d');
+  if (btn3d) btn3d.addEventListener('click', () => setTopologyRenderMode('3d'));
+  if (btn2d) btn2d.addEventListener('click', () => setTopologyRenderMode('2d'));
+
+  if (window.CyberTopology3D) {
+    initTopology3DIfReady();
+  } else {
+    window.addEventListener('cyber-topology-3d-ready', initTopology3DIfReady, { once: true });
+  }
 
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
@@ -1998,13 +2095,16 @@ function initCanvas() {
     ro.observe(wrapper);
   }
 
-  // Vòng lặp animation 60 FPS
+  // Vòng lặp animation 60 FPS (chỉ vẽ 2D khi ở chế độ 2D)
   requestAnimationFrame(renderCanvasLoop);
 }
 
 function resizeCanvas() {
   const wrapper = document.getElementById('canvas-wrapper');
   if (!wrapper || !canvas || !ctx) return;
+  if (window.CyberTopology3D && window.CyberTopology3D.supported) {
+    window.CyberTopology3D.resize();
+  }
   const nextW = wrapper.clientWidth;
   const nextH = wrapper.clientHeight;
   canvasDpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2015,7 +2115,9 @@ function resizeCanvas() {
   ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
   if (nextW > 0 && nextH > 0) {
     rebuildBlueprintBackgroundCache(nextW, nextH);
-    refreshTopologyLayoutCache();
+    if (!isTopology3DActive()) {
+      refreshTopologyLayoutCache();
+    }
   } else {
     cachedTopologyLayout = null;
   }
@@ -2025,6 +2127,9 @@ function clearParticles() {
   particles = [];
   shieldImpactSparks = [];
   floatingLabels = [];
+  if (window.CyberTopology3D && window.CyberTopology3D.supported) {
+    window.CyberTopology3D.clearParticles();
+  }
 }
 
 function purgeReverseShellParticles() {
@@ -2032,6 +2137,9 @@ function purgeReverseShellParticles() {
     if (particles[i].type === 'REVERSE_SHELL') {
       particles.splice(i, 1);
     }
+  }
+  if (window.CyberTopology3D && window.CyberTopology3D.supported) {
+    window.CyberTopology3D.purgeReverseShellParticles();
   }
 }
 
@@ -2041,12 +2149,19 @@ function purgeMitmParticles() {
       particles.splice(i, 1);
     }
   }
+  if (window.CyberTopology3D && window.CyberTopology3D.supported) {
+    window.CyberTopology3D.purgeMitmParticles();
+  }
 }
 
 /**
  * Tạo hạt di chuyển dựa trên bản tin Telemetry
  */
 function spawnPacketParticles(log) {
+  if (isTopology3DActive()) {
+    window.CyberTopology3D.spawnPacketParticles(log);
+    return;
+  }
   // Không tạo hạt khi tab ẩn hoặc Canvas Topology đang thu gọn (width/height = 0)
   if (document.hidden || !canvas || canvas.width === 0 || canvas.height === 0) return;
   const layout = cachedTopologyLayout || refreshTopologyLayoutCache();
@@ -2283,6 +2398,10 @@ function startReverseShellBeaconLoop() {
     if (!state.osL7State || !state.osL7State.reverse_shell || !state.osL7State.reverse_shell.active) return;
     // S1 (SSH Chain) là kết nối SSH đi VÀO (Attacker -> Target:22), không phải Reverse Shell gọi ngược ra ngoài
     if (isSshChainSession(state.osL7State.reverse_shell)) return;
+    if (isTopology3DActive()) {
+      window.CyberTopology3D.spawnReverseShellOutboundParticles(4);
+      return;
+    }
     if (document.hidden || !canvas || canvas.width === 0 || canvas.height === 0) return;
     const serverNode = document.getElementById('node-server');
     const hackerNode = document.getElementById('node-hacker');
@@ -2305,6 +2424,10 @@ function startReverseShellBeaconLoop() {
 }
 
 function renderCanvasLoop() {
+  if (isTopology3DActive()) {
+    requestAnimationFrame(renderCanvasLoop);
+    return;
+  }
   state.perf.frameCount += 1;
   const now = performance.now();
   if (now - state.perf.lastFpsCheck >= 1000) {

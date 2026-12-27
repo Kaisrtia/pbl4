@@ -331,15 +331,15 @@
           </div>
 
           <div class="canvas-container" id="canvas-wrapper">
-            <div class="pe-view-switch" aria-hidden="true">
-              <span class="pe-view-pill is-active">
-                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="8 2 14.5 5.5 8 9 1.5 5.5 8 2"/><polyline points="1.5 8.5 8 12 14.5 8.5"/><polyline points="1.5 11.5 8 15 14.5 11.5"/></svg>
-                NETWORK
-              </span>
-              <span class="pe-view-pill">
-                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 3v10M12 3v10M4 6h8M12 10H4"/></svg>
-                SEQUENCE
-              </span>
+            <div class="pe-view-switch pe-view-switch-interactive" role="group" aria-label="Chế độ hiển thị Topology 3D hoặc 2D">
+              <button type="button" id="btn-topo-mode-3d" class="pe-view-pill is-active" title="Chế độ 3D Isometric Digital Twin (kéo xoay, zoom)">
+                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="8 1.8 14.2 5.2 8 8.6 1.8 5.2 8 1.8"/><polyline points="1.8 5.2 1.8 11.2 8 14.6 14.2 11.2 14.2 5.2"/><line x1="8" y1="8.6" x2="8" y2="14.6"/></svg>
+                3D ISO
+              </button>
+              <button type="button" id="btn-topo-mode-2d" class="pe-view-pill" title="Chế độ 2D Blueprint cổ điển">
+                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="2" y1="8" x2="14" y2="8"/><line x1="8" y1="3" x2="8" y2="13"/></svg>
+                2D FLAT
+              </button>
             </div>
 
             <div class="pe-osi-strip" aria-hidden="true">
@@ -349,6 +349,34 @@
               <span class="pe-osi-chip">4</span>
               <span class="pe-osi-chip is-active">7</span>
             </div>
+
+            <!-- WareTrack-inspired floating 3D camera control stack -->
+            <div class="topo-3d-toolbar" id="topo-3d-toolbar" role="toolbar" aria-label="Điều khiển camera 3D">
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-zoom-in" title="Phóng to (+)" aria-label="Zoom In">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="8" y1="3.5" x2="8" y2="12.5"/><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-zoom-out" title="Thu nhỏ (-)" aria-label="Zoom Out">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+              <div class="topo-3d-tool-sep"></div>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text is-active" id="btn-3d-preset-iso" title="Góc nhìn Isometric chuẩn">ISO</button>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text" id="btn-3d-preset-top" title="Góc nhìn từ trên xuống">TOP</button>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text" id="btn-3d-preset-target" title="Cận cảnh Target Server & 3 lớp khiên">TGT</button>
+              <div class="topo-3d-tool-sep"></div>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-orbit" title="Bật/tắt tự động xoay quanh sân khấu" aria-label="Auto Orbit">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 8A5.2 5.2 0 1 1 11.4 4.1"/><polyline points="11.6 1.8 11.8 4.4 9.2 4.6"/></svg>
+              </button>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-reset" title="Đặt lại góc nhìn mặc định (Home)" aria-label="Reset Camera">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5 8 2.8l5.5 4.7"/><path d="M4.2 6.8V13h7.6V6.8"/></svg>
+              </button>
+            </div>
+
+            <div class="topo-3d-hint" id="topo-3d-hint" aria-hidden="true">
+              Drag to orbit · Scroll to zoom · Right-drag to pan
+            </div>
+
+            <div id="topology-3d-host" class="topology-3d-host"></div>
+            <div id="topology-3d-overlay" class="topology-3d-overlay" aria-hidden="true"></div>
 
             <canvas id="topology-canvas"></canvas>
 
@@ -1084,6 +1112,7 @@
       document.write('<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"><\/script>');
     }
   </script>
+  <script type="module" src="topology3d.js"></script>
   <script src="app.js"></script>
   <script src="/vendor/agentation-toolbar.js" defer></script>
 </body>

@@ -7327,3 +7327,246 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
 .pe-spin {
   animation: pe-spin-anim 0.9s linear infinite;
 }
+
+/* ==========================================================================
+   3D ISOMETRIC DIGITAL TWIN STAGE (WareTrack / dilum.dev inspired)
+   ========================================================================== */
+.pe-view-switch.pe-view-switch-interactive {
+  pointer-events: auto;
+  gap: 2px;
+  border-radius: 999px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(8px);
+}
+
+.pe-view-switch.pe-view-switch-interactive .pe-view-pill {
+  border: none;
+  background: transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.pe-view-switch.pe-view-switch-interactive .pe-view-pill:hover:not(.is-active):not(:disabled) {
+  background: rgba(37, 99, 235, 0.08);
+  color: #1D4ED8;
+}
+
+.pe-view-switch.pe-view-switch-interactive .pe-view-pill.is-active {
+  background: #2563EB;
+  color: #FFFFFF;
+}
+
+.pe-view-switch.pe-view-switch-interactive .pe-view-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.topology-3d-host {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: none;
+  overflow: hidden;
+  cursor: grab;
+}
+
+.topology-3d-host:active {
+  cursor: grabbing;
+}
+
+.topology-3d-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.topology-3d-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  display: none;
+  overflow: hidden;
+}
+
+.canvas-container.mode-3d {
+  background-color: #EEF4FB;
+}
+
+.canvas-container.mode-3d .topology-3d-host,
+.canvas-container.mode-3d .topology-3d-overlay {
+  display: block;
+}
+
+.canvas-container.mode-3d #topology-canvas {
+  display: none;
+}
+
+.canvas-container.mode-3d .topology-nodes {
+  z-index: 3;
+}
+
+/* In 3D mode, hide 2D SVG icons; keep live DOM telemetry pills anchored beneath 3D rigs */
+.canvas-container.mode-3d .topo-node {
+  padding: 0;
+  pointer-events: none;
+}
+
+.canvas-container.mode-3d .topo-node .node-icon {
+  display: none;
+}
+
+.canvas-container.mode-3d .topo-node .node-content {
+  margin-top: 0;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(30, 41, 59, 0.22);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.11), 0 1px 2px rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(8px);
+  padding: 4px 12px;
+}
+
+.canvas-container.mode-3d .topo-node.compromised .node-content {
+  background: rgba(254, 242, 242, 0.96);
+  border-color: rgba(220, 38, 38, 0.72);
+  box-shadow: 0 6px 20px rgba(220, 38, 38, 0.2);
+}
+
+/* WareTrack-inspired vertical floating 3D camera toolbar */
+.topo-3d-toolbar {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(10px);
+}
+
+.canvas-container.mode-3d .topo-3d-toolbar {
+  display: flex;
+}
+
+.topo-3d-tool-btn {
+  width: 30px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #334155;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.topo-3d-tool-btn:hover {
+  background: #EFF6FF;
+  color: #1D4ED8;
+}
+
+.topo-3d-tool-btn.is-active {
+  background: #2563EB;
+  color: #FFFFFF;
+}
+
+.topo-3d-tool-text {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.topo-3d-tool-sep {
+  width: 18px;
+  height: 1px;
+  background: rgba(148, 163, 184, 0.35);
+  margin: 2px 0;
+}
+
+.topo-3d-hint {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  z-index: 4;
+  display: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #64748B;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
+  transition: opacity 0.5s ease;
+}
+
+.canvas-container.mode-3d .topo-3d-hint {
+  display: inline-flex;
+  align-items: center;
+}
+
+.topo-3d-hint.is-faded {
+  opacity: 0.32;
+}
+
+/* Projected 3D pills & floating event labels */
+.topo-3d-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1.3px solid #1E293B;
+  color: #0F172A;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.1);
+}
+
+.topo-3d-pill-danger {
+  border-color: #DC2626;
+  color: #991B1B;
+  background: rgba(254, 242, 242, 0.95);
+}
+
+.topo-3d-pill-amber {
+  border-color: #D97706;
+  color: #92400E;
+  background: rgba(255, 251, 235, 0.95);
+}
+
+.topo-3d-float-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1.25px solid #1D4ED8;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
+}
