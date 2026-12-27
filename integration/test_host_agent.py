@@ -92,6 +92,78 @@ class HostAgent(unittest.TestCase):
         self.assertEqual([p["pid"] for p in sample["pstree"]], [4])
         self.assertEqual([r["ip"] for r in sample["arp_neighbors"]], ["192.0.2.10"])
 
+    def test_native_metrics_include_scoped_s3_fd_probe_without_personal_python(self):
+        app_dir = self.proc.parent / "server"
+        for pid, cwd in [(1, self.proc.parent), (4, app_dir)]:
+            directory = self.proc / str(pid)
+            (directory / "cwd").symlink_to(cwd)
+            status = directory / "status"
+            status.write_text(status.read_text().replace("Name:\tapp", "Name:\tnode-MainThread"))
+
+        # Active S3 remote_fd.py worker (python3 -u - with 12 /dev/null FDs + 3 stdio FDs = 15)
+        s3_dir = self.proc / "99"
+        (s3_dir / "fd").mkdir(parents=True)
+        (s3_dir / "cwd").symlink_to(self.proc.parent)
+        (s3_dir / "status").write_text("Name:\tpython3\nPPid:\t1\nUid:\t1000 1000 1000 1000\n")
+        (s3_dir / "limits").write_text("Max open files            512          512         files\n")
+        (s3_dir / "cmdline").write_bytes(b"python3\0-u\0-\0")
+        for i in range(3):
+            (s3_dir / "fd" / str(i)).symlink_to(f"pipe:[{i}]")
+        for i in range(3, 15):
+            (s3_dir / "fd" / str(i)).symlink_to("/dev/null")
+
+        # Unrelated personal Python process with many FDs must still be excluded
+        personal_dir = self.proc / "100"
+        (personal_dir / "fd").mkdir(parents=True)
+        (personal_dir / "cwd").symlink_to(self.proc.parent)
+        (personal_dir / "status").write_text("Name:\tpython3\nPPid:\t1\nUid:\t1000 1000 1000 1000\n")
+        (personal_dir / "limits").write_text("Max open files            1024         2048        files\n")
+        (personal_dir / "cmdline").write_bytes(b"python3\0private-personal.py\0")
+        for i in range(25):
+            (personal_dir / "fd" / str(i)).symlink_to("/dev/null")
+
+        (self.proc / "stat").write_text("cpu  110 0 40 250 0 0 0 0 20 0\n")
+        (self.proc / "meminfo").write_text("MemTotal: 8192 kB\nMemAvailable: 2048 kB\n")
+        sample, _ = host_agent.collect("target-server", "192.0.2.10", "192.0.2.20", None,
+                                       (300, 180), self.proc, application_dir=app_dir)
+        self.assertEqual(sample["metrics"]["open_fds"], 15)
+        self.assertEqual(sample["metrics"]["fd_pid"], 99)
+        self.assertEqual(sample["metrics"]["max_fds"], 512)
+        self.assertEqual(sample["metrics"]["visible_fds_total"], 18)
+        self.assertEqual(sorted(p["pid"] for p in sample["pstree"]), [4, 99])
+        self.assertNotIn("private-", json.dumps(sample))
+
+    def test_native_metrics_include_sshd_and_sessions_without_root_fd_access(self):
+        app_dir = self.proc.parent / "server"
+        for pid, cwd in [(1, self.proc.parent), (4, app_dir)]:
+            directory = self.proc / str(pid)
+            (directory / "cwd").symlink_to(cwd)
+            status = directory / "status"
+            status.write_text(status.read_text().replace("Name:\tapp", "Name:\tnode-MainThread"))
+
+        # Root-owned sshd listener (20) -> active sshd-session child (21) -> sftp-server (22)
+        # Deliberately omit /fd on sshd processes to ensure non-root lan_agent still exports sshd pstree cleanly.
+        for pid, ppid, name, uid in [(20, 1, "sshd", 0), (21, 20, "sshd-session", 0), (22, 21, "sftp-server", 1001)]:
+            d = self.proc / str(pid)
+            d.mkdir()
+            (d / "status").write_text(f"Name:\t{name}\nPPid:\t{ppid}\nUid:\t{uid} {uid} {uid} {uid}\n")
+            (d / "cmdline").write_bytes(f"{name}\0private-session-arg\0".encode())
+
+        (self.proc / "stat").write_text("cpu  110 0 40 250 0 0 0 0 20 0\n")
+        (self.proc / "meminfo").write_text("MemTotal: 8192 kB\nMemAvailable: 2048 kB\n")
+        sample, _ = host_agent.collect("target-server", "192.0.2.10", "192.0.2.20", None,
+                                       (300, 180), self.proc, application_dir=app_dir)
+        # FD metrics remain strictly from the Node app (3 FDs), unaffected by sshd processes.
+        self.assertEqual(sample["metrics"]["open_fds"], 3)
+        self.assertEqual(sample["metrics"]["fd_pid"], 4)
+        self.assertEqual(sample["metrics"]["visible_fds_total"], 3)
+        # pstree exports both Node app (4) and sshd (20 -> 21 -> 22) without leaking private cmdline args.
+        roots = {node["pid"]: node for node in sample["pstree"]}
+        self.assertEqual(sorted(roots.keys()), [4, 20])
+        self.assertEqual(roots[20]["children"][0]["pid"], 21)
+        self.assertEqual(roots[20]["children"][0]["children"][0]["pid"], 22)
+        self.assertNotIn("private-", json.dumps(sample))
+
     def test_publish_contract_and_hub_failure(self):
         sample, _ = self.sample()
         with patch("host_agent.http.client.HTTPConnection") as connect:

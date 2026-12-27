@@ -39,6 +39,36 @@ def neighbors(proc, roles, timestamp):
     return entries
 
 
+def _is_ssh_service_process(name):
+    """Match OpenSSH daemon and active SSH/SFTP session processes on native Linux."""
+    return name == "sshd" or name.startswith("sshd-") or name == "sftp-server"
+
+
+def _is_s3_fd_probe(directory, name):
+    """Detect the scoped S3 remote_fd.py worker (python3 -u - holding >= 8 /dev/null FDs)."""
+    if not name.startswith("python3"):
+        return False
+    try:
+        argv = [part for part in (directory / "cmdline").read_bytes().split(b"\0") if part]
+        if len(argv) != 3 or not Path(argv[0].decode(errors="replace")).name.startswith("python3"):
+            return False
+        if argv[1:] != [b"-u", b"-"]:
+            return False
+        null_fds = 0
+        fd_dir = directory / "fd"
+        for entry in os.listdir(fd_dir):
+            try:
+                if os.readlink(fd_dir / entry) == "/dev/null":
+                    null_fds += 1
+                    if null_fds >= 8:
+                        return True
+            except OSError:
+                continue
+    except OSError:
+        return False
+    return False
+
+
 def process_metrics(proc, application_dir=None):
     nodes = {}
     parents = {}
@@ -46,22 +76,31 @@ def process_metrics(proc, application_dir=None):
     visible_fds = 0
     for directory in sorted(proc.glob("[0-9]*")):
         try:
-            # On a shared Linux host, only export processes of this checkout's app.
-            if application_dir is not None and (directory / "cwd").readlink() != application_dir:
-                continue
             fields = dict(line.split(":", 1) for line in
                           (directory / "status").read_text(errors="replace").splitlines() if ":" in line)
             pid = int(directory.name)
             name = fields["Name"].strip()
-            if application_dir is not None and name not in ("node", "node-MainThread"):
-                continue
+            count_fds = True
+            # On a shared Linux host, only export this checkout's Node app, active S3 FD probes,
+            # and OpenSSH daemon/session processes (so S1 SSH Chain shows real child sessions).
+            if application_dir is not None:
+                is_app_node = (name in ("node", "node-MainThread")
+                               and (directory / "cwd").readlink() == application_dir)
+                is_s3_probe = (not is_app_node) and _is_s3_fd_probe(directory, name)
+                is_ssh_proc = (not is_app_node) and (not is_s3_probe) and _is_ssh_service_process(name)
+                if not (is_app_node or is_s3_probe or is_ssh_proc):
+                    continue
+                if is_ssh_proc:
+                    # Do not let root-owned sshd/fd PermissionError drop sshd from pstree or skew Node/S3 FD metrics.
+                    count_fds = False
             nodes[pid] = {"pid": pid, "name": name, "cmd": name,
                           "user": fields["Uid"].split()[0], "children": []}
             parents[pid] = int(fields["PPid"])
-            count = len(os.listdir(directory / "fd"))
-            visible_fds += count
-            if busiest is None or count > busiest[0]:
-                busiest = (count, pid)
+            if count_fds:
+                count = len(os.listdir(directory / "fd"))
+                visible_fds += count
+                if busiest is None or count > busiest[0]:
+                    busiest = (count, pid)
         except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue  # Process exited or its descriptors belong to another UID.
 
