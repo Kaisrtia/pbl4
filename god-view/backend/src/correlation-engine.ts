@@ -122,14 +122,11 @@ export class MultiLayerCorrelationEngine {
       ruleSet.add(s.rule_id);
     }
 
-    if (layerSet.size < 2) {
-      return { incident: null, shouldEscalate: false, changed: false };
-    }
-
     const sortedLayers = LAYER_ORDER.filter((l) => layerSet.has(l));
     const sortedRules = [...ruleSet].sort();
     const prev = this.incidentsByIp.get(normIp);
     const riskScore = computeRiskScore(sortedLayers.length, sortedRules.length, bounded.length);
+    const shouldTriggerEscalation = sortedLayers.length >= 2 || bounded.length >= 3;
 
     if (!prev) {
       const created: CoordinatedIncident = {
@@ -148,7 +145,7 @@ export class MultiLayerCorrelationEngine {
         last_seen: nowIso,
       };
       this.incidentsByIp.set(normIp, created);
-      return { incident: { ...created }, shouldEscalate: true, changed: true };
+      return { incident: { ...created }, shouldEscalate: shouldTriggerEscalation, changed: true };
     }
 
     const addedLayer = sortedLayers.some((l) => !prev.layers.includes(l));
@@ -159,7 +156,7 @@ export class MultiLayerCorrelationEngine {
     prev.risk_score = Math.max(prev.risk_score, computeRiskScore(prev.layers.length, prev.rules.length, prev.hit_count));
     prev.last_seen = nowIso;
 
-    const shouldEscalate = prev.status === 'DETECTED' || addedLayer;
+    const shouldEscalate = (prev.status === 'DETECTED' && shouldTriggerEscalation) || addedLayer;
     return {
       incident: { ...prev, layers: [...prev.layers], rules: [...prev.rules] },
       shouldEscalate,
