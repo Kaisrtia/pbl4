@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PBL4 · GOD-VIEW SIEM &amp; FIREWALL MONITOR (Protocol Explorer Blueprint)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230B3AA8'/%3E%3Cpath d='M16 6l8 3.2v6.6c0 4.8-3.3 8.8-8 10.2-4.7-1.4-8-5.4-8-10.2V9.2L16 6z' fill='none' stroke='%23FFFFFF' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M12.5 16l2.4 2.4 4.8-4.8' fill='none' stroke='%2310B981' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <!-- Google Fonts: JetBrains Mono & IBM Plex Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -181,137 +182,130 @@
        ========================================================================= -->
   <main class="main-layout pe-app-shell">
 
-    <!-- COLUMN 1 (LEFT 260px): SINGLE-OPEN ACCORDION EXPLORER -->
-    <aside class="card killchain-card pe-left-explorer" id="killchain-card" aria-label="Danh mục Kịch bản Tấn công & Giám sát Telemetry">
-      <div class="card-header">
-        <div class="card-title">ATTACK &amp; TELEMETRY</div>
+    <!-- COLUMN 1 (LEFT 260px): SHIELD & DEFENSE (Always Open) -->
+    <aside class="card side-panel-card pe-left-explorer pe-left-shield-panel" id="pe-left-shield-panel" aria-label="Bảng Điều Khiển Khiên & Auto-Mitigation">
+      <div class="card-header pe-side-header">
+        <div class="card-title pe-side-title">SHIELD &amp; DEFENSE</div>
         <div class="card-badges">
-          <span id="killchain-status-badge" class="badge badge-normal">STANDBY</span>
+          <span id="funnel-active-count" class="badge badge-shield inactive">0 / 3</span>
+          <span id="defense-state-pill" class="pill-inactive">BYPASSED</span>
+          <button type="button" class="pe-collapse-btn" id="btn-toggle-left-panel" title="Thu gọn / mở rộng cột Shield" aria-label="Toggle Shield sidebar">
+            <svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+          </button>
         </div>
       </div>
 
-      <div class="pe-filter-pills" role="tablist" aria-label="Lọc danh mục trái">
-        <button type="button" class="pe-filter-pill is-active" data-explorer-filter="all">ALL <span class="pe-fp-cnt">9</span></button>
-        <button type="button" class="pe-filter-pill" data-explorer-filter="attacks">ATTACKS <span class="pe-fp-cnt">3</span></button>
-        <button type="button" class="pe-filter-pill" data-explorer-filter="inspect">INSPECT <span class="pe-fp-cnt">6</span></button>
-      </div>
+      <div class="side-panel-content pe-right-pane pe-side-body" id="pe-right-pane-shield">
+        <div class="control-box shield-funnel-box" aria-label="Điều khiển 3 Lớp Khiên Chắn">
+          <button id="btn-enable-all-shields" class="cyber-btn btn-sm btn-all-shields pe-btn-with-icon" title="Enable all 3 defense layers (L1 + L2 + L3)">
+            <svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>ENABLE ALL</span>
+          </button>
 
-      <div class="pe-explorer-scroll">
-        <!-- GROUP A: 3-LAYER ATTACK MATRIX (Single-Open Accordion) -->
-        <div class="pe-explorer-section" data-explorer-group="attacks">
-          <div class="pe-section-label">3-LAYER DEFENSE MATRIX</div>
-          <div class="killchain-stepper" id="killchain-stepper">
-            <!-- L1 -->
-            <div class="kc-stage pe-acc-item is-expanded" id="kc-stage-l1" data-layer-stage="L1" data-sync-inspector="syn-rst-card">
-              <button type="button" class="pe-acc-trigger" aria-expanded="true">
-                <span class="kc-step-circle">L1</span>
-                <span class="pe-acc-head-text">
-                  <span class="pe-acc-title">L1 · TCP SYN Flood</span>
-                  <span class="pe-acc-sub">Network · S2 / S5</span>
-                </span>
-                <span class="kc-stage-pill" id="kc-pill-l1" title="Layer idle — no active exploit"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></svg></span>
-                <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-              </button>
-              <div class="pe-acc-body">
-                <div class="kc-stage-title"><span class="demo-tier-badge primary">CHÍNH</span> S2 · TCP SYN FLOOD</div>
-                <div class="kc-stage-desc" id="kc-desc-l1">SYN queue overflow (<code>SYN_RECV</code>)</div>
-                <div class="kc-backup-line"><span class="demo-tier-badge backup">BACKUP</span> S5 · ARP Spoofing (MitM)</div>
-                <div class="kc-stage-footer"><span class="kc-shield-hint"><code>L1 iptables · Static ARP</code></span></div>
+          <div class="shield-layer-row layer-l1" id="shield-row-l1">
+            <div class="shield-layer-info">
+              <div class="shield-layer-top">
+                <span class="shield-layer-name">L1 · NETWORK</span>
+                <span id="defense-l1-pill" class="pill-inactive pe-st-icon" title="Status: BYPASSED" aria-label="L1 bypassed"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg></span>
               </div>
+              <div class="shield-layer-tech" title="S2 SYN Flood · S5 ARP Spoof · iptables / Static ARP"><code>S2/S5</code> · iptables · Static ARP</div>
             </div>
+            <button id="btn-toggle-defense-l1" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l1 pe-icon-btn" title="Enable L1 shield" aria-label="Toggle L1 shield">
+              <span id="defense-l1-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
+            </button>
+          </div>
 
-            <!-- L2 -->
-            <div class="kc-stage pe-acc-item" id="kc-stage-l2" data-layer-stage="L2" data-sync-inspector="fd-gauge-card">
-              <button type="button" class="pe-acc-trigger" aria-expanded="false">
-                <span class="kc-step-circle">L2</span>
-                <span class="pe-acc-head-text">
-                  <span class="pe-acc-title">L2 · FD Exhaustion</span>
-                  <span class="pe-acc-sub">OS Kernel · S3 / S1</span>
-                </span>
-                <span class="kc-stage-pill" id="kc-pill-l2" title="Layer idle — no active exploit"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></svg></span>
-                <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-              </button>
-              <div class="pe-acc-body">
-                <div class="kc-stage-title"><span class="demo-tier-badge primary">CHÍNH</span> S3 · FD EXHAUSTION</div>
-                <div class="kc-stage-desc" id="kc-desc-l2">FD limit (<code>lsof / EMFILE</code>)</div>
-                <div class="kc-backup-line"><span class="demo-tier-badge backup">BACKUP</span> S1 · SSH Chain</div>
-                <div class="kc-stage-footer"><span class="kc-shield-hint"><code>L2 ulimit · cgroups · nologin</code></span></div>
+          <div class="shield-layer-row layer-l2" id="shield-row-l2">
+            <div class="shield-layer-info">
+              <div class="shield-layer-top">
+                <span class="shield-layer-name">L2 · OS KERNEL</span>
+                <span id="defense-l2-pill" class="pill-inactive pe-st-icon" title="Status: BYPASSED" aria-label="L2 bypassed"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg></span>
               </div>
+              <div class="shield-layer-tech" title="S3 FD Exhaustion · S1 SSH Chain · ulimit / cgroups / syncookies"><code>S3/S1</code> · ulimit · cgroups · syncookies</div>
             </div>
+            <button id="btn-toggle-defense-l2" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l2 pe-icon-btn" title="Enable L2 shield" aria-label="Toggle L2 shield">
+              <span id="defense-l2-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
+            </button>
+          </div>
 
-            <!-- L3 -->
-            <div class="kc-stage pe-acc-item" id="kc-stage-l3" data-layer-stage="L3" data-sync-inspector="l7-alerts-card">
-              <button type="button" class="pe-acc-trigger" aria-expanded="false">
-                <span class="kc-step-circle">L3</span>
-                <span class="pe-acc-head-text">
-                  <span class="pe-acc-title">L3 · SQL Injection</span>
-                  <span class="pe-acc-sub">Application · L7 / DoS</span>
-                </span>
-                <span class="kc-stage-pill" id="kc-pill-l3" title="Layer idle — no active exploit"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></svg></span>
-                <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-              </button>
-              <div class="pe-acc-body">
-                <div class="kc-stage-title"><span class="demo-tier-badge primary">CHÍNH</span> SQL INJECTION</div>
-                <div class="kc-stage-desc" id="kc-desc-l3">Auth bypass (<code>admin' --</code>)</div>
-                <div class="kc-backup-line"><span class="demo-tier-badge backup">BACKUP</span> Heavy CPU DoS (429)</div>
-                <div class="kc-stage-footer"><span class="kc-shield-hint"><code>L3 Prepared SQL · RateLimit</code></span></div>
+          <div class="shield-layer-row layer-l3" id="shield-row-l3">
+            <div class="shield-layer-info">
+              <div class="shield-layer-top">
+                <span class="shield-layer-name">L3 · APP (L7)</span>
+                <span id="defense-l3-pill" class="pill-inactive pe-st-icon" title="Status: UNKNOWN" aria-label="L3 unknown"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg></span>
               </div>
+              <div class="shield-layer-tech" title="L7 SQLi · Heavy CPU DoS · Prepared SQL / RateLimit / Ban"><code>SQLi/DoS</code> · SQL · RateLimit · Ban</div>
             </div>
+            <button id="btn-toggle-defense" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l3 pe-icon-btn" title="Check L3 shield state" aria-label="Toggle L3 shield">
+              <span id="defense-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
+            </button>
+          </div>
+
+          <div class="l3-subflags-row" aria-label="Cờ con Khiên L7">
+            <button id="btn-subflag-sqli" class="subflag-chip">SQLi: <strong id="subflag-sqli-val">OFF</strong></button>
+            <button id="btn-subflag-ratelimit" class="subflag-chip">RateLimit: <strong id="subflag-ratelimit-val">OFF</strong></button>
           </div>
         </div>
 
-        <!-- GROUP B: 6 LIVE TELEMETRY INSPECTORS (Clicks open Right Column INSPECTOR tab) -->
-        <div class="pe-explorer-section" data-explorer-group="inspect">
-          <div class="pe-section-label">LIVE TELEMETRY INSPECTORS</div>
-          <div class="pe-inspect-nav" id="pe-inspect-nav">
-            <button type="button" class="pe-inspect-row is-active" data-inspect-target="syn-rst-card" title="SYN Backlog · PCAP SYN/s · L1 S2">
-              <span class="pe-insp-icon icon-cobalt" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
-              <span class="pe-insp-text">
-                <span class="pe-insp-name">SYN Backlog</span>
-                <span class="pe-insp-sub">PCAP SYN/s · L1 S2</span>
-              </span>
-              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
+        <p id="defense-error" role="status" aria-live="polite"></p>
+
+        <div class="auto-mit-box" id="auto-mitigation-panel">
+          <div class="auto-mit-head">
+            <div class="box-title">AUTO-MIT &amp; BLOCKLIST</div>
+            <span id="auto-mit-mode-badge" class="badge badge-normal">MANUAL</span>
+          </div>
+          <div class="auto-mit-controls">
+            <button type="button" id="btn-toggle-auto-mit" class="cyber-btn btn-sm btn-auto-mit">
+              <span id="auto-mit-btn-text">AUTO-MITIGATION: OFF</span>
             </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="arp-cache-card" title="ARP Cache Table · /proc/net/arp · L1 S5">
-              <span class="pe-insp-icon icon-amber" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg></span>
-              <span class="pe-insp-text">
-                <span class="pe-insp-name">ARP Cache Table</span>
-                <span class="pe-insp-sub">/proc/net/arp · L1 S5</span>
-              </span>
-              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-            </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="mitm-sniffer-card" title="MitM Sniffer · HTTP Creds · L1 S5">
-              <span class="pe-insp-icon icon-amber" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="1"/><path d="M18.944 12.33a1 1 0 0 0 0-.66 7.5 7.5 0 0 0-13.888 0 1 1 0 0 0 0 .66 7.5 7.5 0 0 0 13.888 0"/></svg></span>
-              <span class="pe-insp-text">
-                <span class="pe-insp-name">MitM Sniffer</span>
-                <span class="pe-insp-sub">HTTP Creds · L1 S5</span>
-              </span>
-              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-            </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="fd-gauge-card" title="File Descriptors · lsof / ulimit · L2 S3">
-              <span class="pe-insp-icon icon-emerald" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7h-3a2 2 0 0 1-2-2V2"/><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"/><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"/><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"/></svg></span>
-              <span class="pe-insp-text">
-                <span class="pe-insp-name">File Descriptors</span>
-                <span class="pe-insp-sub">lsof / ulimit · L2 S3</span>
-              </span>
-              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-            </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="pstree-card" title="OS Process Tree · pstree · L2 S1">
-              <span class="pe-insp-icon icon-slate" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg></span>
-              <span class="pe-insp-text">
-                <span class="pe-insp-name">OS Process Tree</span>
-                <span class="pe-insp-sub">pstree · L2 S1</span>
-              </span>
-              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-            </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="l7-alerts-card" title="L7 Security Alerts · SQLi / Heavy DoS · L3">
-              <span class="pe-insp-icon icon-red" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/></svg></span>
-              <span class="pe-insp-text">
-                <span class="pe-insp-name">L7 Security Alerts</span>
-                <span class="pe-insp-sub">SQLi / Heavy DoS · L3</span>
-              </span>
-              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-            </button>
+            <div class="auto-mit-subtoggles">
+              <label class="auto-mit-check"><input type="checkbox" id="chk-auto-block-ip" checked /><span>Auto-Block</span></label>
+              <label class="auto-mit-check"><input type="checkbox" id="chk-auto-enable-shield" checked /><span>Auto-Shield</span></label>
+            </div>
+          </div>
+          <form id="manual-block-form" class="blocklist-form">
+            <input type="text" id="input-manual-block-ip" class="pr-input blocklist-ip-input" placeholder="IP to block (e.g. 192.168.1.102)" required />
+            <select id="select-block-enforcement" class="pr-select" title="Lớp chặn IP">
+              <option value="BOTH">L1+L3</option>
+              <option value="L1_IPTABLES">L1 iptables</option>
+              <option value="L3_APP_BAN">L3 App</option>
+            </select>
+            <button type="submit" id="btn-manual-block-ip" class="cyber-btn btn-sm btn-danger pe-icon-btn" title="Block entered IP address on selected layers" aria-label="Block IP"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg></button>
+          </form>
+          <div id="blocklist-feedback" class="blocklist-feedback hidden"></div>
+          <div class="blocklist-header-row">
+            <span class="blocklist-sub-title">BLOCKLIST (<strong id="blocklist-count">0</strong>)</span>
+            <button type="button" id="btn-clear-blocklist" class="blocklist-clear-btn pe-icon-btn" title="Clear all blocked IPs from blocklist" aria-label="Clear blocklist"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></button>
+          </div>
+          <div id="active-ip-blocklist" class="blocklist-list" aria-live="polite">
+            <div class="blocklist-empty">No blocked IPs</div>
+          </div>
+        </div>
+
+        <div class="sockets-box" id="sockets-box" title="TCP socket telemetry">
+          <div class="box-title">TCP SOCKET TELEMETRY</div>
+          <div class="socket-grid">
+            <div class="socket-metric">
+              <div class="metric-top">
+                <span class="metric-label">ESTABLISHED</span>
+                <span id="metric-established" class="metric-num">0</span>
+              </div>
+              <div class="meter-bar"><div id="meter-established-fill" class="meter-fill fill-green" style="width: 0%;"></div></div>
+            </div>
+            <div class="socket-metric">
+              <div class="metric-top">
+                <span class="metric-label">SYN_RECV</span>
+                <span id="metric-syn-recv" class="metric-num">0</span>
+              </div>
+              <div class="meter-bar"><div id="meter-syn-recv-fill" class="meter-fill fill-red" style="width: 0%;"></div></div>
+            </div>
+            <div class="socket-metric">
+              <div class="metric-top">
+                <span class="metric-label">TIME_WAIT</span>
+                <span id="metric-time-wait" class="metric-num">0</span>
+              </div>
+              <div class="meter-bar"><div id="meter-time-wait-fill" class="meter-fill fill-yellow" style="width: 0%;"></div></div>
+            </div>
           </div>
         </div>
       </div>
@@ -832,144 +826,26 @@
       </section>
     </section>
 
-    <!-- COLUMN 3 (RIGHT 280px): PROTOCOL OVERVIEW STYLE (INSPECTOR | SHIELD TABS) -->
-    <aside class="card side-panel-card pe-right-panel" aria-label="Bảng Thanh Tra Telemetry & Điều Khiển Khiên">
-      <div class="card-header pe-right-header">
-        <div class="pe-right-tabs" role="tablist" aria-label="Chuyển đổi Inspector và Shield">
-          <button type="button" class="pe-right-tab is-active" role="tab" aria-selected="true" data-right-tab="shield">SHIELD</button>
-          <button type="button" class="pe-right-tab" role="tab" aria-selected="false" data-right-tab="inspector">INSPECTOR</button>
-        </div>
+    <!-- COLUMN 3 (RIGHT 300px): TELEMETRY INSPECTOR (Always Open) -->
+    <aside class="card side-panel-card pe-right-panel" id="pe-right-inspector-panel" aria-label="Bảng Thanh Tra Telemetry">
+      <div class="card-header pe-right-header pe-side-header">
+        <div class="card-title pe-side-title">INSPECTOR</div>
         <div class="card-badges">
-          <span id="funnel-active-count" class="badge badge-shield inactive">0 / 3</span>
-          <span id="defense-state-pill" class="pill-inactive">BYPASSED</span>
-        </div>
-      </div>
-
-      <!-- RIGHT PANE A: SHIELD CONTROLS + AUTO-MITIGATION + BLOCKLIST + TCP METERS -->
-      <div class="side-panel-content pe-right-pane" id="pe-right-pane-shield">
-        <div class="control-box shield-funnel-box" aria-label="Điều khiển 3 Lớp Khiên Chắn">
-          <button id="btn-enable-all-shields" class="cyber-btn btn-sm btn-all-shields pe-btn-with-icon" title="Enable all 3 defense layers (L1 + L2 + L3)">
-            <svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
-            <span>ENABLE ALL</span>
+          <button type="button" class="pe-collapse-btn" id="btn-toggle-right-panel" title="Thu gọn / mở rộng cột Inspector" aria-label="Toggle Inspector sidebar">
+            <svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 17 5-5-5-5"/><path d="m6 17 5-5-5-5"/></svg>
           </button>
-
-          <div class="shield-layer-row layer-l1" id="shield-row-l1">
-            <div class="shield-layer-info">
-              <div class="shield-layer-top">
-                <span class="shield-layer-name">L1 · NETWORK</span>
-                <span id="defense-l1-pill" class="pill-inactive">BYPASSED</span>
-              </div>
-              <div class="shield-layer-tech" title="iptables SYN Filter · Static ARP"><code>iptables</code> SYN · Static ARP</div>
-            </div>
-            <button id="btn-toggle-defense-l1" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l1">
-              <span id="defense-l1-btn-text">ENABLE L1</span>
-            </button>
-          </div>
-
-          <div class="shield-layer-row layer-l2" id="shield-row-l2">
-            <div class="shield-layer-info">
-              <div class="shield-layer-top">
-                <span class="shield-layer-name">L2 · OS KERNEL</span>
-                <span id="defense-l2-pill" class="pill-inactive">BYPASSED</span>
-              </div>
-              <div class="shield-layer-tech" title="ulimit -n · cgroups · tcp_syncookies · nologin"><code>ulimit</code> · <code>cgroups</code> · <code>syncookies</code></div>
-            </div>
-            <button id="btn-toggle-defense-l2" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l2">
-              <span id="defense-l2-btn-text">ENABLE L2</span>
-            </button>
-          </div>
-
-          <div class="shield-layer-row layer-l3" id="shield-row-l3">
-            <div class="shield-layer-info">
-              <div class="shield-layer-top">
-                <span class="shield-layer-name">L3 · APP (L7)</span>
-                <span id="defense-l3-pill" class="pill-inactive">UNKNOWN</span>
-              </div>
-              <div class="shield-layer-tech" title="Prepared SQL · RateLimit · L7 IP Ban">Prepared SQL · RateLimit · Ban</div>
-            </div>
-            <button id="btn-toggle-defense" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l3">
-              <span id="defense-btn-text">CHECK L3</span>
-            </button>
-          </div>
-
-          <div class="l3-subflags-row" aria-label="Cờ con Khiên L7">
-            <button id="btn-subflag-sqli" class="subflag-chip">SQLi: <strong id="subflag-sqli-val">OFF</strong></button>
-            <button id="btn-subflag-ratelimit" class="subflag-chip">RateLimit: <strong id="subflag-ratelimit-val">OFF</strong></button>
-          </div>
-        </div>
-
-        <p id="defense-error" role="status" aria-live="polite"></p>
-
-        <div class="auto-mit-box" id="auto-mitigation-panel">
-          <div class="auto-mit-head">
-            <div class="box-title">AUTO-MIT &amp; BLOCKLIST</div>
-            <span id="auto-mit-mode-badge" class="badge badge-normal">MANUAL</span>
-          </div>
-          <div class="auto-mit-controls">
-            <button type="button" id="btn-toggle-auto-mit" class="cyber-btn btn-sm btn-auto-mit">
-              <span id="auto-mit-btn-text">AUTO-MITIGATION: OFF</span>
-            </button>
-            <div class="auto-mit-subtoggles">
-              <label class="auto-mit-check"><input type="checkbox" id="chk-auto-block-ip" checked /><span>Auto-Block</span></label>
-              <label class="auto-mit-check"><input type="checkbox" id="chk-auto-enable-shield" checked /><span>Auto-Shield</span></label>
-            </div>
-          </div>
-          <form id="manual-block-form" class="blocklist-form">
-            <input type="text" id="input-manual-block-ip" class="pr-input blocklist-ip-input" placeholder="IP to block (e.g. 192.168.1.102)" required />
-            <select id="select-block-enforcement" class="pr-select" title="Lớp chặn IP">
-              <option value="BOTH">L1+L3</option>
-              <option value="L1_IPTABLES">L1 iptables</option>
-              <option value="L3_APP_BAN">L3 App</option>
-            </select>
-            <button type="submit" id="btn-manual-block-ip" class="cyber-btn btn-sm btn-danger pe-icon-btn" title="Block entered IP address on selected layers" aria-label="Block IP"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg></button>
-          </form>
-          <div id="blocklist-feedback" class="blocklist-feedback hidden"></div>
-          <div class="blocklist-header-row">
-            <span class="blocklist-sub-title">BLOCKLIST (<strong id="blocklist-count">0</strong>)</span>
-            <button type="button" id="btn-clear-blocklist" class="blocklist-clear-btn pe-icon-btn" title="Clear all blocked IPs from blocklist" aria-label="Clear blocklist"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></button>
-          </div>
-          <div id="active-ip-blocklist" class="blocklist-list" aria-live="polite">
-            <div class="blocklist-empty">No blocked IPs</div>
-          </div>
-        </div>
-
-        <div class="sockets-box">
-          <div class="box-title">TCP SOCKET TELEMETRY</div>
-          <div class="socket-grid">
-            <div class="socket-metric">
-              <div class="metric-top">
-                <span class="metric-label">ESTABLISHED</span>
-                <span id="metric-established" class="metric-num">12</span>
-              </div>
-              <div class="meter-bar"><div id="meter-established-fill" class="meter-fill fill-green" style="width: 25%;"></div></div>
-            </div>
-            <div class="socket-metric">
-              <div class="metric-top">
-                <span class="metric-label">SYN_RECV</span>
-                <span id="metric-syn-recv" class="metric-num">0</span>
-              </div>
-              <div class="meter-bar"><div id="meter-syn-recv-fill" class="meter-fill fill-red" style="width: 0%;"></div></div>
-            </div>
-            <div class="socket-metric">
-              <div class="metric-top">
-                <span class="metric-label">TIME_WAIT</span>
-                <span id="metric-time-wait" class="metric-num">4</span>
-              </div>
-              <div class="meter-bar"><div id="meter-time-wait-fill" class="meter-fill fill-yellow" style="width: 15%;"></div></div>
-            </div>
-          </div>
         </div>
       </div>
 
-      <!-- RIGHT PANE B: SINGLE ACTIVE TELEMETRY INSPECTOR (Houses all 6 Panels, 5 hidden via .is-hidden) -->
-      <div class="pe-right-pane pe-inspector-pane is-hidden" id="pe-right-pane-inspector">
+      <!-- RIGHT PANE: ALWAYS-VISIBLE TELEMETRY INSPECTOR -->
+      <div class="pe-right-pane pe-inspector-pane pe-side-body" id="pe-right-pane-inspector">
         <div class="pe-insp-quickbar" aria-label="Chuyển nhanh 6 bộ giám sát">
-          <button type="button" class="pe-insp-qbtn is-active" data-inspect-target="syn-rst-card">SYN</button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="arp-cache-card">ARP</button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="mitm-sniffer-card">MITM</button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="fd-gauge-card">FD</button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="pstree-card">PS</button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="l7-alerts-card">L7</button>
+          <button type="button" class="pe-insp-qbtn is-active" data-inspect-target="syn-rst-card" title="SYN Backlog (L1 · S2)">SYN<span class="pe-qbtn-dot" id="dot-syn-rst-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="arp-cache-card" title="ARP Cache (L1 · S5)">ARP<span class="pe-qbtn-dot" id="dot-arp-cache-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="mitm-sniffer-card" title="MitM Sniffer (S5)">MITM<span class="pe-qbtn-dot" id="dot-mitm-sniffer-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="fd-gauge-card" title="File Descriptors (L2 · S3)">FD<span class="pe-qbtn-dot" id="dot-fd-gauge-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="pstree-card" title="OS Process Tree (L2 · S1)">PS<span class="pe-qbtn-dot" id="dot-pstree-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="l7-alerts-card" title="L7 Security Alerts (L3)">L7<span class="pe-qbtn-dot" id="dot-l7-alerts-card"></span></button>
         </div>
 
         <div class="pe-telemetry-stage pe-inspector-host" id="ws-pane-telemetry">
@@ -999,7 +875,7 @@
             </div>
             <div class="w3-card-body">
               <div id="arp-poison-alert" class="arp-alert-box hidden">
-                <strong>MAC SPOOFING!</strong> <span id="arp-poison-detail">Mismatch (<code id="spoofed-mac-value">--</code>)</span>
+                <strong>SPOOF:</strong> <span id="arp-poison-detail"><code id="spoofed-mac-value">--</code></span>
               </div>
               <table class="arp-table" id="arp-cache-table">
                 <thead>

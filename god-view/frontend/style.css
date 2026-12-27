@@ -5888,9 +5888,92 @@ body.cyber-theme {
   width: 100%;
   padding: 8px;
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr) 280px;
+  grid-template-columns: 260px minmax(0, 1fr) 300px;
   gap: 8px;
   overflow: hidden;
+  transition: grid-template-columns 0.14s ease;
+}
+
+.pe-app-shell.is-left-collapsed {
+  grid-template-columns: 36px minmax(0, 1fr) 300px;
+}
+
+.pe-app-shell.is-right-collapsed {
+  grid-template-columns: 260px minmax(0, 1fr) 36px;
+}
+
+.pe-app-shell.is-left-collapsed.is-right-collapsed {
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+}
+
+.pe-side-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.pe-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--bp-border);
+  border-radius: 3px;
+  background: var(--bp-surface);
+  color: var(--bp-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pe-collapse-btn:hover {
+  background: var(--bp-surface-subtle);
+  color: var(--bp-cobalt-deep);
+}
+
+.pe-app-shell.is-left-collapsed #pe-left-shield-panel .pe-side-title,
+.pe-app-shell.is-left-collapsed #pe-left-shield-panel #funnel-active-count,
+.pe-app-shell.is-left-collapsed #pe-left-shield-panel #defense-state-pill,
+.pe-app-shell.is-left-collapsed #pe-left-shield-panel .pe-side-body,
+.pe-app-shell.is-right-collapsed #pe-right-inspector-panel .pe-side-title,
+.pe-app-shell.is-right-collapsed #pe-right-inspector-panel .pe-side-body {
+  display: none;
+}
+
+.pe-app-shell.is-left-collapsed #pe-left-shield-panel .pe-side-header,
+.pe-app-shell.is-right-collapsed #pe-right-inspector-panel .pe-side-header {
+  justify-content: center;
+  padding: 6px 4px;
+}
+
+.pe-app-shell.is-left-collapsed #btn-toggle-left-panel svg,
+.pe-app-shell.is-right-collapsed #btn-toggle-right-panel svg {
+  transform: rotate(180deg);
+}
+
+/* Alert dots on the 6 Inspector quickbar buttons */
+.pe-insp-qbtn {
+  position: relative;
+}
+
+.pe-qbtn-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: none;
+}
+
+.pe-qbtn-dot.is-alert {
+  background: var(--danger-crimson);
+}
+
+.pe-qbtn-dot.is-warn {
+  background: var(--warn-pe);
 }
 
 .card-header {
@@ -6330,10 +6413,17 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
   display: none;
 }
 
-/* Right Pane: SHIELD (Dense Key-Value Blueprint Controls) */
+/* Left Pane: SHIELD & DEFENSE (Always Open, Clean Blueprint Controls) */
 #pe-right-pane-shield {
   padding: 8px;
   gap: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#pe-left-shield-panel .pe-side-header .card-badges {
+  gap: 4px;
 }
 
 #pe-right-pane-shield .shield-funnel-box {
@@ -6356,10 +6446,133 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
 }
 
 #pe-right-pane-shield .btn-layer-toggle {
-  min-width: 58px;
+  min-width: 28px;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pe-st-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  padding: 0 !important;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.pe-btn-icon-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Simplified flat Auto-Mitigation & Blocklist (removes nested boxed clutter) */
+#auto-mitigation-panel.auto-mit-box {
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--bp-border-soft);
+  border-radius: 0;
+  padding: 10px 0 4px;
+  margin-top: 4px;
+  gap: 8px;
+}
+
+#auto-mitigation-panel .auto-mit-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+
+#auto-mitigation-panel .blocklist-form {
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+
+#auto-mitigation-panel .blocklist-list {
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--bp-border-soft);
+  border-radius: 0;
+  padding: 2px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+#auto-mitigation-panel #btn-manual-block-ip {
+  min-width: 32px;
+  width: 32px;
+  height: 28px;
+  padding: 0;
+}
+
+#auto-mitigation-panel .blocklist-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  background: transparent;
+  border: none;
+  border-left: none;
+  border-bottom: 1px solid var(--bp-border-soft);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#auto-mitigation-panel .blocklist-row:last-child {
+  border-bottom: none;
+}
+
+#auto-mitigation-panel .blocklist-ip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bp-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#auto-mitigation-panel .blocklist-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--bp-text-secondary);
+  white-space: nowrap;
+}
+
+#auto-mitigation-panel .blocklist-row.is-auto .blocklist-ip {
+  color: var(--danger-badge-text);
+}
+
+#auto-mitigation-panel .blocklist-unblock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
   height: 22px;
-  padding: 0 5px;
-  font-size: 8.5px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--bp-text-secondary);
+  cursor: pointer;
+}
+
+#auto-mitigation-panel .blocklist-unblock-btn:hover {
+  background: #FDF0F0;
+  color: var(--danger-crimson);
 }
 
 #pe-right-pane-shield .blocklist-empty {
