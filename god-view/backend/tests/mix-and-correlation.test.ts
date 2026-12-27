@@ -957,6 +957,7 @@ describe('E2E Live God-View Hub Suite (MIX-06, CORR-05/06 & EC-UI-01)', () => {
         src_mac: 'aa:bb:cc:dd:ee:99',
         dst_ip: '192.168.90.20',
         length_bytes: 42,
+        metadata: { spoofed: true },
       }),
     });
 

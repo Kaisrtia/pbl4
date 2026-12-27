@@ -901,14 +901,13 @@ export class DetectionRulesEngine {
     if (!matchedRule && protocol === 'ARP' && packet.arp_opcode === 'REPLY') {
       const expectedMac = options?.expectedMacByIp?.[packet.src_ip]?.trim().toLowerCase();
       const observedMac = packet.src_mac?.trim().toLowerCase();
-      const macMatchesExpected = Boolean(expectedMac && observedMac && observedMac === expectedMac);
       const macMismatch = Boolean(expectedMac && observedMac && observedMac !== expectedMac);
       const isAttackerSource = Boolean(knownNodes?.attacker && packet.src_ip === knownNodes.attacker);
-      const isSuspiciousArp =
-        macMismatch ||
-        Boolean(packet.metadata?.spoofed) ||
-        (!macMatchesExpected && isAttackerSource) ||
-        packet.verdict !== 'OBSERVED';
+      const isExplicitSpoof = Boolean(packet.metadata?.spoofed) || packet.verdict !== 'OBSERVED';
+      // Gói ARP REPLY hợp lệ do chính Attacker trả lời cho IP của chính nó (ví dụ trả lời ARP probe của Linux kernel
+      // sau vài đợt SYN flood) không phải ARP Spoofing/MitM. Chỉ nổ L1-ARP-001 khi có cờ spoofed/verdict bất thường
+      // hoặc khi gói tin giả mạo IP của node nạn nhân (Client/Target/Monitor) với MAC lệch expected_mac.
+      const isSuspiciousArp = isExplicitSpoof || (!isAttackerSource && macMismatch);
       if (isSuspiciousArp) {
         matchedRule = this.rules.get('L1-ARP-001');
         const isVictimMacMismatch = macMismatch && !isAttackerSource;
