@@ -1200,7 +1200,7 @@ function updateNetworkStateUI(netState, metrics) {
     purgeMitmParticles();
     mitmBadge.classList.add('hidden');
     hackerNode.classList.remove('mitm-active');
-    hackerStatus.textContent = 'STANDBY';
+    hackerStatus.textContent = formatAttackerStatusLabel();
   }
 
   renderArpCacheTable(state.networkState.arp_table, state.networkState.mitm_active);
@@ -3884,6 +3884,15 @@ function applyLanConfigUpdate(payload) {
   }
 }
 
+function formatAttackerStatusLabel() {
+  const attackerMachine =
+    state.lanHeartbeat && state.lanHeartbeat.machines && state.lanHeartbeat.machines.attacker;
+  if (!attackerMachine) return 'STANDBY';
+  if (attackerMachine.status === 'ONLINE') return 'ONLINE (READY)';
+  if (attackerMachine.status === 'DEGRADED') return 'DEGRADED';
+  return 'OFFLINE / STANDBY';
+}
+
 function updateLanHeartbeatUI(snapshot) {
   if (!snapshot || !snapshot.machines) return;
   state.lanHeartbeat = snapshot;
@@ -3934,12 +3943,7 @@ function updateLanHeartbeatUI(snapshot) {
   const attackerMachine = snapshot.machines.attacker;
   // Không ghi đè trạng thái MITM INTERCEPTING khi S5 ARP Spoofing đang kích hoạt
   if (hackerStatus && attackerMachine && !state.networkState.mitm_active) {
-    hackerStatus.textContent =
-      attackerMachine.status === 'ONLINE'
-        ? 'ONLINE (READY)'
-        : attackerMachine.status === 'DEGRADED'
-          ? 'DEGRADED'
-          : 'OFFLINE / STANDBY';
+    hackerStatus.textContent = formatAttackerStatusLabel();
   }
 
   renderLanHealthCards(snapshot);
@@ -4675,7 +4679,7 @@ async function submitManualBlockIp(event) {
   const ipInput = document.getElementById('input-manual-block-ip');
   const enfSelect = document.getElementById('select-block-enforcement');
   const ip = ipInput ? ipInput.value.trim() : '';
-  const enforcement = enfSelect ? enfSelect.value : 'BOTH';
+  const enforcement = enfSelect ? enfSelect.value : 'L1_IPTABLES';
   if (!ip) return;
   const result = await manualBlockIpRequest(ip, enforcement, 'Manual IP block by Admin on God-View Monitor');
   if (result && result.ok && ipInput) ipInput.value = '';
