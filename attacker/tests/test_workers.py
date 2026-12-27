@@ -236,6 +236,102 @@ class Workers(unittest.TestCase):
             self.assertTrue(payload["cancelled"])
             self.assertTrue(os.path.isfile(os.path.join(tmp, "done")))
 
+    def test_s2_suppresses_outbound_rst_and_cleans_up_on_completion_and_cancel(self):
+        """S2 installs scoped outbound RST DROP rule on LAN Linux and always removes it in finally."""
+        calls = []
+        rule_installed = {"active": False}
+
+        def fake_run_iptables(*args):
+            calls.append(args)
+            res = MagicMock()
+            if args[0] == "-C":
+                res.returncode = 0 if rule_installed["active"] else 1
+            elif args[0] == "-I":
+                rule_installed["active"] = True
+                res.returncode = 0
+            elif args[0] == "-D":
+                rule_installed["active"] = False
+                res.returncode = 0
+            else:
+                res.returncode = 1
+            return res
+
+        fake_sender = MagicMock()
+        fake_scapy = MagicMock()
+        fake_scapy.conf.L3socket.return_value = fake_sender
+        fake_scapy.RandShort.return_value = 54321
+        fake_raw_sock = MagicMock()
+
+        cfg = {
+            "run_id": str(uuid.uuid4()),
+            "parameters": {"pps": 2, "duration_sec": 1},
+            "target": {"ip": "192.168.1.10", "http_port": 18000},
+            "cleanup_pending": False,
+        }
+
+        with patch.dict(sys.modules, {"scapy": fake_scapy, "scapy.all": fake_scapy}), \
+                patch("syn_flood.socket.socket", return_value=fake_raw_sock), \
+                patch("syn_flood._run_iptables", side_effect=fake_run_iptables), \
+                patch("syn_flood.wait_stop"), \
+                patch("syn_flood.event"):
+            out = syn_flood.execute(cfg)
+
+        self.assertEqual(out["outcome"], "OBSERVED")
+        self.assertEqual(out["cleanup_pending"], False)
+        self.assertEqual(out["measurements"]["outbound_rst_suppressed"], True)
+        self.assertEqual(out["measurements"]["send_calls_succeeded"], 2)
+        self.assertFalse(rule_installed["active"])
+        self.assertTrue(any(c[0] == "-I" and "192.168.1.10" in c and "18000" in c for c in calls))
+        self.assertTrue(any(c[0] == "-D" and "192.168.1.10" in c and "18000" in c for c in calls))
+        fake_sender.close.assert_called_once()
+
+        # Cancellation mid-run must still remove the iptables rule cleanly
+        calls.clear()
+        fake_sender.reset_mock()
+
+        def stop_on_first_wait(_sec):
+            raise common.Cancelled()
+
+        with patch.dict(sys.modules, {"scapy": fake_scapy, "scapy.all": fake_scapy}), \
+                patch("syn_flood.socket.socket", return_value=fake_raw_sock), \
+                patch("syn_flood._run_iptables", side_effect=fake_run_iptables), \
+                patch("syn_flood.wait_stop", side_effect=stop_on_first_wait), \
+                patch("syn_flood.event"):
+            with self.assertRaises(common.Cancelled):
+                syn_flood.execute(cfg)
+
+        self.assertFalse(rule_installed["active"])
+        self.assertEqual(cfg["cleanup_pending"], False)
+        fake_sender.close.assert_called_once()
+
+    def test_s2_falls_back_gracefully_without_iptables_permission(self):
+        """S2 continues sending raw SYN cleanly when iptables lacks CAP_NET_ADMIN (e.g. Docker)."""
+        fake_sender = MagicMock()
+        fake_scapy = MagicMock()
+        fake_scapy.conf.L3socket.return_value = fake_sender
+        fake_scapy.RandShort.return_value = 54321
+        fake_raw_sock = MagicMock()
+
+        cfg = {
+            "run_id": str(uuid.uuid4()),
+            "parameters": {"pps": 2, "duration_sec": 1},
+            "target": {"ip": "172.30.44.20", "http_port": 8000},
+            "cleanup_pending": False,
+        }
+
+        denied = MagicMock(returncode=4)
+        with patch.dict(sys.modules, {"scapy": fake_scapy, "scapy.all": fake_scapy}), \
+                patch("syn_flood.socket.socket", return_value=fake_raw_sock), \
+                patch("syn_flood._run_iptables", return_value=denied), \
+                patch("syn_flood.wait_stop"), \
+                patch("syn_flood.event"):
+            out = syn_flood.execute(cfg)
+
+        self.assertEqual(out["outcome"], "OBSERVED")
+        self.assertEqual(out["cleanup_pending"], False)
+        self.assertEqual(out["measurements"]["outbound_rst_suppressed"], False)
+        self.assertEqual(out["measurements"]["send_calls_succeeded"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
