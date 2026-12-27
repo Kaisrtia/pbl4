@@ -541,6 +541,54 @@ test('Hub API: S2/S3 respect L1/L2 shields and /api/analytics/summary reports KP
   assert.equal(s1BlockedData.rule_hit?.defense_layer, 'L2_OS');
   assert.equal(s1BlockedData.rule_hit?.mitigation_applied, 'SHIELD_BLOCKED');
 
+  // Regression 3b: S1 sets ssh_chain active while RUNNING/progress and clears it automatically on STOPPED/COMPLETED
+  await fetch(`${base}/api/lab/reset`, { method: 'POST' });
+  await fetch(`${base}/api/events/attack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      schema_version: '1.0',
+      event_id: 'evt-s1-lifecycle-progress',
+      run_id: 'run-s1-lifecycle',
+      timestamp: new Date().toISOString(),
+      source_node: 'ATTACKER',
+      scenario: 'S1',
+      event_type: 'WORKER_EVENT',
+      execution_mode: 'real',
+      source_ip: '172.30.44.66',
+      target_ip: '172.30.44.20',
+      payload: { run_id: 'run-s1-lifecycle', type: 'progress', stage: '4_RECONNECT', measurements: { hold_sec: 5 } },
+    }),
+  });
+  const osDuringS1 = (await (await fetch(`${base}/api/telemetry/os`)).json()) as {
+    os_l7_state: { reverse_shell: { active: boolean; kind?: string } };
+  };
+  assert.equal(osDuringS1.os_l7_state.reverse_shell.active, true);
+  assert.equal(osDuringS1.os_l7_state.reverse_shell.kind, 'ssh_chain');
+
+  await fetch(`${base}/api/events/attack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      schema_version: '1.0',
+      event_id: 'evt-s1-lifecycle-stopped',
+      run_id: 'run-s1-lifecycle',
+      timestamp: new Date().toISOString(),
+      source_node: 'ATTACKER',
+      scenario: 'S1',
+      event_type: 'RUN_STATE',
+      execution_mode: 'real',
+      source_ip: '172.30.44.66',
+      target_ip: '172.30.44.20',
+      payload: { state: 'STOPPED' },
+    }),
+  });
+  const osAfterS1Stop = (await (await fetch(`${base}/api/telemetry/os`)).json()) as {
+    os_l7_state: { reverse_shell: { active: boolean }; suspicious_processes: string[] };
+  };
+  assert.equal(osAfterS1Stop.os_l7_state.reverse_shell.active, false);
+  assert.deepEqual(osAfterS1Stop.os_l7_state.suspicious_processes, []);
+
   // Regression 4: Single HTTP 401 login failure does NOT falsely log a BRUTE_FORCE alert
   await fetch(`${base}/api/lab/reset`, { method: 'POST' });
   await fetch(`${base}/api/telemetry`, {
