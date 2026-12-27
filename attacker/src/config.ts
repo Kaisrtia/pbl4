@@ -41,7 +41,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     telemetryUrl,
     mixTelemetryUrl,
     l7RunnerScript: env.ATTACKER_L7_RUNNER_SCRIPT || resolve(attackerRoot, '../scripts/attack-l7.mjs'),
-    apiToken: env.ATTACKER_API_TOKEN || '',
+    apiToken: (env.ATTACKER_API_TOKEN || '').trim(),
     python: env.PYTHON_BIN || 'python3',
     scriptsDir: resolve(attackerRoot, 'scripts'),
     dataDir: resolve(env.ATTACKER_DATA_DIR || resolve(attackerRoot, '.data')),

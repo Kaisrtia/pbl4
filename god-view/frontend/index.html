@@ -76,7 +76,7 @@
           <span class="lan-dot-group">M2 <span class="lan-led unknown" id="lan-led-attacker"></span></span>
           <span class="lan-dot-sep">·</span>
           <span class="lan-dot-group">M3 <span class="lan-led online" id="lan-led-monitor"></span></span>
-          <span class="lan-caret" aria-hidden="true">▾</span>
+          <span class="lan-caret" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
         </button>
 
         <!-- Dropdown Popover preserving 100% of #lan-heartbeat-bar IDs -->
@@ -128,21 +128,21 @@
         <span id="socket-led" class="pulse-led disconnected"></span>
         <span id="socket-status-text">DISCONNECTED</span>
       </div>
-      <div class="metric-pill">
-        <span class="pill-label">RTT</span>
+      <div class="metric-pill" title="WebSocket round-trip time (latency)">
+        <span class="pill-label" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
         <span id="rtt-value" class="pill-value">-- ms</span>
       </div>
-      <div class="metric-pill" title="Hiệu năng rAF Throttling & Giới hạn hạt Canvas">
-        <span class="pill-label">FPS</span>
+      <div class="metric-pill" title="Hiệu năng rAF Throttling &amp; Giới hạn hạt Canvas">
+        <span class="pill-label" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>
         <span id="fps-throttle-badge" class="pill-value">60 FPS</span>
       </div>
-      <div class="metric-pill">
-        <span class="pill-label">BUF</span>
+      <div class="metric-pill" title="Event ring buffer usage (current / capacity)">
+        <span class="pill-label" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg></span>
         <span id="buffer-count-badge" class="pill-value">0 / 300</span>
       </div>
-      <button id="btn-reset-state" class="cyber-btn btn-danger" title="Khôi phục trạng thái sạch toàn Lab trong 1 chạm">
+      <button id="btn-reset-state" class="cyber-btn btn-danger pe-icon-btn" title="Reset lab state, counters, and active shields" aria-label="Reset lab">
         <span class="btn-glow"></span>
-        RESET LAB
+        <svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
       </button>
     </div>
   </header>
@@ -154,7 +154,7 @@
       <span class="warning-label">ALERT:</span>
       <span id="warning-details">STANDBY</span>
     </div>
-    <button id="btn-dismiss-warning" class="btn-icon" aria-label="Đóng cảnh báo">✕</button>
+    <button id="btn-dismiss-warning" class="btn-icon" aria-label="Đóng cảnh báo" title="Dismiss alert"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
 
   <section class="mix-campaign-bar hidden" id="mix-campaign-bar" aria-label="Trạng thái chiến dịch tấn công Mix" aria-live="polite">
@@ -168,12 +168,12 @@
   </section>
 
   <div id="reset-toast-banner" class="reset-toast-banner hidden" role="status" aria-live="polite">
-    <div class="reset-toast-icon">✓</div>
+    <div class="reset-toast-icon" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
     <div class="reset-toast-body">
       <strong id="reset-toast-title">1-TOUCH LAB RESET COMPLETED</strong>
       <span id="reset-toast-details">Toàn bộ Mạng, HĐH, Target App &amp; 3 Lớp Khiên đã về trạng thái sạch.</span>
     </div>
-    <button id="btn-dismiss-reset-toast" class="btn-icon" aria-label="Đóng thông báo">✕</button>
+    <button id="btn-dismiss-reset-toast" class="btn-icon" aria-label="Đóng thông báo" title="Dismiss notification"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
 
   <!-- =========================================================================
@@ -209,8 +209,8 @@
                   <span class="pe-acc-title">L1 · TCP SYN Flood</span>
                   <span class="pe-acc-sub">Network · S2 / S5</span>
                 </span>
-                <span class="kc-stage-pill" id="kc-pill-l1">IDLE</span>
-                <span class="pe-acc-chevron" aria-hidden="true">›</span>
+                <span class="kc-stage-pill" id="kc-pill-l1" title="Layer idle — no active exploit"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></svg></span>
+                <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
               </button>
               <div class="pe-acc-body">
                 <div class="kc-stage-title"><span class="demo-tier-badge primary">CHÍNH</span> S2 · TCP SYN FLOOD</div>
@@ -228,8 +228,8 @@
                   <span class="pe-acc-title">L2 · FD Exhaustion</span>
                   <span class="pe-acc-sub">OS Kernel · S3 / S1</span>
                 </span>
-                <span class="kc-stage-pill" id="kc-pill-l2">IDLE</span>
-                <span class="pe-acc-chevron" aria-hidden="true">›</span>
+                <span class="kc-stage-pill" id="kc-pill-l2" title="Layer idle — no active exploit"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></svg></span>
+                <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
               </button>
               <div class="pe-acc-body">
                 <div class="kc-stage-title"><span class="demo-tier-badge primary">CHÍNH</span> S3 · FD EXHAUSTION</div>
@@ -247,8 +247,8 @@
                   <span class="pe-acc-title">L3 · SQL Injection</span>
                   <span class="pe-acc-sub">Application · L7 / DoS</span>
                 </span>
-                <span class="kc-stage-pill" id="kc-pill-l3">IDLE</span>
-                <span class="pe-acc-chevron" aria-hidden="true">›</span>
+                <span class="kc-stage-pill" id="kc-pill-l3" title="Layer idle — no active exploit"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/></svg></span>
+                <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
               </button>
               <div class="pe-acc-body">
                 <div class="kc-stage-title"><span class="demo-tier-badge primary">CHÍNH</span> SQL INJECTION</div>
@@ -264,53 +264,53 @@
         <div class="pe-explorer-section" data-explorer-group="inspect">
           <div class="pe-section-label">LIVE TELEMETRY INSPECTORS</div>
           <div class="pe-inspect-nav" id="pe-inspect-nav">
-            <button type="button" class="pe-inspect-row is-active" data-inspect-target="syn-rst-card">
-              <span class="pe-insp-dot dot-cobalt"></span>
+            <button type="button" class="pe-inspect-row is-active" data-inspect-target="syn-rst-card" title="SYN Backlog · PCAP SYN/s · L1 S2">
+              <span class="pe-insp-icon icon-cobalt" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
               <span class="pe-insp-text">
                 <span class="pe-insp-name">SYN Backlog</span>
                 <span class="pe-insp-sub">PCAP SYN/s · L1 S2</span>
               </span>
-              <span class="pe-acc-chevron" aria-hidden="true">›</span>
+              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
             </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="arp-cache-card">
-              <span class="pe-insp-dot dot-amber"></span>
+            <button type="button" class="pe-inspect-row" data-inspect-target="arp-cache-card" title="ARP Cache Table · /proc/net/arp · L1 S5">
+              <span class="pe-insp-icon icon-amber" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg></span>
               <span class="pe-insp-text">
                 <span class="pe-insp-name">ARP Cache Table</span>
                 <span class="pe-insp-sub">/proc/net/arp · L1 S5</span>
               </span>
-              <span class="pe-acc-chevron" aria-hidden="true">›</span>
+              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
             </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="mitm-sniffer-card">
-              <span class="pe-insp-dot dot-amber"></span>
+            <button type="button" class="pe-inspect-row" data-inspect-target="mitm-sniffer-card" title="MitM Sniffer · HTTP Creds · L1 S5">
+              <span class="pe-insp-icon icon-amber" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="1"/><path d="M18.944 12.33a1 1 0 0 0 0-.66 7.5 7.5 0 0 0-13.888 0 1 1 0 0 0 0 .66 7.5 7.5 0 0 0 13.888 0"/></svg></span>
               <span class="pe-insp-text">
                 <span class="pe-insp-name">MitM Sniffer</span>
                 <span class="pe-insp-sub">HTTP Creds · L1 S5</span>
               </span>
-              <span class="pe-acc-chevron" aria-hidden="true">›</span>
+              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
             </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="fd-gauge-card">
-              <span class="pe-insp-dot dot-emerald"></span>
+            <button type="button" class="pe-inspect-row" data-inspect-target="fd-gauge-card" title="File Descriptors · lsof / ulimit · L2 S3">
+              <span class="pe-insp-icon icon-emerald" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7h-3a2 2 0 0 1-2-2V2"/><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"/><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"/><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"/></svg></span>
               <span class="pe-insp-text">
                 <span class="pe-insp-name">File Descriptors</span>
                 <span class="pe-insp-sub">lsof / ulimit · L2 S3</span>
               </span>
-              <span class="pe-acc-chevron" aria-hidden="true">›</span>
+              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
             </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="pstree-card">
-              <span class="pe-insp-dot dot-slate"></span>
+            <button type="button" class="pe-inspect-row" data-inspect-target="pstree-card" title="OS Process Tree · pstree · L2 S1">
+              <span class="pe-insp-icon icon-slate" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg></span>
               <span class="pe-insp-text">
                 <span class="pe-insp-name">OS Process Tree</span>
                 <span class="pe-insp-sub">pstree · L2 S1</span>
               </span>
-              <span class="pe-acc-chevron" aria-hidden="true">›</span>
+              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
             </button>
-            <button type="button" class="pe-inspect-row" data-inspect-target="l7-alerts-card">
-              <span class="pe-insp-dot dot-red"></span>
+            <button type="button" class="pe-inspect-row" data-inspect-target="l7-alerts-card" title="L7 Security Alerts · SQLi / Heavy DoS · L3">
+              <span class="pe-insp-icon icon-red" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/></svg></span>
               <span class="pe-insp-text">
                 <span class="pe-insp-name">L7 Security Alerts</span>
                 <span class="pe-insp-sub">SQLi / Heavy DoS · L3</span>
               </span>
-              <span class="pe-acc-chevron" aria-hidden="true">›</span>
+              <span class="pe-acc-chevron" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
             </button>
           </div>
         </div>
@@ -526,8 +526,9 @@
               </span>
             </div>
             <div class="stream-controls">
-              <div class="search-box">
-                <input type="text" id="log-search-input" placeholder="Search IP, endpoint, tag..." />
+              <div class="search-box pe-input-icon-wrap">
+                <svg class="pe-input-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="log-search-input" placeholder="Search IP, endpoint, tag..." title="Filter packet flow by IP, endpoint, or tag" />
               </div>
               <div class="filter-dropdown">
                 <select id="log-filter-tag">
@@ -546,8 +547,8 @@
                   </optgroup>
                 </select>
               </div>
-              <button id="btn-toggle-autoscroll" class="cyber-btn btn-sm active">▶ AUTO</button>
-              <button id="btn-clear-table" class="cyber-btn btn-sm">RESET</button>
+              <button id="btn-toggle-autoscroll" class="cyber-btn btn-sm active pe-btn-with-icon" title="Toggle live packet flow auto-scroll"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg><span>AUTO</span></button>
+              <button id="btn-clear-table" class="cyber-btn btn-sm pe-icon-btn" title="Clear and reset packet flow table" aria-label="Reset packet flow table"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
             </div>
           </div>
 
@@ -593,20 +594,20 @@
             <div class="pr-kpi-value" id="pr-stat-observed">0</div>
             <div class="pr-kpi-sub" id="pr-stat-sources">PCAP: 0 · HTTP L7: 0</div>
           </div>
-          <div class="pr-pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pr-pipeline-arrow" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div>
           <div class="pr-kpi-card is-flagged">
             <div class="pr-kpi-top">
               <span class="pr-kpi-step">2. RULE ENGINE</span>
-              <span class="pr-verdict-pill flagged">FLAGGED</span>
+              <span class="pr-verdict-pill flagged pe-pill-icon" title="Flagged by rule engine"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>FLAGGED</span>
             </div>
             <div class="pr-kpi-value" id="pr-stat-flagged">0</div>
             <div class="pr-kpi-sub" id="pr-stat-layer-hits">L1: 0 · L2: 0 · L3: 0</div>
           </div>
-          <div class="pr-pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pr-pipeline-arrow" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div>
           <div class="pr-kpi-card is-dropped">
             <div class="pr-kpi-top">
               <span class="pr-kpi-step">3. BLOCK / DROP</span>
-              <span class="pr-verdict-pill dropped">DROPPED</span>
+              <span class="pr-verdict-pill dropped pe-pill-icon" title="Dropped packets"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m14.5 9.5-5 5"/><path d="m9.5 9.5 5 5"/></svg>DROPPED</span>
             </div>
             <div class="pr-kpi-value" id="pr-stat-dropped">0</div>
             <div class="pr-kpi-sub" id="pr-stat-total-pkts">Total: 0</div>
@@ -629,7 +630,10 @@
                 <span id="pr-packet-count-badge" class="badge badge-normal">0 packets</span>
               </div>
               <div class="pr-controls">
-                <input type="text" id="pr-packet-search" class="pr-input" placeholder="Tìm IP, Rule ID, Wireshark..." />
+                <div class="pe-input-icon-wrap">
+                  <svg class="pe-input-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input type="text" id="pr-packet-search" class="pr-input" placeholder="Tìm IP, Rule ID, Wireshark..." title="Search live packets by IP, rule ID, or payload" />
+                </div>
                 <select id="pr-filter-proto" class="pr-select" aria-label="Lọc giao thức">
                   <option value="ALL">ALL PROTO</option>
                   <option value="ARP">ARP (L2)</option>
@@ -731,7 +735,7 @@
                 <span id="ec-summary-badge" class="badge badge-normal">0 / 15 PASS</span>
               </div>
               <div class="card-badges">
-                <button type="button" id="btn-ec-refresh" class="cyber-btn btn-sm">RELOAD</button>
+                <button type="button" id="btn-ec-refresh" class="cyber-btn btn-sm pe-icon-btn" title="Reload edge-case scenarios and reset statuses" aria-label="Reload scenarios"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
               </div>
             </div>
             <div class="ec-scenario-list" id="ec-scenario-list">
@@ -749,8 +753,8 @@
                 <div class="ec-selected-desc" id="ec-selected-scenario-desc">Chọn kịch bản bên trái để chạy kiểm chứng Edge Case.</div>
               </div>
               <div class="ec-header-actions">
-                <button type="button" id="btn-ec-run-scenario" class="cyber-btn btn-sm btn-ec-run-all" disabled>RUN ALL</button>
-                <button type="button" id="btn-ec-reset-lab" class="cyber-btn btn-sm btn-danger">RESET LAB</button>
+                <button type="button" id="btn-ec-run-scenario" class="cyber-btn btn-sm btn-ec-run-all pe-btn-with-icon" disabled title="Run all edge cases in the selected scenario"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/><path d="m16 12 5 3-5 3v-6Z"/></svg><span>RUN ALL</span></button>
+                <button type="button" id="btn-ec-reset-lab" class="cyber-btn btn-sm btn-danger pe-icon-btn" title="Reset lab and clear edge-case results" aria-label="Reset lab"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
               </div>
             </div>
             <div id="ec-feedback-banner" class="ec-feedback hidden" role="status" aria-live="polite"></div>
@@ -769,8 +773,8 @@
             <span id="analytics-block-rate-badge" class="badge badge-shield">BLOCK RATE: 0%</span>
           </div>
           <div class="analytics-actions">
-            <button type="button" id="btn-export-json" class="cyber-btn btn-sm btn-export">EXPORT JSON</button>
-            <button type="button" id="btn-export-csv" class="cyber-btn btn-sm btn-export">EXPORT CSV</button>
+            <button type="button" id="btn-export-json" class="cyber-btn btn-sm btn-export pe-btn-with-icon" title="Export defense analytics as JSON"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 12a1 1 0 0 0-1 1v1a1 1 0 0 1-1 1 1 1 0 0 1 1 1v1a1 1 0 0 0 1 1"/><path d="M14 18a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1 1 1 0 0 1-1-1v-1a1 1 0 0 0-1-1"/></svg><span>JSON</span></button>
+            <button type="button" id="btn-export-csv" class="cyber-btn btn-sm btn-export pe-btn-with-icon" title="Export defense analytics as CSV"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 17h2"/><path d="M14 17h2"/></svg><span>CSV</span></button>
           </div>
         </div>
         <div class="analytics-body">
@@ -844,8 +848,9 @@
       <!-- RIGHT PANE A: SHIELD CONTROLS + AUTO-MITIGATION + BLOCKLIST + TCP METERS -->
       <div class="side-panel-content pe-right-pane" id="pe-right-pane-shield">
         <div class="control-box shield-funnel-box" aria-label="Điều khiển 3 Lớp Khiên Chắn">
-          <button id="btn-enable-all-shields" class="cyber-btn btn-sm btn-all-shields" title="Bật đồng thời cả 3 Lớp Khiên (L1 + L2 + L3)">
-            ENABLE ALL 3 SHIELDS
+          <button id="btn-enable-all-shields" class="cyber-btn btn-sm btn-all-shields pe-btn-with-icon" title="Enable all 3 defense layers (L1 + L2 + L3)">
+            <svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>ENABLE ALL</span>
           </button>
 
           <div class="shield-layer-row layer-l1" id="shield-row-l1">
@@ -916,12 +921,12 @@
               <option value="L1_IPTABLES">L1 iptables</option>
               <option value="L3_APP_BAN">L3 App</option>
             </select>
-            <button type="submit" id="btn-manual-block-ip" class="cyber-btn btn-sm btn-danger">BLOCK</button>
+            <button type="submit" id="btn-manual-block-ip" class="cyber-btn btn-sm btn-danger pe-icon-btn" title="Block entered IP address on selected layers" aria-label="Block IP"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg></button>
           </form>
           <div id="blocklist-feedback" class="blocklist-feedback hidden"></div>
           <div class="blocklist-header-row">
             <span class="blocklist-sub-title">BLOCKLIST (<strong id="blocklist-count">0</strong>)</span>
-            <button type="button" id="btn-clear-blocklist" class="blocklist-clear-btn">CLEAR</button>
+            <button type="button" id="btn-clear-blocklist" class="blocklist-clear-btn pe-icon-btn" title="Clear all blocked IPs from blocklist" aria-label="Clear blocklist"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></button>
           </div>
           <div id="active-ip-blocklist" class="blocklist-list" aria-live="polite">
             <div class="blocklist-empty">No blocked IPs</div>
@@ -1205,5 +1210,6 @@
     }
   </script>
   <script src="app.js"></script>
+  <script src="/vendor/agentation-toolbar.js" defer></script>
 </body>
 </html>

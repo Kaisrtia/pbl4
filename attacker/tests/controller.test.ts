@@ -206,6 +206,9 @@ test('EC-06: strict Bearer prefix required and POST /api/runs/stop-all supports 
   try {
     // Raw token without "Bearer " prefix must be rejected.
     assert.equal((await fetch(base + '/api/v1/runs', { headers: { Authorization: 'test-only-token-12345' } })).status, 401);
+    // Whitespace/CR around bearer token is trimmed cleanly.
+    assert.equal((await fetch(base + '/api/v1/runs', { headers: { Authorization: 'Bearer  test-only-token-12345 \t' } })).status, 200);
+    assert.equal(loadConfig({ ATTACKER_DATA_DIR: dir, ATTACKER_API_TOKEN: 'test-only-token-12345\r\n' }).apiToken, 'test-only-token-12345');
     const run = app.runs.start({ scenario: 'S5' });
     await until(() => run.state === 'RUNNING');
     // Server-to-server call from monitor host (127.0.0.1) without Origin header stops active runs.
