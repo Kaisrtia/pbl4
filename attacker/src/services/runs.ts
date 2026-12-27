@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { readdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import type { Config } from '../config.js';
-import { executionMode, scenarios, validateStart } from '../attacks/catalog.js';
-import type { MixTelemetryContext, Run, Scenario, WorkerResult } from '../types.js';
+import { executionMode, isL7Scenario, scenarios, validateStart } from '../attacks/catalog.js';
+import type { L7Scenario, MixTelemetryContext, Run, Scenario, WorkerResult } from '../types.js';
+import { createDefaultL7Runner, type L7Runner } from './l7.js';
 import { Telemetry } from './telemetry.js';
 
 export class ConflictError extends Error {}
@@ -13,7 +14,8 @@ export type Launch = (script: string, scenario?: Scenario) => { command: string;
 
 interface ManagedProcess {
   run: Run;
-  child: ChildProcess;
+  child?: ChildProcess;
+  abort?: AbortController;
   watchdog: NodeJS.Timeout;
   killer?: NodeJS.Timeout;
   closed: Promise<Run>;
@@ -33,9 +35,12 @@ export class Runs {
   journalError: string | null = null;
   corruptedFiles = 0;
 
+  private l7Runner: L7Runner;
+
   constructor(private config: Config, private telemetry: Telemetry,
     private launch: Launch = script => ({ command: config.python, args: ['-u', join(config.scriptsDir, script)] }),
-    private graceMs = 5000, private watchdogMs = 45000) {
+    private graceMs = 5000, private watchdogMs = 45000, l7Runner?: L7Runner) {
+    this.l7Runner = l7Runner ?? createDefaultL7Runner(config, graceMs);
     for (const name of readdirSync(config.dataDir).filter(n => n.endsWith('.run.json'))) {
       try {
         const parsed = JSON.parse(readFileSync(join(config.dataDir, name), 'utf8')) as Run;
@@ -94,7 +99,116 @@ export class Runs {
     }
     if (this.journalError) throw new Error(this.journalError);
     const input = validateStart(body);
+    if (isL7Scenario(input.scenario)) {
+      return this.spawnL7Run(input.scenario, input.parameters).run;
+    }
     return this.spawnRun(input.scenario, input.parameters, false).run;
+  }
+
+  private spawnL7Run(scenario: L7Scenario, parameters: Record<string, number>) {
+    const run: Run = {
+      run_id: randomUUID(),
+      scenario,
+      parameters,
+      execution_mode: 'real',
+      state: 'STARTING',
+      started_at: new Date().toISOString(),
+      cleanup_pending: false,
+    };
+    this.save(run);
+    this.records.set(run.run_id, run);
+
+    const abort = new AbortController();
+    const durationSec = Number(parameters.duration_sec ?? 8);
+    const effectiveWatchdogMs = Math.max(this.watchdogMs, (durationSec + 10) * 1000);
+    const watchdog = setTimeout(() => this.stop(run.run_id, 'Run deadline exceeded'), effectiveWatchdogMs);
+
+    let resolveClosed!: (r: Run) => void;
+    const closed = new Promise<Run>(resolve => { resolveClosed = resolve; });
+    const managed: ManagedProcess = { run, abort, watchdog, closed };
+    this.singleActive = managed;
+
+    this.publish(run, 'RUN_STATE', { state: run.state });
+
+    const finalize = (result?: WorkerResult, errMessage?: string) => {
+      if (this.singleActive !== managed) return;
+      this.singleActive = undefined;
+      clearTimeout(managed.watchdog);
+      if (managed.killer) clearTimeout(managed.killer);
+      run.cleanup_pending = false;
+      if (run.error || errMessage) {
+        run.state = 'FAILED';
+        run.error ||= errMessage;
+      } else if (run.state === 'STOPPING') {
+        run.state = 'STOPPED';
+      } else {
+        run.state = 'COMPLETED';
+      }
+      run.result = result;
+      run.ended_at = new Date().toISOString();
+      this.publish(run, 'RUN_STATE', {
+        state: run.state,
+        error: run.error,
+        cleanup_pending: run.cleanup_pending,
+        result: run.result,
+      });
+      resolveClosed(run);
+    };
+
+    void (async () => {
+      try {
+        if (run.state === 'STARTING') {
+          run.state = 'RUNNING';
+          this.publish(run, 'RUN_STATE', { state: run.state });
+          this.publish(run, 'WORKER_EVENT', {
+            run_id: run.run_id,
+            type: 'ready',
+            stage: `${scenario} -> ${this.config.targetAppUrl}`,
+          });
+        }
+
+        const res = await this.l7Runner({
+          scenario,
+          targetAppUrl: this.config.targetAppUrl,
+          durationMs: durationSec * 1000,
+          parameters,
+          signal: abort.signal,
+          onProgress: (ev) => {
+            if (this.singleActive !== managed) return;
+            this.publish(run, 'WORKER_EVENT', {
+              run_id: run.run_id,
+              type: 'progress',
+              stage: `${ev.outcome} HTTP ${ev.status} (${ev.latency_ms}ms)`,
+              attempt: ev.attempt,
+              status: ev.status,
+              latency_ms: ev.latency_ms,
+              outcome: ev.outcome,
+              rule_id: ev.rule_id || undefined,
+              blocked_by: ev.blocked_by || undefined,
+              detail: ev.detail,
+            });
+          },
+        });
+
+        const workerResult: WorkerResult = {
+          outcome: res.outcome,
+          summary: res.summary,
+          measurements: res.measurements,
+          cleanup_pending: false,
+        };
+        this.publish(run, 'WORKER_EVENT', {
+          run_id: run.run_id,
+          type: 'result',
+          result: workerResult,
+        });
+        finalize(workerResult, res.error && run.state !== 'STOPPING' ? res.error : undefined);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        finalize(undefined, run.state === 'STOPPING' ? undefined : message);
+      }
+    })();
+
+    return { run, closed };
   }
 
   /** Used exclusively by MixOrchestrator to run bounded concurrent or rotating child workers. */
@@ -118,8 +232,8 @@ export class Runs {
     };
     this.save(run);
     this.records.set(run.run_id, run);
-    const script = scenarios.find(s => s.id === run.scenario)!.script;
-    const command = this.launch(script, run.scenario);
+    const script = scenarios.find(s => s.id === scenario)!.script;
+    const command = this.launch(script, scenario);
     const child = spawn(command.command, command.args, {
       detached: process.platform !== 'win32', shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -239,8 +353,12 @@ export class Runs {
     run.state = 'STOPPING'; if (error) run.error = error;
     // Stop is acknowledged now; terminal state is emitted only after the child closes.
     this.publish(run, 'RUN_STATE', { state: run.state, reason: error || 'requested' });
+    if (managed.abort) {
+      managed.abort.abort();
+      return run;
+    }
     const signal = (name: NodeJS.Signals) => {
-      if (!managed.child.pid) return;
+      if (!managed.child?.pid) return;
       try {
         if (process.platform === 'win32') managed.child.kill(name);
         else process.kill(-managed.child.pid, name);

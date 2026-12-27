@@ -15,7 +15,7 @@ export interface WorkerResult {
 export interface Run {
   execution_mode?: AttackEvent['execution_mode'];
   run_id: string;
-  scenario: Scenario;
+  scenario: MixScenario;
   state: State;
   parameters: Record<string, number>;
   started_at: string;
@@ -34,7 +34,7 @@ export interface AttackEvent {
   source_node: 'ATTACKER';
   source_ip: string;
   target_ip: string;
-  scenario: Scenario;
+  scenario: MixScenario;
   event_type: 'RUN_STATE' | 'WORKER_EVENT';
   execution_mode: 'real' | 'simulated';
   payload: Record<string, unknown>;

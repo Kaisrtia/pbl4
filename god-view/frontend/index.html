@@ -158,16 +158,6 @@
     <button id="btn-dismiss-warning" class="btn-icon" aria-label="Đóng cảnh báo" title="Dismiss alert"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
 
-  <section class="mix-campaign-bar hidden" id="mix-campaign-bar" aria-label="Trạng thái chiến dịch tấn công Mix" aria-live="polite">
-    <div class="mix-bar-left">
-      <span id="mix-mode-badge" class="mix-mode-pill">CONCURRENT MIX</span>
-      <span id="mix-state-badge" class="badge badge-normal">IDLE</span>
-      <span id="mix-campaign-id" class="mix-campaign-id">--</span>
-    </div>
-    <div class="mix-bar-center" id="mix-bar-details"></div>
-    <div class="mix-bar-right" id="mix-bar-meta"></div>
-  </section>
-
   <div id="reset-toast-banner" class="reset-toast-banner hidden" role="status" aria-live="polite">
     <div class="reset-toast-icon" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
     <div class="reset-toast-body">
@@ -208,7 +198,6 @@
                 <span class="shield-layer-name">L1 · NETWORK</span>
                 <span id="defense-l1-pill" class="pill-inactive pe-st-icon" title="Status: BYPASSED" aria-label="L1 bypassed"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg></span>
               </div>
-              <div class="shield-layer-tech" title="S2 SYN Flood · S5 ARP Spoof · iptables / Static ARP"><code>S2/S5</code> · iptables · Static ARP</div>
             </div>
             <button id="btn-toggle-defense-l1" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l1 pe-icon-btn" title="Enable L1 shield" aria-label="Toggle L1 shield">
               <span id="defense-l1-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
@@ -221,7 +210,6 @@
                 <span class="shield-layer-name">L2 · OS KERNEL</span>
                 <span id="defense-l2-pill" class="pill-inactive pe-st-icon" title="Status: BYPASSED" aria-label="L2 bypassed"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg></span>
               </div>
-              <div class="shield-layer-tech" title="S3 FD Exhaustion · S1 SSH Chain · ulimit / cgroups / syncookies"><code>S3/S1</code> · ulimit · cgroups · syncookies</div>
             </div>
             <button id="btn-toggle-defense-l2" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l2 pe-icon-btn" title="Enable L2 shield" aria-label="Toggle L2 shield">
               <span id="defense-l2-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
@@ -234,7 +222,6 @@
                 <span class="shield-layer-name">L3 · APP (L7)</span>
                 <span id="defense-l3-pill" class="pill-inactive pe-st-icon" title="Status: UNKNOWN" aria-label="L3 unknown"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg></span>
               </div>
-              <div class="shield-layer-tech" title="L7 SQLi · Heavy CPU DoS · Prepared SQL / RateLimit / Ban"><code>SQLi/DoS</code> · SQL · RateLimit · Ban</div>
             </div>
             <button id="btn-toggle-defense" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l3 pe-icon-btn" title="Check L3 shield state" aria-label="Toggle L3 shield">
               <span id="defense-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
@@ -266,6 +253,7 @@
           <form id="manual-block-form" class="blocklist-form">
             <input type="text" id="input-manual-block-ip" class="pr-input blocklist-ip-input" placeholder="IP to block (e.g. 192.168.1.102)" required />
             <select id="select-block-enforcement" class="pr-select" title="Lớp chặn IP">
+              <option value="BOTH">L1+L3</option>
               <option value="L1_IPTABLES">L1 iptables</option>
               <option value="L3_APP_BAN">L3 App</option>
             </select>
@@ -331,15 +319,15 @@
           </div>
 
           <div class="canvas-container" id="canvas-wrapper">
-            <div class="pe-view-switch" aria-hidden="true">
-              <span class="pe-view-pill is-active">
-                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="8 2 14.5 5.5 8 9 1.5 5.5 8 2"/><polyline points="1.5 8.5 8 12 14.5 8.5"/><polyline points="1.5 11.5 8 15 14.5 11.5"/></svg>
-                NETWORK
-              </span>
-              <span class="pe-view-pill">
-                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 3v10M12 3v10M4 6h8M12 10H4"/></svg>
-                SEQUENCE
-              </span>
+            <div class="pe-view-switch pe-view-switch-interactive" role="group" aria-label="Chế độ hiển thị Topology 3D hoặc 2D">
+              <button type="button" id="btn-topo-mode-3d" class="pe-view-pill is-active" title="Chế độ 3D Isometric Digital Twin (kéo xoay, zoom)">
+                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="8 1.8 14.2 5.2 8 8.6 1.8 5.2 8 1.8"/><polyline points="1.8 5.2 1.8 11.2 8 14.6 14.2 11.2 14.2 5.2"/><line x1="8" y1="8.6" x2="8" y2="14.6"/></svg>
+                3D ISO
+              </button>
+              <button type="button" id="btn-topo-mode-2d" class="pe-view-pill" title="Chế độ 2D Blueprint cổ điển">
+                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="2" y1="8" x2="14" y2="8"/><line x1="8" y1="3" x2="8" y2="13"/></svg>
+                2D FLAT
+              </button>
             </div>
 
             <div class="pe-osi-strip" aria-hidden="true">
@@ -349,6 +337,34 @@
               <span class="pe-osi-chip">4</span>
               <span class="pe-osi-chip is-active">7</span>
             </div>
+
+            <!-- WareTrack-inspired floating 3D camera control stack -->
+            <div class="topo-3d-toolbar" id="topo-3d-toolbar" role="toolbar" aria-label="Điều khiển camera 3D">
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-zoom-in" title="Phóng to (+)" aria-label="Zoom In">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="8" y1="3.5" x2="8" y2="12.5"/><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-zoom-out" title="Thu nhỏ (-)" aria-label="Zoom Out">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+              <div class="topo-3d-tool-sep"></div>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text is-active" id="btn-3d-preset-iso" title="Góc nhìn Isometric chuẩn">ISO</button>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text" id="btn-3d-preset-top" title="Góc nhìn từ trên xuống">TOP</button>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text" id="btn-3d-preset-target" title="Cận cảnh Target Server & 3 lớp khiên">TGT</button>
+              <div class="topo-3d-tool-sep"></div>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-orbit" title="Bật/tắt tự động xoay quanh sân khấu" aria-label="Auto Orbit">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 8A5.2 5.2 0 1 1 11.4 4.1"/><polyline points="11.6 1.8 11.8 4.4 9.2 4.6"/></svg>
+              </button>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-reset" title="Đặt lại góc nhìn mặc định (Home)" aria-label="Reset Camera">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5 8 2.8l5.5 4.7"/><path d="M4.2 6.8V13h7.6V6.8"/></svg>
+              </button>
+            </div>
+
+            <div class="topo-3d-hint" id="topo-3d-hint" aria-hidden="true">
+              Drag to orbit · Scroll to zoom · Right-drag to pan
+            </div>
+
+            <div id="topology-3d-host" class="topology-3d-host"></div>
+            <div id="topology-3d-overlay" class="topology-3d-overlay" aria-hidden="true"></div>
 
             <canvas id="topology-canvas"></canvas>
 
@@ -487,25 +503,7 @@
           </div>
         </section>
 
-        <!-- Slim 30px Coordinated Multi-Layer Incidents Strip (auto-expands on >0) -->
-        <section class="card correlation-card is-empty" id="correlation-incidents-card" aria-label="Sự cố tấn công phối hợp đa lớp">
-          <div class="card-header">
-            <div class="card-title">
-              COORDINATED INCIDENTS
-              <span id="corr-count-badge" class="badge badge-normal">0 INCIDENTS</span>
-            </div>
-            <div class="card-badges">
-              <span id="corr-escalated-badge" class="badge badge-shield inactive">0 ESCALATED</span>
-              <span id="corr-max-risk-badge" class="badge badge-normal">MAX RISK: 0/100</span>
-            </div>
-          </div>
-          <div id="corr-feedback" class="corr-feedback hidden" role="status" aria-live="polite"></div>
-          <div class="corr-body" id="correlation-incidents-list" aria-live="polite">
-            <div class="corr-empty">No multi-layer incidents detected.</div>
-          </div>
-        </section>
-
-        <!-- Compact Packet Flow (~38% Center Height, Internal Scroll + Embedded Attacker Mini Drawer) -->
+        <!-- Compact Packet Flow (~40% Center Height, Internal Scroll + Embedded Attacker Mini Drawer) -->
         <section class="card packet-stream-card">
           <div class="card-header">
             <div class="card-title">
@@ -969,6 +967,24 @@
           </div>
         </div>
       </div>
+
+      <!-- Coordinated Multi-Layer Incidents (docked at bottom of Right Inspector panel) -->
+      <section class="card correlation-card pe-insp-corr-card is-empty" id="correlation-incidents-card" aria-label="Sự cố tấn công phối hợp đa lớp">
+        <div class="card-header">
+          <div class="card-title">
+            INCIDENTS
+            <span id="corr-count-badge" class="badge badge-normal">0</span>
+          </div>
+          <div class="card-badges">
+            <span id="corr-feedback" class="corr-feedback hidden" role="status" aria-live="polite"></span>
+            <span id="corr-escalated-badge" class="badge badge-shield inactive hidden">0</span>
+            <span id="corr-max-risk-badge" class="badge badge-normal">0/100</span>
+          </div>
+        </div>
+        <div class="corr-body" id="correlation-incidents-list" aria-live="polite">
+          <div class="corr-empty">None</div>
+        </div>
+      </section>
     </aside>
   </main>
 
@@ -1084,6 +1100,7 @@
       document.write('<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"><\/script>');
     }
   </script>
+  <script type="module" src="topology3d.js"></script>
   <script src="app.js"></script>
   <script src="/vendor/agentation-toolbar.js" defer></script>
 </body>

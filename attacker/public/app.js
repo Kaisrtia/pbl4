@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-let selected = null, definitions = [], mixDefinitions = [], connected = false, busy = false, active = null, mixStatus = null, requested = null;
+let selected = null, currentScenarioId = 'S2', definitions = [], mixDefinitions = [], connected = false, busy = false, active = null, mixStatus = null, requested = null;
 let logAutoScroll = true;
 
 const UI_ICON_PATHS = {
@@ -46,6 +46,15 @@ function makeStatusIconPill(state) {
   }
   return pill;
 }
+
+const DEFAULT_SCENARIOS = [
+  { id: 'S1', layer: 'L2', name: 'Chuỗi SSH lab', description: 'SSH thật; reconnect, giữ phiên và thao tác tệp mẫu có phạm vi. Không cài backdoor hoặc xóa log hệ thống.', defaults: { hold_sec: 5 } },
+  { id: 'S2', layer: 'L1', name: 'SYN có giới hạn', description: 'Raw SYN qua Scapy; không tự chuyển sang TCP connect khi thiếu quyền.', defaults: { pps: 50, duration_sec: 5 } },
+  { id: 'S3', layer: 'L2', name: 'Giới hạn file descriptor', description: 'Tiến trình Python riêng trên Target qua SSH; đọc giới hạn FD thật.', defaults: { max_fds: 128, hold_sec: 3 } },
+  { id: 'S5', layer: 'L1', name: 'ARP Spoofing (L2 MitM)', description: 'Đầu độc bảng ARP và khôi phục hai endpoint sau khi hoàn tất.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
+  { id: 'L7_SQLI', layer: 'L3', name: 'SQL Injection (L3)', description: "Tấn công SQL Injection (POST /api/auth/login · admin' --) kiểm chứng Khiên L3 Anti-SQLi & Auto-Block.", defaults: { duration_sec: 8, interval_ms: 500 } },
+  { id: 'L7_DOS', layer: 'L3', name: 'Heavy CPU DoS (L3)', description: 'Tấn công lặp GET /api/reports/analytics?iterations=80000 kiểm chứng Rate Limiter L3 & Auto-Block.', defaults: { duration_sec: 8, interval_ms: 500 } },
+];
 
 const DEFAULT_MIX_SCENARIOS = [
   { id: 'S2', layer: 'L1', name: 'TCP SYN Flood' },
@@ -144,18 +153,32 @@ function renderMixScenarioCards(items, checkedSet) {
   }
 }
 
+function selectScenario(scenarioId) {
+  const activeDefs = definitions.length ? definitions : DEFAULT_SCENARIOS;
+  const definition = activeDefs.find(s => s.id === scenarioId) || activeDefs[0];
+  if (!definition) return;
+  currentScenarioId = definition.id;
+  if ($('active-scenario-code')) $('active-scenario-code').textContent = definition.id;
+  if ($('active-scenario-name')) $('active-scenario-name').textContent = definition.name;
+  if ($('active-scenario-layer')) $('active-scenario-layer').textContent = definition.layer || '';
+  renderParameters();
+}
+
 function renderParameters() {
-  const val = $('scenario').value;
-  const definition = definitions.find(s => s.id === val);
-  $('description').textContent = definition?.description || 'Select a scenario after connecting to edit its parameters.';
+  const val = currentScenarioId;
+  const activeDefs = definitions.length ? definitions : DEFAULT_SCENARIOS;
+  const definition = activeDefs.find(s => s.id === val);
+  $('description').textContent = definition?.description || 'Chọn kịch bản từ thanh SCENARIOS bên trái.';
   $('parameters').replaceChildren();
   for (const [name, value] of Object.entries(definition?.defaults || {})) {
     const label = document.createElement('label');
     label.textContent = name;
     const input = document.createElement('input');
     input.type = 'number';
-    input.step = '1';
-    input.min = (name === 'observe' || (val === 'S1' && name === 'hold_sec')) ? '0' : '1';
+    input.step = name === 'interval_ms' ? '50' : '1';
+    input.min = name === 'interval_ms'
+      ? '100'
+      : (name === 'observe' || (val === 'S1' && name === 'hold_sec')) ? '0' : '1';
     input.value = value;
     input.dataset.parameter = name;
     label.append(input);
@@ -391,6 +414,8 @@ async function update() {
 }
 
 /* ── UI NAVIGATION & TABS ────────────────────────────────────────────────── */
+definitions = [...DEFAULT_SCENARIOS];
+selectScenario(currentScenarioId);
 renderMixScenarioCards(DEFAULT_MIX_SCENARIOS);
 
 document.querySelectorAll('[data-history-tab]').forEach(btn => {
@@ -405,7 +430,7 @@ document.querySelectorAll('[data-editor-tab]').forEach(btn => {
       document.querySelectorAll('[data-nav-scenario]').forEach(b => b.classList.remove('is-active'));
       if ($('nav-mix')) $('nav-mix').classList.add('is-active');
     } else {
-      syncSidebarScenario($('scenario').value);
+      syncSidebarScenario(currentScenarioId);
     }
   });
 });
@@ -418,13 +443,8 @@ document.querySelectorAll('[data-nav-scenario]').forEach(btn => {
   btn.addEventListener('click', () => {
     const id = btn.dataset.navScenario;
     switchTab('data-editor-tab', 'data-editor-pane', 'single');
-    syncSidebarScenario(id);
-    if ([...$('scenario').options].some(opt => opt.value === id)) {
-      $('scenario').value = id;
-      renderParameters();
-    } else {
-      notice(`Connect first to load parameters for ${id}.`);
-    }
+    selectScenario(id);
+    notice('');
   });
 });
 
@@ -578,11 +598,8 @@ document.querySelectorAll('[data-preset]').forEach(btn => {
 $('connect').onclick = async () => {
   try {
     [definitions, mixDefinitions] = await Promise.all([api('scenarios'), api('mix/scenarios')]);
-    const previous = $('scenario').value;
-    $('scenario').replaceChildren(...definitions.map(s => new Option(s.id + ' · ' + s.name, s.id)));
-    if (definitions.some(s => s.id === previous)) $('scenario').value = previous;
+    selectScenario(currentScenarioId);
     renderMixScenarioCards(mixDefinitions);
-    renderParameters();
     notice('');
     await update();
   } catch (error) {
@@ -590,8 +607,6 @@ $('connect').onclick = async () => {
     notice(error);
   }
 };
-
-$('scenario').onchange = renderParameters;
 
 $('preflight').onclick = async () => {
   try {
@@ -607,7 +622,7 @@ $('start').onclick = async () => {
   try {
     const parameters = {};
     document.querySelectorAll('[data-parameter]').forEach(input => { parameters[input.dataset.parameter] = Number(input.value); });
-    const run = await api('runs', 'POST', { scenario: $('scenario').value, parameters });
+    const run = await api('runs', 'POST', { scenario: currentScenarioId, parameters });
     selected = run.run_id; requested = run.run_id;
     notice('Đã nhận yêu cầu; đang chờ worker.');
     switchTab('data-console-tab', 'data-console-pane', 'events');

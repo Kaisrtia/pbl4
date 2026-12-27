@@ -215,17 +215,14 @@
             <div class="pane-body">
               <!-- SINGLE SCENARIO -->
               <div class="editor-view is-active" data-editor-pane="single">
-                <div class="field-row">
-                  <label class="field-label">
-                    Scenario
-                    <select id="scenario">
-                      <option value="">Connect to load scenarios</option>
-                    </select>
-                  </label>
+                <div class="active-scenario-bar" id="active-scenario-bar" aria-live="polite">
+                  <span class="active-scenario-code" id="active-scenario-code">S2</span>
+                  <span class="active-scenario-name" id="active-scenario-name">SYN có giới hạn</span>
+                  <span class="active-scenario-layer" id="active-scenario-layer">L1</span>
                 </div>
-                <p id="description" class="scenario-desc">Select a scenario from the left sidebar or dropdown after connecting.</p>
+                <p id="description" class="scenario-desc">Chọn kịch bản trực tiếp từ thanh SCENARIOS bên trái.</p>
                 <div id="parameters"></div>
-                <p class="hint-line">Scope: S1, S2, S3, S5, L7_SQLI, L7_DOS (S4 &amp; S6 excluded). Target defenses managed by God-View.</p>
+                <p class="hint-line">Chọn kịch bản trực tiếp ở thanh SCENARIOS bên trái (S1, S2, S3, S5, L7_SQLI, L7_DOS). Target defenses managed by God-View.</p>
               </div>
 
               <!-- MIX CAMPAIGN CONTROLLER -->

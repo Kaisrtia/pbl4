@@ -285,25 +285,24 @@ Cách chạy:
     };
   });
 
-  await check('S0 · READY', 'ElectroShop FE streamlined (SQLi + Heavy DoS)', async () => {
+  await check('S0 · READY', 'ElectroShop FE clean customer storefront (no Lab Control)', async () => {
     const [htmlRes, cssRes] = await Promise.all([
       httpReq(opts.target, '/'),
       httpReq(opts.target, '/assets/ui.css'),
     ]);
     const html = htmlRes.rawText || '';
-    const hasPrimaryAndBackup =
-      html.includes('SQL Injection') && html.includes('Heavy CPU DoS');
-    const noRedundantButtons =
-      !html.includes("runAttackScenario('path_traversal')") &&
-      !html.includes("runAttackScenario('blueprint')");
+    const noLabOrAttackUi =
+      !html.includes('lab-drawer') &&
+      !html.includes('Lab Control') &&
+      !html.includes('runAttackScenario') &&
+      !html.includes('prefillSqlPayload');
     return {
       passed:
         htmlRes.status === 200 &&
         cssRes.status === 200 &&
         cssRes.rawText.length > 1000 &&
-        hasPrimaryAndBackup &&
-        noRedundantButtons,
-      detail: `html=${htmlRes.status}, ui.css=${cssRes.rawText.length}B, clean_drawer=${noRedundantButtons}`,
+        noLabOrAttackUi,
+      detail: `html=${htmlRes.status}, ui.css=${cssRes.rawText.length}B, clean_customer_fe=${noLabOrAttackUi}`,
     };
   });
 

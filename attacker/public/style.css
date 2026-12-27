@@ -781,6 +781,47 @@ body.is-resizing-split {
   border-color: var(--amber);
 }
 
+.active-scenario-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-console);
+}
+
+.active-scenario-code {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--amber-soft);
+  border: 1px solid rgba(217, 155, 38, 0.45);
+  color: var(--amber);
+  font: 600 11px/1.1 var(--font-mono);
+  flex-shrink: 0;
+}
+
+.active-scenario-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font: 600 12px/1.2 var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.active-scenario-layer {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  font: 600 10px/1.1 var(--font-mono);
+  flex-shrink: 0;
+}
+
 .scenario-desc {
   margin: 0 0 10px;
   padding: 7px 9px;

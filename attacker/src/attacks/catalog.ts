@@ -9,8 +9,8 @@ export const scenarios = [
 ] as const;
 
 export const l7MixScenarios = [
-  { id: 'L7_SQLI' as L7Scenario, layer: 'L3' as DefenseLayer, name: 'SQL Injection (L3)', cliScenario: 'sqli', description: 'Kịch bản kiểm thử phòng thủ Anti-SQLi tầng ứng dụng qua L7 Runner.', defaults: { interval_ms: 500 } },
-  { id: 'L7_DOS' as L7Scenario, layer: 'L3' as DefenseLayer, name: 'Heavy CPU DoS (L3)', cliScenario: 'dos', description: 'Kịch bản kiểm thử Rate Limiter tầng ứng dụng qua L7 Runner.', defaults: { interval_ms: 500 } },
+  { id: 'L7_SQLI' as L7Scenario, layer: 'L3' as DefenseLayer, name: 'SQL Injection (L3)', cliScenario: 'sqli', description: 'Tấn công SQL Injection (POST /api/auth/login · admin\' --) kiểm chứng Khiên L3 Anti-SQLi & Auto-Block.', defaults: { duration_sec: 8, interval_ms: 500 } },
+  { id: 'L7_DOS' as L7Scenario, layer: 'L3' as DefenseLayer, name: 'Heavy CPU DoS (L3)', cliScenario: 'dos', description: 'Tấn công lặp GET /api/reports/analytics?iterations=80000 kiểm chứng Rate Limiter L3 & Auto-Block.', defaults: { duration_sec: 8, interval_ms: 500 } },
 ] as const;
 
 export const ALLOWED_MIX_SCENARIOS: readonly MixScenario[] = ['S1', 'S2', 'S3', 'S5', 'L7_SQLI', 'L7_DOS'] as const;
@@ -32,7 +32,7 @@ export function mixCatalog() {
   ];
 }
 
-export function executionMode(scenario: Scenario) {
+export function executionMode(scenario: MixScenario) {
   return scenario === 'S5' ? 'simulated' : 'real';
 }
 
@@ -43,11 +43,12 @@ export function validateScenarioParameters(scenario: MixScenario, raw: unknown):
   }
   const p = parameters as Record<string, unknown>;
   if (isL7Scenario(scenario)) {
-    const allowedKeys = new Set(['interval_ms']);
+    const allowedKeys = new Set(['duration_sec', 'interval_ms']);
     if (Object.keys(p).some(k => !allowedKeys.has(k))) {
       throw new InputError(`Unknown parameter for ${scenario}`);
     }
     return {
+      duration_sec: integer(p.duration_sec ?? 8, 'duration_sec', 1, 30),
       interval_ms: integer(p.interval_ms ?? 500, 'interval_ms', 100, 5000),
     };
   }
@@ -75,13 +76,16 @@ export function validateScenarioParameters(scenario: MixScenario, raw: unknown):
   return result;
 }
 
-export function validateStart(body: unknown): { scenario: Scenario; parameters: Record<string, number> } {
+export function validateStart(body: unknown): { scenario: MixScenario; parameters: Record<string, number> } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new InputError('Expected a JSON object');
   const b = body as Record<string, unknown>;
   if (Object.keys(b).some(k => !['scenario', 'parameters'].includes(k))) throw new InputError('Unknown request field');
-  const definition = scenarios.find(s => s.id === b.scenario);
-  if (!definition) throw new InputError('scenario must be one of S1, S2, S3, S5');
-  return { scenario: definition.id, parameters: validateScenarioParameters(definition.id, b.parameters) };
+  const scenarioId = b.scenario;
+  if (typeof scenarioId !== 'string' || !ALLOWED_MIX_SCENARIOS.includes(scenarioId as MixScenario)) {
+    throw new InputError(`scenario must be one of ${ALLOWED_MIX_SCENARIOS.join(', ')}`);
+  }
+  const scenario = scenarioId as MixScenario;
+  return { scenario, parameters: validateScenarioParameters(scenario, b.parameters) };
 }
 
 export interface ValidatedMixStart {

@@ -1341,6 +1341,8 @@ export class DetectionRulesEngine {
       S2: 'L1-SYN-001',
       S3: 'L2-FD-001',
       S5: 'L1-ARP-001',
+      L7_SQLI: 'L7-SQLI-001',
+      L7_DOS: 'L7-DOS-001',
     };
     const rule = this.rules.get(scenarioRuleMap[event.scenario]);
     if (!rule) return null;
@@ -1414,9 +1416,12 @@ export class DetectionRulesEngine {
       S2: { protocol: 'TCP', osi_layer: 4, dst_port: 8000, tcp_flags: ['SYN'], rule_id: 'L1-SYN-001', defense_layer: 'L1_NETWORK' },
       S3: { protocol: 'SSH', osi_layer: 4, dst_port: 22, rule_id: 'L2-FD-001', defense_layer: 'L2_OS' },
       S5: { protocol: 'ARP', osi_layer: 2, dst_port: null, arp_opcode: 'REPLY', rule_id: 'L1-ARP-001', defense_layer: 'L1_NETWORK' },
+      L7_SQLI: { protocol: 'HTTP', osi_layer: 7, dst_port: 8000, rule_id: 'L7-SQLI-001', defense_layer: 'L3_APP' },
+      L7_DOS: { protocol: 'HTTP', osi_layer: 7, dst_port: 8000, rule_id: 'L7-DOS-001', defense_layer: 'L3_APP' },
     };
 
     const meta = scenarioMeta[event.scenario];
+    if (!meta) return null;
     const resultObj =
       typeof p.result === 'object' && p.result !== null ? (p.result as Record<string, unknown>) : {};
     const outcomeBlocked = resultObj.outcome === 'BLOCKED';
