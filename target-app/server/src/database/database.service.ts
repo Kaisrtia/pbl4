@@ -22,6 +22,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     this.seedDefaultProducts();
     this.seedDefaultDocuments();
     this.seedDefaultCart();
+    this.seedDefaultLabDbEnv();
   }
 
   onModuleDestroy() {
@@ -135,6 +136,17 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         quantity INTEGER NOT NULL,
         subtotal INTEGER NOT NULL,
         FOREIGN KEY (order_id) REFERENCES orders(id)
+      );
+
+      -- 8. Bảng cấu hình môi trường DB giả lập phục vụ xác minh RBAC Admin Vault
+      CREATE TABLE IF NOT EXISTS lab_db_env (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        env_key TEXT UNIQUE NOT NULL,
+        env_value TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'SYNTHETIC_LAB_CONFIG',
+        is_sensitive INTEGER NOT NULL DEFAULT 0,
+        description TEXT,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
     `);
   }
@@ -436,6 +448,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     products: number;
     documents: number;
     cart_items: number;
+    lab_db_env: number;
   } {
     // Sử dụng BEGIN IMMEDIATE để tránh tranh chấp nâng cấp read->write lock trên SQLite WAL khi chạy đồng thời
     this.db.exec('BEGIN IMMEDIATE TRANSACTION;');
@@ -447,13 +460,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       this.db.exec('DELETE FROM products;');
       this.db.exec('DELETE FROM categories;');
       this.db.exec('DELETE FROM users;');
-      this.db.exec("DELETE FROM sqlite_sequence WHERE name IN ('order_items', 'orders', 'cart_items', 'documents', 'products', 'categories', 'users');");
+      this.db.exec('DELETE FROM lab_db_env;');
+      this.db.exec("DELETE FROM sqlite_sequence WHERE name IN ('order_items', 'orders', 'cart_items', 'documents', 'products', 'categories', 'users', 'lab_db_env');");
 
       this.seedDefaultUsers();
       this.seedDefaultCategories();
       this.seedDefaultProducts();
       this.seedDefaultDocuments();
       this.seedDefaultCart();
+      this.seedDefaultLabDbEnv();
 
       this.db.exec('COMMIT;');
       this.logger.log('Database successfully reset to initial clean state.');
@@ -473,6 +488,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       const cartCount = (
         this.db.prepare('SELECT COUNT(*) as count FROM cart_items').get() as any
       ).count;
+      const labEnvCount = (
+        this.db.prepare('SELECT COUNT(*) as count FROM lab_db_env').get() as any
+      ).count;
 
       return {
         clearedTables: [
@@ -483,12 +501,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           'products',
           'categories',
           'users',
+          'lab_db_env',
         ],
         users: userCount,
         categories: catCount,
         products: prodCount,
         documents: docCount,
         cart_items: cartCount,
+        lab_db_env: labEnvCount,
       };
     } catch (err) {
       try {
@@ -498,6 +518,64 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
       this.logger.error('Failed to reset database, rolled back transaction.', err);
       throw err;
+    }
+  }
+
+  private seedDefaultLabDbEnv() {
+    const countStatement = this.db.prepare(
+      'SELECT COUNT(*) as count FROM lab_db_env',
+    );
+    const result = countStatement.get() as { count: number };
+
+    if (result && result.count === 0) {
+      this.logger.log('Seeding synthetic lab_db_env rows...');
+      const insert = this.db.prepare(`
+        INSERT INTO lab_db_env (env_key, env_value, category, is_sensitive, description)
+        VALUES (?, ?, ?, ?, ?)
+      `);
+
+      const envRows: Array<[string, string, string, number, string]> = [
+        [
+          'DB_ENGINE',
+          'SQLite3 (WAL)',
+          'DATABASE',
+          0,
+          'Synthetic lab storage engine identifier',
+        ],
+        [
+          'DB_NAME',
+          'electroshop_lab.sqlite',
+          'DATABASE',
+          0,
+          'Synthetic ElectroShop lab database name',
+        ],
+        [
+          'DB_ADMIN_EMAIL',
+          'admin@devsec.pbl4',
+          'IDENTITY',
+          0,
+          'Lab administrator verification mailbox',
+        ],
+        [
+          'LAB_MOCK_API_KEY',
+          'pbl4_***_mock_9f2a',
+          'MOCK_CREDENTIAL',
+          1,
+          'Synthetic masked API key fixture for RBAC verification',
+        ],
+        [
+          'LAB_VERIFICATION_TOKEN',
+          'PBL4-ADMIN-VAULT-VERIFIED-2026',
+          'VERIFICATION',
+          1,
+          'Deterministic synthetic token verifying admin vault access',
+        ],
+      ];
+
+      for (const row of envRows) {
+        insert.run(...row);
+      }
+      this.logger.log('Synthetic lab_db_env rows successfully seeded.');
     }
   }
 

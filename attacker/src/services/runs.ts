@@ -119,8 +119,9 @@ export class Runs {
     this.records.set(run.run_id, run);
 
     const abort = new AbortController();
-    const durationSec = Number(parameters.duration_sec ?? 8);
-    const effectiveWatchdogMs = Math.max(this.watchdogMs, (durationSec + 10) * 1000);
+    const durationSec = Number(parameters.duration_sec ?? (scenario === 'L7_SQLI' ? 0 : 8));
+    const minChainSec = scenario === 'L7_SQLI' ? 15 : 10;
+    const effectiveWatchdogMs = Math.max(this.watchdogMs, (durationSec + minChainSec) * 1000);
     const watchdog = setTimeout(() => this.stop(run.run_id, 'Run deadline exceeded'), effectiveWatchdogMs);
 
     let resolveClosed!: (r: Run) => void;

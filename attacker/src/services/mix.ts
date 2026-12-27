@@ -276,6 +276,7 @@ export class MixOrchestrator {
           parameters: params,
           campaignId: c.campaign_id,
           mixMode: c.input.mode,
+          phaseIndex,
           signal: childAbort.signal,
         });
         entry.ended_at = new Date().toISOString();

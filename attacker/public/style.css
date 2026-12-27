@@ -702,10 +702,11 @@ body.is-resizing-split {
   background: var(--warn-soft);
 }
 
-/* ── BOTTOM SPLIT VIEW (50% | 50%) ───────────────────────────────────────── */
+/* ── BOTTOM SPLIT VIEW (Resizable Left | Right) ──────────────────────────── */
 .pane-split {
+  --split-left-w: 50%;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(220px, var(--split-left-w)) 5px minmax(220px, 1fr);
   min-height: 0;
   overflow: hidden;
   background: var(--bg-main);
@@ -716,9 +717,53 @@ body.is-resizing-split {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--border);
   background: var(--bg-panel);
   overflow: hidden;
+}
+
+.split-resizer {
+  position: relative;
+  width: 5px;
+  background: var(--bg-shell);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  cursor: col-resize;
+  touch-action: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.split-resizer::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 36px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  opacity: 0.45;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.split-resizer:hover,
+.split-resizer.is-dragging,
+.split-resizer:focus-visible {
+  background: rgba(217, 155, 38, 0.18);
+  border-color: var(--amber);
+  outline: none;
+}
+
+.split-resizer:hover::after,
+.split-resizer.is-dragging::after,
+.split-resizer:focus-visible::after {
+  background: var(--amber);
+  opacity: 1;
+}
+
+body.is-resizing-col {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 .split-right {
@@ -735,6 +780,7 @@ body.is-resizing-split {
   min-height: 0;
   overflow: auto;
   padding: 10px 12px;
+  container-type: inline-size;
 }
 
 .editor-view {
@@ -835,7 +881,7 @@ body.is-resizing-split {
 
 #parameters {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
   gap: 8px;
   margin-bottom: 10px;
 }
@@ -883,7 +929,7 @@ body.is-resizing-split {
 
 .scenario-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 6px;
   margin: 8px 0 10px;
 }
@@ -1038,6 +1084,9 @@ body.is-resizing-split {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr 1fr;
   }
+  .split-resizer {
+    display: none;
+  }
   .split-left {
     border-right: 0;
     border-bottom: 1px solid var(--border);
@@ -1113,4 +1162,154 @@ body.is-resizing-split {
 
 .caido-spin {
   animation: caido-spin-anim 0.9s linear infinite;
+}
+
+/* ── SQLi 7-STEP VERIFICATION PROOF CARD (inside Res tab) ───────────────── */
+.console-view.res-view {
+  white-space: normal;
+  font-family: var(--font-ui);
+}
+
+.res-json {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber, #f59e0b);
+  display: inline-block;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.tab-dot[hidden] {
+  display: none;
+}
+
+.sqli-proof-card {
+  padding: 0 0 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sqli-proof-card[hidden] {
+  display: none;
+}
+
+.sqli-proof-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sqli-proof-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.sqli-proof-file {
+  color: var(--green);
+}
+
+.sqli-proof-title {
+  font: 600 10.5px/1 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-right: auto;
+}
+
+.sqli-probe-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sqli-probe-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-console);
+  color: var(--text-muted);
+  font: 600 10px/1.2 var(--font-mono);
+  white-space: nowrap;
+}
+
+.sqli-probe-pill.is-miss {
+  color: var(--text-muted);
+  border-color: var(--border-strong);
+  background: var(--bg-console);
+}
+
+.sqli-probe-pill.is-sql-err {
+  color: var(--warn);
+  border-color: rgba(245, 158, 11, 0.45);
+  background: var(--warn-soft);
+}
+
+.sqli-probe-pill.is-bypassed {
+  color: var(--red);
+  border-color: rgba(239, 68, 68, 0.5);
+  background: var(--red-soft);
+}
+
+.sqli-probe-pill.is-blocked {
+  color: var(--green);
+  border-color: rgba(16, 185, 129, 0.45);
+  background: var(--green-soft);
+}
+
+.sqli-probe-pill.is-banned {
+  color: var(--amber);
+  border-color: rgba(217, 155, 38, 0.5);
+  background: var(--amber-soft);
+}
+
+.sqli-table-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-console);
+  color: var(--blue);
+  font: 500 10px/1.3 var(--font-mono);
+}
+
+.sqli-proof-meta {
+  font: 10.5px/1.35 var(--font-mono);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.sqli-proof-pre {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-console);
+  color: #cbd5e1;
+  font: 10.5px/1.4 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow: auto;
 }

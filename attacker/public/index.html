@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=2">
 </head>
 <body>
   <div class="caido-shell" id="caido-shell">
@@ -199,7 +199,7 @@
         ></div>
 
         <!-- BOTTOM PANE: 50% / 50% SPLIT VIEW -->
-        <section class="pane-split">
+        <section class="pane-split" id="pane-split">
           <!-- LEFT 50%: SCENARIO PARAMETERS / MIX CONTROLLER -->
           <div class="split-left">
             <div class="pane-bar">
@@ -270,12 +270,16 @@
             </div>
           </div>
 
+          <!-- RESIZABLE VERTICAL DIVIDER (Left <-> Right) -->
+          <div class="split-resizer" id="split-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Params and Console panes" tabindex="0" title="Drag to resize left/right (double-click to reset)"></div>
+
           <!-- RIGHT 50%: LIVE EVENT CONSOLE / RESULT JSON -->
           <div class="split-right">
             <div class="pane-bar">
               <div class="pane-tabs" role="tablist">
                 <button type="button" class="pane-tab is-active" data-console-tab="events" title="Live Event Console"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg><span>Log</span></button>
-                <button type="button" class="pane-tab" data-console-tab="result" title="Result JSON"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg><span>JSON</span></button>
+                <button type="button" class="pane-tab" data-console-tab="sent" title="Request JSON Sent"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span>Sent</span></button>
+                <button type="button" class="pane-tab" data-console-tab="response" title="Response JSON & Verification Proof"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg><span>Res</span><span id="res-tab-dot" class="tab-dot" hidden></span></button>
               </div>
               <div class="pane-meta">
                 <span id="run-id" class="run-id-chip" title="Selected Run ID">—</span>
@@ -287,7 +291,11 @@
 
             <div class="console-body" id="console-scroll">
               <pre id="events" class="console-view is-active" data-console-pane="events">Standby · Waiting for run events.</pre>
-              <pre id="result" class="console-view" data-console-pane="result">No run selected yet.</pre>
+              <pre id="sent" class="console-view" data-console-pane="sent">No run selected yet.</pre>
+              <div class="console-view res-view" data-console-pane="response">
+                <div id="sqli-proof-card" class="sqli-proof-card" hidden></div>
+                <pre id="result" class="res-json">No run selected yet.</pre>
+              </div>
             </div>
           </div>
         </section>
@@ -295,7 +303,7 @@
     </div>
   </div>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/app.js?v=2"></script>
   <script src="/vendor/agentation-toolbar.js" defer></script>
 </body>
 </html>

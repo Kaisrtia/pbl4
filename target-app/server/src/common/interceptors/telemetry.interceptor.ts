@@ -284,6 +284,63 @@ export class TelemetryInterceptor implements NestInterceptor {
 
     const mixMeta = extractMixMetadata(req.headers);
 
+    const cleanEndpoint = endpoint.split('?')[0];
+    const isAdminVaultFilePath =
+      cleanEndpoint === '/api/admin/vault/env-file' ||
+      cleanEndpoint.endsWith('/admin/vault/env-file');
+    const isAdminVaultPath =
+      cleanEndpoint === '/api/admin/vault' ||
+      cleanEndpoint.endsWith('/admin/vault');
+    const isAuthProfilePath =
+      cleanEndpoint === '/api/auth/profile' ||
+      cleanEndpoint === '/api/auth/me' ||
+      cleanEndpoint.endsWith('/auth/profile') ||
+      cleanEndpoint.endsWith('/auth/me');
+
+    let responsePreview: Record<string, unknown> | undefined;
+    if (isAdminVaultFilePath && typeof responseBody === 'string') {
+      responsePreview = {
+        filename: 'lab-db-mock.env',
+        bytes: Buffer.byteLength(responseBody, 'utf8'),
+        content: responseBody,
+      };
+    } else if (
+      isAdminVaultPath &&
+      responseBody &&
+      typeof responseBody === 'object'
+    ) {
+      responsePreview = {
+        verified_session: responseBody.verified_session,
+        database: responseBody.database,
+        mock_db_env: responseBody.mock_db_env,
+      };
+    } else if (
+      isAuthProfilePath &&
+      responseBody &&
+      typeof responseBody === 'object'
+    ) {
+      responsePreview = {
+        user: responseBody.user,
+      };
+    }
+
+    const postExploitMeta =
+      statusCode === 200 &&
+      req.user?.auth_method === 'SQLI_BYPASS' &&
+      (isAdminVaultFilePath || isAdminVaultPath || isAuthProfilePath)
+        ? {
+            post_exploit: true,
+            proof_stage: isAdminVaultFilePath
+              ? 'ADMIN_VAULT_FILE_DOWNLOADED'
+              : isAdminVaultPath
+                ? 'ADMIN_VAULT_EXFILTRATED'
+                : 'ADMIN_PROFILE_VERIFIED',
+            compromised_user: String(req.user.username || 'unknown'),
+            compromised_role: String(req.user.role || 'unknown'),
+            ...(responsePreview ? { response_preview: responsePreview } : {}),
+          }
+        : null;
+
     const payload = {
       timestamp: new Date().toISOString(),
       method,
@@ -297,6 +354,7 @@ export class TelemetryInterceptor implements NestInterceptor {
         body_preview: req.method === 'POST' ? req.body : undefined,
         user_agent: req.headers['user-agent'],
         ...(mixMeta || {}),
+        ...(postExploitMeta || {}),
         ...(ruleMatch
           ? {
               rule_id: ruleMatch.rule_id,
@@ -307,12 +365,14 @@ export class TelemetryInterceptor implements NestInterceptor {
             }
           : {}),
       },
-      is_suspicious: evaluation.is_suspicious,
-      attack_tag: evaluation.attack_tag,
-      defense_action: violationResult?.auto_blocked
-        ? 'blocked'
-        : evaluation.defense_action,
-      ...(ruleMatch || mixMeta
+      is_suspicious: postExploitMeta ? true : evaluation.is_suspicious,
+      attack_tag: postExploitMeta ? 'SQL_INJECTION' : evaluation.attack_tag,
+      defense_action: postExploitMeta
+        ? 'allowed'
+        : violationResult?.auto_blocked
+          ? 'blocked'
+          : evaluation.defense_action,
+      ...(ruleMatch || mixMeta || postExploitMeta
         ? {
             ...(ruleMatch
               ? {
@@ -332,6 +392,7 @@ export class TelemetryInterceptor implements NestInterceptor {
                   }
                 : {}),
               ...(mixMeta || {}),
+              ...(postExploitMeta || {}),
               ...(violationResult
                 ? {
                     l7_violation_count: violationResult.violation_count,
