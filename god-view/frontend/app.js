@@ -721,7 +721,9 @@ function flushPerfFrame() {
               ? 403
               : 200,
           client_ip: event.source_ip || state.nodes.attacker || '--.--.--.--',
-          endpoint: `[ATTACKER ${event.scenario}] ${p.stage || p.state || p.type || event.event_type}`,
+          endpoint: event.scenario === 'S3'
+            ? `/api/reports/analytics${p.iterations ? `?iterations=${p.iterations}` : ''}`
+            : `[ATTACKER ${event.scenario}] ${p.stage || p.state || p.type || event.event_type}`,
         });
       }
     }
@@ -3037,8 +3039,16 @@ function initProtocolExplorerShellControls() {
   const rightBtn = document.getElementById('btn-toggle-right-panel');
   const triggerCanvasResize = () => {
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
-    setTimeout(() => window.dispatchEvent(new Event('resize')), 180);
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 140);
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 260);
   };
+  if (shell) {
+    shell.addEventListener('transitionend', (ev) => {
+      if (ev.target === shell && ev.propertyName === 'grid-template-columns') {
+        window.dispatchEvent(new Event('resize'));
+      }
+    });
+  }
   if (leftBtn && shell) {
     leftBtn.addEventListener('click', () => {
       shell.classList.toggle('is-left-collapsed');
@@ -3309,13 +3319,20 @@ function attackEventToTelemetryLog(event) {
     (event.scenario === 'S3' && Boolean(state.defenseL3Active || state.defenseL3Subflags.rate_limit));
   const isBlocked = Boolean(resultObj.outcome === 'BLOCKED' || isIpBlocked || shieldActive);
   const stageInfo = p.stage ? `${p.stage} (${step})` : step;
+  const s3Iter = p.iterations || p.parameters?.iterations || resultObj?.measurements?.iterations;
+  const resolvedEndpoint = event.scenario === 'S3'
+    ? (p.endpoint || `/api/reports/analytics${s3Iter ? `?iterations=${s3Iter}` : ''}`)
+    : `[ATTACKER ${event.scenario}] ${stageInfo}`;
+  const resolvedStatus = Number.isFinite(Number(p.status)) && Number(p.status) > 0
+    ? Number(p.status)
+    : isBlocked ? 403 : step === 'FAILED' ? 500 : 200;
 
   return {
     id: `atk-${event.event_id}`,
     timestamp: event.timestamp || new Date().toISOString(),
-    method: event.scenario,
-    endpoint: `[ATTACKER ${event.scenario}] ${stageInfo}`,
-    status_code: isBlocked ? 403 : step === 'FAILED' ? 500 : 200,
+    method: event.scenario === 'S3' ? 'GET' : event.scenario,
+    endpoint: resolvedEndpoint,
+    status_code: resolvedStatus,
     response_time: 0,
     client_ip: srcIp,
     server_ip: event.target_ip || state.nodes.target || '--',
