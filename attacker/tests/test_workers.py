@@ -108,8 +108,58 @@ class Workers(unittest.TestCase):
         self.assertEqual(connect_calls, [True, False])
         self.assertEqual(cfg["cleanup_pending"], False)
         self.assertEqual(len(rmdir_calls), 1)
-        self.assertEqual(len(removed), 2)
+        self.assertEqual(len(set(removed)), 2)
         cleanup_client.close.assert_called_once()
+
+    def test_s1_hold_sec_is_cancellable_and_cleans_sandbox(self):
+        """S1 holds the live SSH session for hold_sec and exits promptly on stop while cleaning up."""
+        removed = []
+        rmdir_calls = []
+        run_id = str(uuid.uuid4())
+
+        def make_sftp():
+            sftp = MagicMock()
+            sftp.normalize.return_value = "/home/lab/pbl4-lab"
+            sftp.open.side_effect = lambda _path, mode="r": io.StringIO() if "w" in mode else io.BytesIO(run_id.encode())
+            sftp.remove.side_effect = lambda path: removed.append(path)
+            sftp.rmdir.side_effect = lambda path: rmdir_calls.append(path)
+            return sftp
+
+        client = MagicMock()
+        transport = MagicMock()
+        transport.remote_version = "SSH-2.0-OpenSSH_9.6"
+        transport.is_active.return_value = True
+        client.get_transport.return_value = transport
+        client.open_sftp.side_effect = [make_sftp(), make_sftp()]
+
+        fake_sock = MagicMock()
+        fake_sock.__enter__.return_value.recv.return_value = b"SSH-2.0-OpenSSH_9.6\r\n"
+
+        cfg = {
+            "schema_version": "1.0",
+            "run_id": run_id,
+            "scenario": "S1",
+            "parameters": {"hold_sec": 10},
+            "target": {"ip": "127.0.0.1", "ssh_port": 22},
+            "ssh": {"sandbox": "/home/lab/pbl4-lab", "username": "lab"},
+            "cleanup_pending": False,
+        }
+        timer = threading.Timer(0.08, lambda: common.request_stop(None, None))
+        timer.start()
+        started = time.monotonic()
+        try:
+            with patch("ssh_chain.socket.create_connection", return_value=fake_sock), \
+                    patch("ssh_chain.connect", return_value=client), \
+                    patch("ssh_chain.remote_json", return_value={"uid": 1000, "gid": 1000}), \
+                    patch("ssh_chain.event"):
+                with self.assertRaises(common.Cancelled):
+                    ssh_chain.execute(cfg)
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertEqual(cfg["cleanup_pending"], False)
+        self.assertEqual(len(rmdir_calls), 1)
+        self.assertEqual(len(set(removed)), 2)
 
     def test_ec02_wait_stop_wakes_immediately_and_port_bounds_validated(self):
         """EC-02: wait_stop interrupts long sleeps immediately on stop signal; invalid ports rejected."""

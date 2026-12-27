@@ -1,7 +1,7 @@
 """Real SSH with scoped lab artifacts; no authorized_keys or system-log changes."""
 import socket
 import sys
-from common import main, connect, event, result, check_stop, remote_json, validate_port
+from common import main, connect, event, result, check_stop, wait_stop, remote_json, validate_port
 
 
 def _transport_active(client):
@@ -16,6 +16,11 @@ def execute(config):
     def record(stage, **data):
         stages.append({"stage": stage, **data})
         event(config, "progress", stage=stage, measurements=data)
+
+    params = config.get("parameters") or {}
+    hold_sec = params.get("hold_sec", 0)
+    if type(hold_sec) is not int or not 0 <= hold_sec <= 15:
+        raise ValueError("Invalid SSH hold_sec limit")
 
     ssh_port = validate_port(config["target"].get("ssh_port"), "ssh_port")
     with socket.create_connection((config["target"]["ip"], ssh_port), timeout=3) as sock:
@@ -57,12 +62,14 @@ def execute(config):
             marker = file.read(128).decode()
         if marker != config["run_id"]:
             raise RuntimeError("Reconnect marker mismatch")
-        record("4_RECONNECT", marker_verified=True,
+        record("4_RECONNECT", marker_verified=True, hold_sec=hold_sec,
                note="Re-authentication with the same credential; persistence mechanics are represented by a lab marker, not a backdoor")
         check_stop()
         sftp.remove(work + "/audit-copy.txt")
         record("5_AUDIT_COPY_REMOVAL", removed=True,
                note="Only this run's synthetic audit copy was removed; controller evidence and system logs remain")
+        if hold_sec > 0:
+            wait_stop(hold_sec)
         return result("SSH sequence completed; stages 4/5 are explicitly scoped lab surrogates", {"stages": stages})
     finally:
         cleanup_client = None

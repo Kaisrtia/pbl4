@@ -204,7 +204,10 @@ export function createDefaultL7Runner(config: Config, graceMs = 3000): L7Runner 
 
 function clampParametersForWindow(scenario: MixScenario, params: Record<string, number>, maxSec: number): Record<string, number> {
   const copy = { ...params };
-  if (scenario === 'S2' || scenario === 'S5') {
+  if (scenario === 'S1') {
+    const current = copy.hold_sec ?? 5;
+    copy.hold_sec = Math.max(0, Math.min(current, Math.min(15, maxSec)));
+  } else if (scenario === 'S2' || scenario === 'S5') {
     const current = copy.duration_sec ?? (scenario === 'S2' ? 5 : 8);
     copy.duration_sec = Math.max(1, Math.min(current, Math.min(15, maxSec)));
   } else if (scenario === 'S3') {
