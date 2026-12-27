@@ -1093,4 +1093,110 @@ describe('E2E Edge Cases Suite (All 14 Cases on Live God-View Hub)', () => {
     assert.equal(entry?.enforcement, 'BOTH');
     assert.equal(entry?.expires_at, null, 'Permanent BOTH entry must keep expires_at === null');
   });
+
+  test('Regression [ARP-FP-DOCKER-LAN]: Legitimate kernel ARP REPLY from attacker with random real NIC MAC must NOT trigger L1-ARP-001 or MITM, and host arp_neighbors updates real baseline MACs', { timeout: 15000 }, async () => {
+    // 1) Gói ARP REPLY bình thường từ Attacker (MAC thật ngẫu nhiên kiểu Docker/LAN != 02:42:ac:14:00:42)
+    const realAttackerMac = '22:ee:a6:26:e7:4f';
+    const realTargetMac = 'a2:77:4d:f4:5c:c8';
+    const realClientMac = '2e:4f:57:14:24:ee';
+
+    const arpRes = await fetch(`${base}/api/telemetry/packets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        protocol: 'ARP',
+        osi_layer: 2,
+        arp_opcode: 'REPLY',
+        src_ip: '192.168.90.66',
+        src_mac: realAttackerMac,
+        dst_ip: '192.168.90.20',
+        dst_mac: realTargetMac,
+        length_bytes: 42,
+        verdict: 'OBSERVED',
+      }),
+    });
+    assert.equal(arpRes.status, 200);
+    const arpData = (await arpRes.json()) as {
+      packets: Array<{ verdict: string; matched_rule_id: string | null }>;
+      rule_hits: Array<{ rule_id: string }>;
+    };
+    assert.equal(arpData.rule_hits.length, 0, 'Normal kernel ARP REPLY from attacker must produce 0 rule hits');
+    assert.equal(arpData.packets[0].verdict, 'OBSERVED');
+    assert.equal(arpData.packets[0].matched_rule_id, null);
+
+    const netAfterSelfArp = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
+      network_state: {
+        mitm_active: boolean;
+        arp_table: Array<{ ip: string; mac: string; expected_mac: string; spoofed: boolean }>;
+      };
+    };
+    assert.equal(netAfterSelfArp.network_state.mitm_active, false, 'Normal attacker ARP REPLY must NOT enable MITM');
+    const hackerRow = netAfterSelfArp.network_state.arp_table.find((e) => e.ip === '192.168.90.66');
+    assert.equal(hackerRow?.spoofed, false);
+    assert.equal(hackerRow?.mac, realAttackerMac);
+    assert.equal(hackerRow?.expected_mac, realAttackerMac);
+
+    // 2) Host telemetry gửi arp_neighbors chứa MAC thật của Client và Target -> cập nhật baseline mà không bật spoof
+    await fetch(`${base}/api/telemetry/host`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        node: 'client',
+        metrics: { open_fds: 12, max_fds: 1024 },
+        arp_neighbors: [{ ip: '192.168.90.20', mac: realTargetMac, iface: 'eth0', role: 'TARGET_SERVER' }],
+      }),
+    });
+    await fetch(`${base}/api/telemetry/host`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        node: 'target-server',
+        metrics: { open_fds: 30, max_fds: 1024 },
+        arp_neighbors: [{ ip: '192.168.90.10', mac: realClientMac, iface: 'eth0', role: 'CLIENT' }],
+      }),
+    });
+
+    const netAfterNeighbors = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
+      network_state: {
+        mitm_active: boolean;
+        arp_table: Array<{ ip: string; mac: string; expected_mac: string; spoofed: boolean }>;
+      };
+    };
+    assert.equal(netAfterNeighbors.network_state.mitm_active, false);
+    assert.equal(netAfterNeighbors.network_state.arp_table.find((e) => e.ip === '192.168.90.20')?.expected_mac, realTargetMac);
+    assert.equal(netAfterNeighbors.network_state.arp_table.find((e) => e.ip === '192.168.90.10')?.expected_mac, realClientMac);
+
+    // 3) Tấn công ARP Spoofing thật giả mạo IP Target bằng MAC của Attacker -> vẫn nổ L1-ARP-001 & bật MITM bình thường
+    const spoofRes = await fetch(`${base}/api/telemetry/packets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        protocol: 'ARP',
+        osi_layer: 2,
+        arp_opcode: 'REPLY',
+        src_ip: '192.168.90.20',
+        src_mac: realAttackerMac,
+        dst_ip: '192.168.90.10',
+        length_bytes: 42,
+      }),
+    });
+    const spoofData = (await spoofRes.json()) as {
+      rule_hits: Array<{ rule_id: string; metadata?: Record<string, unknown> }>;
+    };
+    assert.equal(spoofData.rule_hits.length, 1);
+    assert.equal(spoofData.rule_hits[0].rule_id, 'L1-ARP-001');
+    assert.equal(spoofData.rule_hits[0].metadata?.arp_mac_mismatch, true);
+
+    const netAfterSpoof = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
+      network_state: {
+        mitm_active: boolean;
+        arp_table: Array<{ ip: string; mac: string; expected_mac: string; spoofed: boolean }>;
+      };
+    };
+    assert.equal(netAfterSpoof.network_state.mitm_active, true);
+    const targetRow = netAfterSpoof.network_state.arp_table.find((e) => e.ip === '192.168.90.20');
+    assert.equal(targetRow?.spoofed, true);
+    assert.equal(targetRow?.mac, realAttackerMac);
+    assert.equal(targetRow?.expected_mac, realTargetMac);
+  });
 });

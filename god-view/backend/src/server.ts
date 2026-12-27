@@ -356,13 +356,85 @@ const DEFAULT_MACS = {
   attacker: '02:42:ac:14:00:42',
 };
 
+// Lưu MAC thật học được từ /proc/net/arp (arp_neighbors) hoặc ARP tự khai báo hợp lệ của từng node,
+// tránh so sánh lệch với DEFAULT_MACS giả của subnet cũ khi chạy Docker hoặc 3 máy LAN thật.
+const learnedMacByIp = new Map<string, string>();
+
+function normalizeUnicastMac(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const mac = raw.trim().toLowerCase();
+  if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac)) return null;
+  if (mac === '00:00:00:00:00:00' || mac === 'ff:ff:ff:ff:ff:ff') return null;
+  const firstOctet = parseInt(mac.slice(0, 2), 16);
+  if ((firstOctet & 1) === 1) return null; // bỏ qua multicast/broadcast MAC
+  return mac;
+}
+
+function getBaselineMac(ip: string, fallback: string): string {
+  return learnedMacByIp.get(ip) || fallback;
+}
+
+function learnNodeBaselineMac(
+  ip: string,
+  rawMac: unknown,
+  iface?: string,
+  nowIso: string = new Date().toISOString(),
+): boolean {
+  const mac = normalizeUnicastMac(rawMac);
+  if (!ip || !mac) return false;
+  if (networkState.mitm_active) return false;
+
+  const knownIps = new Set([config.nodes.client, config.nodes.target, config.nodes.attacker]);
+  if (!knownIps.has(ip)) return false;
+
+  // Chỉ học baseline MAC lần đầu cho mỗi IP để không bao giờ bị ghi đè trong lúc đang bị tấn công
+  if (learnedMacByIp.has(ip)) return false;
+
+  // Không nhận MAC trùng với MAC đã học của một node khác
+  for (const [otherIp, otherMac] of learnedMacByIp.entries()) {
+    if (otherIp !== ip && otherMac === mac) return false;
+  }
+
+  const idx = networkState.arp_table.findIndex((entry) => entry.ip === ip);
+  if (idx < 0 || networkState.arp_table[idx].spoofed) return false;
+
+  learnedMacByIp.set(ip, mac);
+  networkState.arp_table[idx] = {
+    ...networkState.arp_table[idx],
+    mac,
+    expected_mac: mac,
+    iface: typeof iface === 'string' && iface.trim() ? iface.trim() : networkState.arp_table[idx].iface,
+    spoofed: false,
+    updated_at: nowIso,
+  };
+  networkState.last_updated = nowIso;
+  return true;
+}
+
+function syncRealMacBaselinesFromNeighbors(neighbors: unknown, nowIso: string): boolean {
+  if (!Array.isArray(neighbors) || networkState.mitm_active) return false;
+  let changed = false;
+  for (const row of neighbors) {
+    if (!row || typeof row !== 'object') continue;
+    const item = row as { ip?: unknown; mac?: unknown; iface?: unknown };
+    if (typeof item.ip !== 'string') continue;
+    if (learnNodeBaselineMac(item.ip.trim(), item.mac, typeof item.iface === 'string' ? item.iface : undefined, nowIso)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function createCleanArpTable(): ArpCacheEntry[] {
   const now = new Date().toISOString();
+  const clientMac = getBaselineMac(config.nodes.client, DEFAULT_MACS.client);
+  const targetMac = getBaselineMac(config.nodes.target, DEFAULT_MACS.target);
+  const attackerMac = getBaselineMac(config.nodes.attacker, DEFAULT_MACS.attacker);
   return [
     {
       ip: config.nodes.client,
-      mac: DEFAULT_MACS.client,
-      expected_mac: DEFAULT_MACS.client,
+      mac: clientMac,
+      expected_mac: clientMac,
       iface: 'eth0',
       role: 'CLIENT',
       spoofed: false,
@@ -370,8 +442,8 @@ function createCleanArpTable(): ArpCacheEntry[] {
     },
     {
       ip: config.nodes.target,
-      mac: DEFAULT_MACS.target,
-      expected_mac: DEFAULT_MACS.target,
+      mac: targetMac,
+      expected_mac: targetMac,
       iface: 'eth0',
       role: 'TARGET_SERVER',
       spoofed: false,
@@ -379,8 +451,8 @@ function createCleanArpTable(): ArpCacheEntry[] {
     },
     {
       ip: config.nodes.attacker,
-      mac: DEFAULT_MACS.attacker,
-      expected_mac: DEFAULT_MACS.attacker,
+      mac: attackerMac,
+      expected_mac: attackerMac,
       iface: 'eth0',
       role: 'HACKER',
       spoofed: false,
@@ -472,7 +544,7 @@ function recordCapturedSynPackets(totalSyn: number, droppedSyn: number, nowMs: n
   networkState.last_updated = new Date().toISOString();
 }
 
-function poisonArpCache(hackerMac: string = DEFAULT_MACS.attacker) {
+function poisonArpCache(hackerMac: string = getBaselineMac(config.nodes.attacker, DEFAULT_MACS.attacker)) {
   const now = new Date().toISOString();
   networkState.mitm_active = true;
   networkState.arp_table = networkState.arp_table.map((entry) => {
@@ -1699,7 +1771,7 @@ app.post('/api/telemetry/host', async (req: Request, res: Response) => {
     return;
   }
   const requestResetEpoch = labResetEpoch;
-  const { metrics, arp_table, pstree, reverse_shell } = req.body || {};
+  const { metrics, arp_table, arp_neighbors, pstree, reverse_shell } = req.body || {};
   if (!metrics || typeof metrics !== 'object') {
     res.status(400).json({ success: false, message: 'Missing metrics payload' });
     return;
@@ -1709,6 +1781,8 @@ app.post('/api/telemetry/host', async (req: Request, res: Response) => {
   const hostNode = typeof req.body?.node === 'string' ? req.body.node : 'target-server';
   const isClientNode = hostNode === 'client';
   lanHeartbeat.recordSighting(isClientNode ? 'client_host_agent' : 'target_host_agent');
+
+  const baselineMacsUpdated = syncRealMacBaselinesFromNeighbors(arp_neighbors, nowIso);
 
   // Client node KHÔNG được ghi đè socketMetrics / pstree / fd_metrics / reverse_shell của Target Server!
   if (isClientNode) {
@@ -1734,6 +1808,8 @@ app.post('/api/telemetry/host', async (req: Request, res: Response) => {
 
     if (Array.isArray(arp_table)) {
       applyHostArpTable(arp_table as ArpCacheEntry[], nowIso);
+    }
+    if (Array.isArray(arp_table) || baselineMacsUpdated) {
       io.emit('NETWORK_STATE_UPDATE', {
         network_state: networkState,
         metrics: socketMetrics,
@@ -1744,7 +1820,7 @@ app.post('/api/telemetry/host', async (req: Request, res: Response) => {
       success: true,
       node: hostNode,
       metrics_updated: false,
-      arp_updated: Array.isArray(arp_table),
+      arp_updated: Array.isArray(arp_table) || baselineMacsUpdated,
       metrics: socketMetrics,
       network_state: networkState,
       os_l7_state: osL7State,
@@ -2531,16 +2607,31 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
   let arpStateChanged = false;
   const arpUpdateNowIso = new Date().toISOString();
   for (const pkt of acceptedPackets) {
+    // Học MAC thật của Attacker từ gói ARP hợp lệ (không bị đánh dấu L1-ARP-001 / spoofed)
+    if (
+      pkt.protocol === 'ARP' &&
+      pkt.src_ip === config.nodes.attacker &&
+      pkt.matched_rule_id !== 'L1-ARP-001' &&
+      !pkt.metadata?.spoofed &&
+      pkt.verdict === 'OBSERVED'
+    ) {
+      if (learnNodeBaselineMac(pkt.src_ip, pkt.src_mac, pkt.iface, arpUpdateNowIso)) {
+        arpStateChanged = true;
+      }
+      continue;
+    }
     if (pkt.protocol === 'ARP' && pkt.arp_opcode === 'REPLY' && pkt.matched_rule_id === 'L1-ARP-001') {
       if (defense.l1Network) {
         restoreCleanArpTable(arpUpdateNowIso);
         arpStateChanged = true;
       } else {
-        const idx = networkState.arp_table.findIndex((entry) => entry.ip === pkt.src_ip);
+        const idx = networkState.arp_table.findIndex(
+          (entry) => entry.ip === pkt.src_ip && entry.role !== 'HACKER',
+        );
         if (idx >= 0) {
           networkState.arp_table[idx] = {
             ...networkState.arp_table[idx],
-            mac: pkt.src_mac || DEFAULT_MACS.attacker,
+            mac: pkt.src_mac || getBaselineMac(config.nodes.attacker, DEFAULT_MACS.attacker),
             spoofed: true,
             updated_at: arpUpdateNowIso,
           };
@@ -2548,7 +2639,7 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
           networkState.last_updated = arpUpdateNowIso;
           arpStateChanged = true;
         } else if (pkt.metadata?.spoofed) {
-          poisonArpCache(pkt.src_mac || DEFAULT_MACS.attacker);
+          poisonArpCache(pkt.src_mac || getBaselineMac(config.nodes.attacker, DEFAULT_MACS.attacker));
           arpStateChanged = true;
         }
       }
@@ -2834,9 +2925,21 @@ function syncLanConfigToRuntimeState() {
   // Đồng bộ IP trong bảng ARP mẫu nếu chưa bị đầu độc & đồng bộ IP Reverse Shell
   if (!networkState.mitm_active) {
     networkState.arp_table = networkState.arp_table.map((entry) => {
-      if (entry.role === 'CLIENT') return { ...entry, ip: cfg.endpoints.client_ip };
-      if (entry.role === 'TARGET_SERVER') return { ...entry, ip: cfg.endpoints.target_ip };
-      if (entry.role === 'HACKER') return { ...entry, ip: cfg.endpoints.attacker_ip };
+      if (entry.role === 'CLIENT') {
+        const nextIp = cfg.endpoints.client_ip;
+        const mac = entry.ip === nextIp ? entry.mac : getBaselineMac(nextIp, DEFAULT_MACS.client);
+        return { ...entry, ip: nextIp, mac, expected_mac: entry.ip === nextIp ? entry.expected_mac : mac };
+      }
+      if (entry.role === 'TARGET_SERVER') {
+        const nextIp = cfg.endpoints.target_ip;
+        const mac = entry.ip === nextIp ? entry.mac : getBaselineMac(nextIp, DEFAULT_MACS.target);
+        return { ...entry, ip: nextIp, mac, expected_mac: entry.ip === nextIp ? entry.expected_mac : mac };
+      }
+      if (entry.role === 'HACKER') {
+        const nextIp = cfg.endpoints.attacker_ip;
+        const mac = entry.ip === nextIp ? entry.mac : getBaselineMac(nextIp, DEFAULT_MACS.attacker);
+        return { ...entry, ip: nextIp, mac, expected_mac: entry.ip === nextIp ? entry.expected_mac : mac };
+      }
       return entry;
     });
   }
