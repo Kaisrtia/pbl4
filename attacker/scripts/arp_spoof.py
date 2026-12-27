@@ -1,12 +1,15 @@
 """Bounded, one-way ARP lab: Target's Client binding only; Linux IPv4 forwarding."""
+from datetime import datetime, timezone
 import fcntl
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import select
 import subprocess
 import sys
+import threading
 import time
 
 from common import (main, event, result, check_stop, wait_stop, Cancelled,
@@ -14,6 +17,15 @@ from common import (main, event, result, check_stop, wait_stop, Cancelled,
 
 SYSCTL = Path('/proc/sys/net/ipv4')
 PRIVATE = tuple(map(ipaddress.IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
+MAX_CAPTURED_PACKETS = 40
+MAX_PAYLOAD_PREVIEW = 240
+HTTP_PREFIXES = (b'GET ', b'POST ', b'PUT ', b'DELETE ', b'PATCH ', b'HEAD ', b'OPTIONS ', b'HTTP/')
+ICMP_TYPE_LABELS = {
+    0: 'echo-reply',
+    3: 'dest-unreach',
+    8: 'echo-request',
+    11: 'time-exceeded',
+}
 
 
 def command(*args):
@@ -157,6 +169,192 @@ class Forwarding:
         return errors
 
 
+def _sanitize_preview(raw_bytes):
+    if not raw_bytes:
+        return ''
+    sample = raw_bytes[:MAX_PAYLOAD_PREVIEW]
+    printable = sum(1 for b in sample if 32 <= b <= 126 or b in (9, 10, 13))
+    if len(sample) > 0 and (printable / len(sample)) < 0.65:
+        hex_preview = ' '.join(f'{b:02x}' for b in raw_bytes[:32])
+        suffix = ' …' if len(raw_bytes) > 32 else ''
+        return f'[binary {len(raw_bytes)}B] {hex_preview}{suffix}'
+    text = raw_bytes[:MAX_PAYLOAD_PREVIEW + 1].decode('utf-8', errors='replace')
+    cleaned = ''.join(ch if (ch >= ' ' or ch in '\r\n\t') else '.' for ch in text)
+    if len(cleaned) > MAX_PAYLOAD_PREVIEW:
+        return cleaned[:MAX_PAYLOAD_PREVIEW] + '…'
+    return cleaned
+
+
+def _summarize_packet(scapy, pkt, seq, target, peer, own_mac):
+    if not pkt.haslayer(scapy.IP):
+        return None
+    ip = pkt[scapy.IP]
+    src_ip = str(ip.src)
+    dst_ip = str(ip.dst)
+    if {src_ip, dst_ip} != {target, peer}:
+        return None
+    eth_src = ''
+    if pkt.haslayer(scapy.Ether):
+        eth_src = str(pkt[scapy.Ether].src).lower()
+        if eth_src == own_mac:
+            return None
+
+    direction = 'target->client' if src_ip == target else 'client->target'
+    raw = bytes(pkt[scapy.Raw].load) if pkt.haslayer(scapy.Raw) else b''
+    sport = None
+    dport = None
+    flags = ''
+
+    if pkt.haslayer(scapy.TCP):
+        tcp = pkt[scapy.TCP]
+        sport = int(tcp.sport)
+        dport = int(tcp.dport)
+        flags = str(tcp.flags)
+        if raw and raw.startswith(HTTP_PREFIXES):
+            proto = 'HTTP'
+            first_line = raw.split(b'\r\n', 1)[0].split(b'\n', 1)[0].decode('utf-8', errors='replace').strip()
+            info = first_line[:140]
+        elif (sport == 443 or dport == 443) or (
+            len(raw) >= 3 and raw[0] in (0x14, 0x15, 0x16, 0x17) and raw[1] == 0x03
+        ):
+            proto = 'TLS'
+            info = f'TLS {sport} -> {dport} [{flags}] {len(raw)}B'
+        else:
+            proto = 'TCP'
+            info = f'TCP {sport} -> {dport} [{flags}]' + (f' {len(raw)}B' if raw else '')
+    elif pkt.haslayer(scapy.UDP):
+        udp = pkt[scapy.UDP]
+        sport = int(udp.sport)
+        dport = int(udp.dport)
+        if pkt.haslayer(scapy.DNS) and pkt[scapy.DNS].qd:
+            proto = 'DNS'
+            qname_raw = getattr(pkt[scapy.DNS].qd, 'qname', b'')
+            qname = qname_raw.decode('utf-8', errors='replace').rstrip('.') if isinstance(qname_raw, bytes) else str(qname_raw)
+            kind = 'RESP' if pkt[scapy.DNS].qr else 'QUERY'
+            info = f'DNS {kind} {qname[:100]}'
+        else:
+            proto = 'UDP'
+            info = f'UDP {sport} -> {dport} ({len(raw)}B)'
+    elif pkt.haslayer(scapy.ICMP):
+        icmp = pkt[scapy.ICMP]
+        proto = 'ICMP'
+        label = ICMP_TYPE_LABELS.get(int(icmp.type), f'type={icmp.type}')
+        info = f'ICMP {label} id={getattr(icmp, "id", 0)} seq={getattr(icmp, "seq", 0)}'
+    else:
+        proto = f'IP({ip.proto})'
+        info = f'IP proto={ip.proto} {len(pkt)}B'
+
+    return {
+        'seq': seq,
+        'ts': datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
+        'proto': proto,
+        'direction': direction,
+        'src': f'{src_ip}:{sport}' if sport is not None else src_ip,
+        'dst': f'{dst_ip}:{dport}' if dport is not None else dst_ip,
+        'length': len(pkt),
+        'flags': flags,
+        'info': info,
+        'preview': _sanitize_preview(raw) if raw else '',
+    }
+
+
+class PacketObserver:
+    """Bounded passive observer for lab traffic traversing the Attacker during S2."""
+    def __init__(self, scapy, iface, target, peer, target_mac, own_mac):
+        self.scapy = scapy
+        self.iface = iface
+        self.target = target
+        self.peer = peer
+        self.target_mac = target_mac
+        self.own_mac = own_mac
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._sock = None
+        self._thread = None
+        self.packets = []
+        self.total = 0
+        self.forwarded_from_target = 0
+        self._emitted = 0
+        self.error = ''
+
+    def handle(self, pkt):
+        if pkt is None or not pkt.haslayer(self.scapy.IP):
+            return
+        ip = pkt[self.scapy.IP]
+        if {str(ip.src), str(ip.dst)} != {self.target, self.peer}:
+            return
+        eth_src = ''
+        if pkt.haslayer(self.scapy.Ether):
+            eth_src = str(pkt[self.scapy.Ether].src).lower()
+            if eth_src == self.own_mac:
+                return
+        with self._lock:
+            self.total += 1
+            if str(ip.src) == self.target and (not eth_src or eth_src == self.target_mac):
+                self.forwarded_from_target += 1
+            if len(self.packets) < MAX_CAPTURED_PACKETS:
+                entry = _summarize_packet(
+                    self.scapy, pkt, self.total, self.target, self.peer, self.own_mac
+                )
+                if entry is not None:
+                    self.packets.append(entry)
+
+    def _loop(self):
+        sock = self._sock
+        while not self._stop.is_set() and sock is not None:
+            try:
+                ready, _, _ = select.select([sock], [], [], 0.15)
+            except (OSError, ValueError):
+                break
+            if not ready:
+                continue
+            try:
+                pkt = sock.recv()
+            except OSError:
+                break
+            except Exception:
+                continue
+            if pkt is not None:
+                self.handle(pkt)
+
+    def start(self):
+        bpf = f'ip and host {self.target} and host {self.peer}'
+        try:
+            self._sock = self.scapy.conf.L2listen(iface=self.iface, filter=bpf)
+        except Exception:
+            try:
+                self._sock = self.scapy.conf.L2listen(iface=self.iface)
+            except Exception as exc:
+                self.error = type(exc).__name__
+                self._sock = None
+                return False
+        self._thread = threading.Thread(target=self._loop, name='s2-packet-observer', daemon=True)
+        self._thread.start()
+        return True
+
+    def drain_new(self):
+        with self._lock:
+            batch = list(self.packets[self._emitted:])
+            self._emitted = len(self.packets)
+            return batch, self.total
+
+    def snapshot(self):
+        with self._lock:
+            return list(self.packets), self.total, self.forwarded_from_target > 0
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.5)
+            self._thread = None
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+
+
 def run(config, scapy):
     duration, interval, observe = limits(config.get('parameters') or {})
     iface, local, own_mac, target, peer = interface_for(config)
@@ -167,6 +365,7 @@ def run(config, scapy):
         raise PrerequisiteError('S2 endpoints have the same MAC; check proxy ARP or hotspot isolation')
     sender = scapy.conf.L2socket(iface=iface)
     forwarding = Forwarding(iface, target, peer, target_mac, config['run_id'])
+    observer = PacketObserver(scapy, iface, target, peer, target_mac, own_mac) if observe else None
     forged = scapy.Ether(src=own_mac, dst=target_mac) / scapy.ARP(
         op=2, hwsrc=own_mac, psrc=peer, hwdst=target_mac, pdst=target)
     # Use our Ethernet source on Wi-Fi. ARP hwsrc carries the real binding to restore.
@@ -175,7 +374,9 @@ def run(config, scapy):
     measurements = dict(traffic_mode='RAW_ARP_REPLY', interface=iface, target_ip=target,
                         client_ip=peer, target_mac=target_mac, client_mac=peer_mac, attacker_mac=own_mac,
                         send_calls_succeeded=0, restore_send_calls_succeeded=0,
-                        target_cache_verified=False, forwarding_path_verified=False)
+                        target_cache_verified=False, forwarding_path_verified=False,
+                        captured_packet_total=0, captured_packets_truncated=False,
+                        captured_packets=[])
     attempted = False
     cancelled = False
     errors = []
@@ -185,6 +386,8 @@ def run(config, scapy):
         config['cleanup_pending'] = True
         forwarding.enable()
         measurements['ip_forward_before'] = forwarding.saved[SYSCTL / 'ip_forward']
+        if observer is not None:
+            observer.start()
         event(config, 'progress', stage='ARP_BASELINE', measurements=measurements.copy())
         started = time.monotonic()
         deadline = started + duration
@@ -194,7 +397,14 @@ def run(config, scapy):
             sender.send(forged)
             measurements['send_calls_succeeded'] += 1
             if observe:
-                event(config, 'progress', stage='ARP_REPLY_SENT', measurements=measurements.copy())
+                if observer is not None:
+                    batch, total = observer.drain_new()
+                    measurements['captured_packet_total'] = total
+                    if batch:
+                        event(config, 'progress', stage='ARP_PACKET_CAPTURED',
+                              packets=batch, total_captured=total)
+                event(config, 'progress', stage='ARP_REPLY_SENT',
+                      measurements={k: v for k, v in measurements.items() if k != 'captured_packets'})
             wait_stop(min(interval, max(0, deadline - time.monotonic())))
     except Cancelled:
         cancelled = True
@@ -212,6 +422,17 @@ def run(config, scapy):
                 time.sleep(0.25)
             if measurements['restore_send_calls_succeeded'] == 0:
                 errors.append('arp_restore')
+        if observer is not None:
+            observer.stop()
+            batch, total = observer.drain_new()
+            if observe and batch:
+                event(config, 'progress', stage='ARP_PACKET_CAPTURED',
+                      packets=batch, total_captured=total)
+            captured, total, forwarded_seen = observer.snapshot()
+            measurements['captured_packets'] = captured
+            measurements['captured_packet_total'] = total
+            measurements['captured_packets_truncated'] = total > MAX_CAPTURED_PACKETS
+            measurements['forwarding_path_verified'] = forwarded_seen
         errors.extend(forwarding.restore())
         try:
             sender.close()
@@ -221,7 +442,12 @@ def run(config, scapy):
     measurements['cleanup_errors'] = errors
     if failure:
         event(config, 'error', message=f'S2 {type(failure).__name__}; inspect local permissions and forwarding')
-    return result('ARP send/restore operations finished. Verify Target ARP cache and connectivity independently.',
+    summary = (
+        f"ARP send/restore operations finished · captured {measurements['captured_packet_total']} forwarded packet(s)."
+        if measurements['captured_packet_total'] > 0
+        else 'ARP send/restore operations finished. Verify Target ARP cache and connectivity independently.'
+    )
+    return result(summary,
                   measurements, outcome='INCONCLUSIVE' if cancelled or errors or failure else 'OBSERVED',
                   cleanup_pending=bool(errors))
 

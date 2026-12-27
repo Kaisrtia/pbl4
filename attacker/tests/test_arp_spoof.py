@@ -117,3 +117,63 @@ class ArpTests(unittest.TestCase):
                                   ([reply('02:00:00:00:00:10'), reply('02:00:00:00:00:11')], '')):
             with patch.object(s, 'srp', return_value=(answers, [])), self.assertRaises(common.PrerequisiteError):
                 arp.discover(s, 'eth0', '192.168.1.20', '02:00:00:00:00:20', '192.168.1.10', expected)
+
+    def test_packet_observer_filters_summarizes_and_bounds_forwarded_traffic(self):
+        s = self.scapy
+        obs = arp.PacketObserver(
+            s, 'eth0', '192.168.1.10', '192.168.1.30', '02:00:00:00:00:10', '02:00:00:00:00:20'
+        )
+        http_pkt = (
+            s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.10', dst='192.168.1.30')
+            / s.TCP(sport=18000, dport=54321, flags='PA')
+            / s.Raw(load=b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}')
+        )
+        echoed_forward = (
+            s.Ether(src='02:00:00:00:00:20', dst='02:00:00:00:00:30')
+            / s.IP(src='192.168.1.10', dst='192.168.1.30')
+            / s.TCP(sport=18000, dport=54321, flags='PA')
+            / s.Raw(load=b'HTTP/1.1 200 OK\r\n\r\n')
+        )
+        unrelated = (
+            s.Ether(src='02:00:00:00:00:99', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.99', dst='192.168.1.30')
+            / s.ICMP(type=8, id=1, seq=1)
+        )
+        icmp_pkt = (
+            s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.10', dst='192.168.1.30')
+            / s.ICMP(type=0, id=7, seq=3)
+        )
+        tls_pkt = (
+            s.Ether(src='02:00:00:00:00:30', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.30', dst='192.168.1.10')
+            / s.TCP(sport=51234, dport=443, flags='PA')
+            / s.Raw(load=bytes([0x16, 0x03, 0x01, 0x00, 0x05, 0x01, 0x00, 0x00, 0x01, 0x00]))
+        )
+
+        for pkt in (http_pkt, echoed_forward, unrelated, icmp_pkt, tls_pkt):
+            obs.handle(pkt)
+
+        batch, total = obs.drain_new()
+        self.assertEqual(total, 3)
+        self.assertEqual(len(batch), 3)
+        self.assertEqual(batch[0]['proto'], 'HTTP')
+        self.assertEqual(batch[0]['info'], 'HTTP/1.1 200 OK')
+        self.assertIn('{"ok":true}', batch[0]['preview'])
+        self.assertEqual(batch[1]['proto'], 'ICMP')
+        self.assertIn('echo-reply', batch[1]['info'])
+        self.assertEqual(batch[2]['proto'], 'TLS')
+        self.assertTrue(batch[2]['preview'].startswith('[binary '))
+
+        # Subsequent drain returns empty list
+        empty_batch, _ = obs.drain_new()
+        self.assertEqual(empty_batch, [])
+
+        # Exceeding MAX_CAPTURED_PACKETS caps stored entries while still counting total
+        for _ in range(arp.MAX_CAPTURED_PACKETS + 5):
+            obs.handle(icmp_pkt)
+        packets, total_after, verified = obs.snapshot()
+        self.assertEqual(len(packets), arp.MAX_CAPTURED_PACKETS)
+        self.assertEqual(total_after, 3 + arp.MAX_CAPTURED_PACKETS + 5)
+        self.assertTrue(verified)

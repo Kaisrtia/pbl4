@@ -209,11 +209,22 @@ function summarizeResult(run) {
 }
 
 function classifyLogLine(payload) {
-  const txt = JSON.stringify(payload || {}).toUpperCase();
-  if (txt.includes('BLOCKED') || txt.includes('DROPPED') || txt.includes('MITIGAT') || txt.includes('RATE_LIMITED') || txt.includes('IP_BANNED')) return ['is-blocked', 'BLOCKED'];
-  if (txt.includes('ERROR') || txt.includes('FAILED') || txt.includes('TIMEOUT')) return ['is-error', 'ERROR'];
-  if (txt.includes('EXPLOIT') || txt.includes('COMPROMIS') || txt.includes('CONNECTED') || txt.includes('FILE_EXTRACTED') || txt.includes('ARP_REPLY')) return ['is-exploited', 'ACTIVE'];
-  if (txt.includes('COMPLETED') || txt.includes('DONE') || txt.includes('CLEAN')) return ['is-ok', 'OK'];
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const normalize = value => typeof value === 'string' ? value.toUpperCase() : '';
+  const state = normalize(data.state);
+  const type = normalize(data.type);
+  const outcome = normalize(data.outcome || data.result?.outcome);
+
+  // Use event fields, so counters such as blocked=0 and errors=0 do not set the label.
+  if (state === 'FAILED' || type === 'ERROR' || data.error || ['ERROR', 'FAILED', 'TIMEOUT'].includes(outcome)) return ['is-error', 'ERROR'];
+  // A lifecycle event describes completion separately from the result event's outcome.
+  if (state === 'COMPLETED') return ['is-ok', 'COMPLETED'];
+  if (state === 'STOPPED' || state === 'STOPPING') return ['is-sent', state];
+  if (['BLOCKED', 'DROPPED', 'RATE_LIMITED', 'IP_BANNED'].includes(outcome)) return ['is-blocked', 'BLOCKED'];
+  if (outcome === 'OBSERVED' || outcome === 'INCONCLUSIVE') return ['is-sent', outcome];
+  if (outcome === 'ALLOWED') return ['is-ok', 'ALLOWED'];
+  const stage = normalize(data.stage).replace(/^\d+_/, '');
+  if (['SSH_CONNECTED', 'FILE_EXTRACTED', 'ARP_REPLY', 'ARP_PACKET'].includes(stage)) return ['is-exploited', 'ACTIVE'];
   return ['is-sent', 'SENT'];
 }
 
@@ -251,28 +262,282 @@ function renderEvents(events) {
   }
 }
 
-let lastRenderedFileKey = '';
+let lastRenderedLootKey = '';
+let selectedPacketRunId = null;
+let selectedPacketSeq = null;
 
-function renderCapturedFile(run) {
-  const container = $('captured-file');
-  const badge = $('captured-file-badge');
+function collectS2Packets(run, events) {
+  const bySeq = new Map();
+  const measurements = run?.result?.measurements || {};
+  let total = Number(measurements.captured_packet_total || 0);
+  let truncated = Boolean(measurements.captured_packets_truncated);
+  let baseline = measurements;
+
+  if (Array.isArray(events)) {
+    for (const ev of events) {
+      const p = ev?.payload;
+      if (!p || typeof p !== 'object') continue;
+      if (p.stage === 'ARP_BASELINE' && p.measurements && typeof p.measurements === 'object') {
+        baseline = { ...p.measurements, ...measurements };
+      }
+      if (p.stage === 'ARP_PACKET_CAPTURED' && Array.isArray(p.packets)) {
+        if (typeof p.total_captured === 'number' && p.total_captured > total) {
+          total = p.total_captured;
+        }
+        for (const pkt of p.packets) {
+          if (pkt && typeof pkt === 'object' && pkt.seq != null) {
+            bySeq.set(pkt.seq, pkt);
+          }
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(measurements.captured_packets)) {
+    for (const pkt of measurements.captured_packets) {
+      if (pkt && typeof pkt === 'object' && pkt.seq != null) {
+        bySeq.set(pkt.seq, pkt);
+      }
+    }
+  }
+
+  const packets = [...bySeq.values()].sort((a, b) => Number(a.seq) - Number(b.seq));
+  if (packets.length > total) total = packets.length;
+  if (total > packets.length) truncated = true;
+  return { packets, total, truncated, meta: baseline };
+}
+
+function renderS2PacketLoot(container, run, s2Data) {
+  const { packets, total, truncated, meta } = s2Data;
+  if (selectedPacketRunId !== run.run_id) {
+    selectedPacketRunId = run.run_id;
+    selectedPacketSeq = packets.find(p => p.preview)?.seq ?? packets[0]?.seq ?? null;
+  } else if (selectedPacketSeq == null && packets.length > 0) {
+    selectedPacketSeq = packets.find(p => p.preview)?.seq ?? packets[0]?.seq ?? null;
+  }
+
+  const card = document.createElement('div');
+  card.className = 'cf-card';
+
+  const head = document.createElement('div');
+  head.className = 'cf-head';
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'cf-title-row';
+
+  const tag = document.createElement('span');
+  tag.className = 'cf-pill is-arp';
+  tag.textContent = 'ARP SNIFFED';
+
+  const nameEl = document.createElement('span');
+  nameEl.className = 'cf-filename';
+  nameEl.textContent = truncated
+    ? `${total} gói tin đi qua Attacker (hiển thị ${packets.length} gói đầu)`
+    : `${total} gói tin đi qua Attacker`;
+
+  titleWrap.append(tag, nameEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'cf-actions';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'btn btn-xs';
+  copyBtn.textContent = 'Copy JSON';
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(packets, null, 2));
+      copyBtn.textContent = 'Copied';
+      setTimeout(() => { copyBtn.textContent = 'Copy JSON'; }, 1200);
+    } catch {
+      notice('Không thể copy vào clipboard.');
+    }
+  };
+
+  const dlBtn = document.createElement('button');
+  dlBtn.type = 'button';
+  dlBtn.className = 'btn btn-xs btn-amber';
+  dlBtn.textContent = 'Download';
+  dlBtn.onclick = () => {
+    const blob = new Blob([JSON.stringify({
+      run_id: run.run_id,
+      scenario: run.scenario,
+      interface: meta.interface || null,
+      target_ip: meta.target_ip || null,
+      client_ip: meta.client_ip || null,
+      total_captured: total,
+      packets,
+    }, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `s2-packets-${run.run_id.slice(0, 8)}.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  actions.append(copyBtn, dlBtn);
+  head.append(titleWrap, actions);
+
+  const metaGrid = document.createElement('div');
+  metaGrid.className = 'cf-meta-grid';
+  const pairText = meta.target_ip && meta.client_ip ? `${meta.target_ip} ↔ ${meta.client_ip}` : '—';
+  const fwdStatus = meta.forwarding_path_verified
+    ? 'VERIFIED · Đã thấy gói tin đi qua Attacker'
+    : (run.state === 'RUNNING' ? 'OBSERVING · Đang lắng nghe...' : 'OBSERVED');
+  const rows = [
+    ['INTERFACE', String(meta.interface || '—')],
+    ['ENDPOINTS', pairText],
+    ['FORWARDING', fwdStatus],
+  ];
+  for (const [label, value] of rows) {
+    const row = document.createElement('div');
+    row.className = 'cf-meta-row';
+    const k = document.createElement('span');
+    k.className = 'cf-meta-key';
+    k.textContent = label;
+    const v = document.createElement('span');
+    v.className = 'cf-meta-val';
+    v.textContent = value;
+    row.append(k, v);
+    metaGrid.append(row);
+  }
+
+  const tableWrap = document.createElement('div');
+  tableWrap.className = 'pkt-table-wrap';
+
+  const table = document.createElement('table');
+  table.className = 'pkt-table';
+  table.innerHTML = '<thead><tr><th style="width:36px">#</th><th style="width:66px">TIME</th><th style="width:52px">PROTO</th><th style="width:210px">SRC → DST</th><th style="width:50px">LEN</th><th>INFO</th></tr></thead>';
+  const tbody = document.createElement('tbody');
+
+  const inspector = document.createElement('div');
+  inspector.className = 'pkt-inspector';
+
+  const renderInspector = (pkt) => {
+    inspector.replaceChildren();
+    if (!pkt) return;
+    const hdr = document.createElement('div');
+    hdr.className = 'pkt-inspector-head';
+    hdr.textContent = `#${pkt.seq} · ${pkt.proto} · ${pkt.src} → ${pkt.dst} (${pkt.length}B${pkt.flags ? ` · flags=${pkt.flags}` : ''})`;
+    const body = document.createElement('pre');
+    body.className = 'pkt-preview';
+    body.textContent = pkt.preview
+      ? pkt.preview
+      : (pkt.info || 'Gói tin không có raw payload (chỉ gồm header TCP/ICMP).');
+    inspector.append(hdr, body);
+  };
+
+  for (const pkt of packets) {
+    const tr = document.createElement('tr');
+    if (pkt.seq === selectedPacketSeq) tr.classList.add('is-selected');
+
+    const protoKey = String(pkt.proto || 'IP').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const tdSeq = document.createElement('td');
+    tdSeq.textContent = String(pkt.seq);
+
+    const tdTime = document.createElement('td');
+    tdTime.textContent = formatTime(pkt.ts);
+
+    const tdProto = document.createElement('td');
+    const pill = document.createElement('span');
+    pill.className = `pkt-proto is-${protoKey}`;
+    pill.textContent = String(pkt.proto || 'IP');
+    tdProto.append(pill);
+
+    const tdEndpoints = document.createElement('td');
+    tdEndpoints.textContent = `${pkt.src} → ${pkt.dst}`;
+    tdEndpoints.title = tdEndpoints.textContent;
+
+    const tdLen = document.createElement('td');
+    tdLen.textContent = `${pkt.length}B`;
+
+    const tdInfo = document.createElement('td');
+    tdInfo.className = 'pkt-info-cell';
+    const infoSpan = document.createElement('span');
+    infoSpan.textContent = String(pkt.info || '');
+    infoSpan.title = String(pkt.info || '');
+    tdInfo.append(infoSpan);
+    if (pkt.preview) {
+      const dataChip = document.createElement('span');
+      dataChip.className = 'pkt-data-chip';
+      dataChip.textContent = 'DATA';
+      tdInfo.append(dataChip);
+    }
+
+    tr.append(tdSeq, tdTime, tdProto, tdEndpoints, tdLen, tdInfo);
+    tr.onclick = () => {
+      selectedPacketSeq = pkt.seq;
+      tbody.querySelectorAll('tr').forEach(r => r.classList.remove('is-selected'));
+      tr.classList.add('is-selected');
+      renderInspector(pkt);
+    };
+    tbody.append(tr);
+  }
+
+  table.append(tbody);
+  tableWrap.append(table);
+
+  const activePkt = packets.find(p => p.seq === selectedPacketSeq) || packets[0];
+  renderInspector(activePkt);
+
+  card.append(head, metaGrid, tableWrap, inspector);
+  container.append(card);
+}
+
+function renderLoot(run, events = []) {
+  const container = $('loot-pane');
+  const badge = $('loot-badge');
   if (!container) return;
 
   const file = run?.result?.measurements?.captured_file;
   const hasFile = Boolean(file && typeof file === 'object' && typeof file.filename === 'string');
-  if (badge) badge.hidden = !hasFile;
+  const isS2 = run?.scenario === 'S2';
+  const s2Data = isS2 ? collectS2Packets(run, events) : { packets: [], total: 0, truncated: false, meta: {} };
+  const hasPackets = s2Data.packets.length > 0;
 
-  const renderKey = hasFile ? `${run.run_id}:${file.filename}:${file.sha256 || ''}` : `empty:${run?.run_id || ''}:${run?.state || ''}`;
-  if (renderKey === lastRenderedFileKey) return;
-  lastRenderedFileKey = renderKey;
+  if (badge) {
+    if (hasFile) {
+      badge.textContent = '1';
+      badge.hidden = false;
+    } else if (hasPackets) {
+      badge.textContent = s2Data.truncated ? `${s2Data.packets.length}+` : String(s2Data.total);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  const lastPktSeq = hasPackets ? s2Data.packets[s2Data.packets.length - 1].seq : 0;
+  const renderKey = hasFile
+    ? `file:${run.run_id}:${file.filename}:${file.sha256 || ''}`
+    : hasPackets
+      ? `pkts:${run.run_id}:${run.state}:${s2Data.total}:${s2Data.packets.length}:${lastPktSeq}:${Boolean(s2Data.meta?.forwarding_path_verified)}`
+      : `empty:${run?.run_id || ''}:${run?.scenario || ''}:${run?.state || ''}`;
+  if (renderKey === lastRenderedLootKey) return;
+  lastRenderedLootKey = renderKey;
 
   container.replaceChildren();
+
+  if (hasPackets) {
+    renderS2PacketLoot(container, run, s2Data);
+    return;
+  }
+
   if (!hasFile) {
     const empty = document.createElement('div');
     empty.className = 'cf-empty';
-    empty.textContent = run
-      ? `Lần chạy ${run.scenario} (${run.state}) chưa có file trích xuất.`
-      : 'Chưa có file nào được trích xuất cho lần chạy này. Chọn kịch bản S1 và bấm LAUNCH để lấy file từ target-app.';
+    if (!run) {
+      empty.textContent = 'Chưa có dữ liệu thu được. Chạy S1 để trích xuất file qua SFTP hoặc chạy S2 (ARP Spoof) để xem các gói tin đi qua Attacker.';
+    } else if (isS2 && ['STARTING', 'RUNNING'].includes(run.state)) {
+      empty.textContent = 'Đang lắng nghe gói tin đi qua Attacker (giữa Target và Client)… Hãy tạo traffic (HTTP/ping) giữa Target và Client để xem gói tin tại đây.';
+    } else if (isS2) {
+      empty.textContent = `Lần chạy S2 (${run.state}) chưa bắt được gói tin nào giữa Target và Client (có thể Khiên L1 Static ARP đang chặn hoặc chưa có lưu lượng trong thời gian chạy).`;
+    } else {
+      empty.textContent = `Lần chạy ${run.scenario} (${run.state}) chưa có dữ liệu trích xuất (Loot chỉ áp dụng cho file S1 và gói tin S2).`;
+    }
     container.append(empty);
     return;
   }
@@ -470,14 +735,16 @@ async function refresh() {
       ended_at: run.ended_at,
       result: run.result || null,
     }, null, 2);
-    renderCapturedFile(run);
-    if (justFinishedRequested && run.result?.measurements?.captured_file) {
-      switchTab('data-console-tab', 'data-console-pane', 'file');
-    }
     const events = await api('events?run_id=' + encodeURIComponent(run.run_id));
     renderEvents(events);
+    renderLoot(run, events);
+    const hasS1Loot = Boolean(run.result?.measurements?.captured_file);
+    const hasS2Loot = run.scenario === 'S2' && Number(run.result?.measurements?.captured_packet_total || 0) > 0;
+    if (justFinishedRequested && (hasS1Loot || hasS2Loot)) {
+      switchTab('data-console-tab', 'data-console-pane', 'loot');
+    }
   } else {
-    renderCapturedFile(null);
+    renderLoot(null, []);
   }
   buttons();
 }
