@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import http.client
 import json
+import os
 import signal
 import socket
 import struct
@@ -12,32 +13,36 @@ import time
 import uuid
 
 from lan_agent import MONITOR_ERRORS
-from lan_scope import arguments, from_args
+from lan_scope import arguments, from_args, private_ip
 
 # Ethernet + IPv4 + TCP through flags only. Never request the application bytes.
 SNAPLEN = 48
 
 
-def capture_filter(scope, http_port=18000):
-    return (f"(arp and arp src host {scope.peer} and arp dst host {scope.target}) or "
+def capture_filter(scope, http_port=18000, arp_client_ip=None):
+    arp_client_ip = private_ip(arp_client_ip or scope.monitor)
+    return (f"(arp and (arp src host {scope.peer} or arp src host {arp_client_ip}) "
+            f"and arp dst host {scope.target}) or "
             f"(ip and src host {scope.peer} and dst host {scope.target} and "
             f"(tcp dst port 22 or tcp dst port {int(http_port)}) and (ip[0] & 15 = 5) and "
             "(ip[6:2] & 0x3fff = 0) and (tcp[13] & 7 != 0 or ip[2:2] > 20 + ((tcp[12] & 240) >> 2)))")
 
 
-def event(scope, iface, header, frame, http_port=18000):
+def event(scope, iface, header, frame, http_port=18000, arp_client_ip=None):
     http_port = int(http_port)
     if len(frame) < 42:
         return None
     fields = {}
+    source_ip = scope.peer
     if frame[12:14] == b'\x08\x06':
+        source_ip = socket.inet_ntoa(frame[28:32])
         if (frame[14:20] != b'\x00\x01\x08\x00\x06\x04' or frame[20:22] not in (b'\0\1', b'\0\2')
-                or socket.inet_ntoa(frame[28:32]) != scope.peer or socket.inet_ntoa(frame[38:42]) != scope.target):
+                or source_ip not in (scope.peer, arp_client_ip or scope.monitor) or socket.inet_ntoa(frame[38:42]) != scope.target):
             return None
         protocol, layer = "ARP", 2
         fields.update(arp_opcode="REQUEST" if frame[21] == 1 else "REPLY",
                       src_mac=frame[22:28].hex(":"), dst_mac=frame[:6].hex(":"))
-        display = (f"arp.src.proto_ipv4 == {scope.peer} && arp.dst.proto_ipv4 == {scope.target}"
+        display = (f"arp.src.proto_ipv4 == {source_ip} && arp.dst.proto_ipv4 == {scope.target}"
                    f" && arp.opcode == {frame[21]}")
     elif (len(frame) >= SNAPLEN and frame[12:15] == b'\x08\x00\x45' and frame[23] == 6
           and socket.inet_ntoa(frame[26:30]) == scope.peer and socket.inet_ntoa(frame[30:34]) == scope.target):
@@ -64,7 +69,7 @@ def event(scope, iface, header, frame, http_port=18000):
     return dict(schema_version="2.0", packet_id=str(uuid.uuid4()),
                 timestamp=datetime.fromtimestamp(seconds + micros / 1e6, timezone.utc).isoformat(),
                 capture_node="target-server", iface=iface, osi_layer=layer, protocol=protocol,
-                src_ip=scope.peer, dst_ip=scope.target, length_bytes=header.getlen(),
+                src_ip=source_ip, dst_ip=scope.target, length_bytes=header.getlen(),
                 verdict="OBSERVED", wireshark_filter=display, **fields)
 
 
@@ -83,7 +88,7 @@ def publish(scope, packets):
         connection.close()
 
 
-def run(scope, stop, http_port=18000, skip_monitor_check=False):
+def run(scope, stop, http_port=18000, skip_monitor_check=False, arp_client_ip=None):
     import pcapy
     iface = scope.interface()
     if not skip_monitor_check:
@@ -92,7 +97,7 @@ def run(scope, stop, http_port=18000, skip_monitor_check=False):
     try:
         if reader.datalink() != pcapy.DLT_EN10MB:
             raise ValueError("Cần interface Ethernet, không hỗ trợ raw Wi-Fi/VLAN")
-        reader.setfilter(capture_filter(scope, http_port=http_port))
+        reader.setfilter(capture_filter(scope, http_port=http_port, arp_client_ip=arp_client_ip))
         reader.setnonblock(1)
         print(f"{iface} · {scope.peer} → {scope.target} (port {http_port}) · chỉ metadata", flush=True)
         sent = lost = 0
@@ -109,7 +114,7 @@ def run(scope, stop, http_port=18000, skip_monitor_check=False):
                 header, frame = reader.next()
                 if header is None:
                     break
-                packet = event(scope, iface, header, frame, http_port=http_port)
+                packet = event(scope, iface, header, frame, http_port=http_port, arp_client_ip=arp_client_ip)
                 if packet:
                     batch.append(packet)
             if batch:
@@ -129,6 +134,8 @@ if __name__ == "__main__":
     parser = arguments(__doc__)
     parser.add_argument("--http-port", type=int, default=18000, help="Cổng HTTP dịch vụ Target cần bắt gói (mặc định 18000)")
     parser.add_argument("--skip-monitor-check", action="store_true", help="Bỏ qua kiểm tra lan-3-machines (dùng cho Docker bridge)")
+    parser.add_argument("--arp-client-ip", type=private_ip, default=os.getenv('CLIENT_IP'),
+                        help="IP Client bị giả mạo; mặc định God-View trong LAN, CLIENT_IP trong Docker")
     args = parser.parse_args()
     if not 1 <= args.http_port <= 65535:
         sys.exit("Cổng --http-port không hợp lệ")
@@ -140,6 +147,7 @@ if __name__ == "__main__":
     except ImportError:
         sys.exit("Thiếu pcapy-ng, xem integration/requirements-packets.txt")
     try:
-        run(from_args(args), stop, http_port=args.http_port, skip_monitor_check=args.skip_monitor_check)
+        run(from_args(args), stop, http_port=args.http_port, skip_monitor_check=args.skip_monitor_check,
+            arp_client_ip=args.arp_client_ip)
     except MONITOR_ERRORS + (pcapy.PcapError, subprocess.SubprocessError) as error:
         sys.exit(f"Không thể giám sát Target: {error}")

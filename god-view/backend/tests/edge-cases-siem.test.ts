@@ -559,7 +559,7 @@ describe('E2E Edge Cases Suite (All 14 Cases on Live God-View Hub)', () => {
     assert.ok(data.packet_stats.dropped_count > 0);
   });
 
-  test('EC-S5-01, EC-S5-02 & EC-S5-03 E2E: Real ARP Reply MAC mismatch triggers MITM, S5 cleanup restores clean ARP, and L1 Static ARP blocks late spoofed telemetry', { timeout: 15000 }, async () => {
+  test('Real S5 needs host evidence for ARP recovery, while L1 blocks late spoofed telemetry', { timeout: 15000 }, async () => {
     // EC-S5-01: Gói ARP REPLY thật mang src_ip = Target IP nhưng src_mac = MAC giả (không có metadata.spoofed, src_ip != attacker)
     const arpRes = await fetch(`${base}/api/telemetry/packets`, {
       method: 'POST',
@@ -590,7 +590,7 @@ describe('E2E Edge Cases Suite (All 14 Cases on Live God-View Hub)', () => {
     assert.equal(targetRow?.spoofed, true);
     assert.equal(targetRow?.mac, 'aa:bb:cc:dd:ee:99');
 
-    // EC-S5-02: Gửi sự kiện S5 kết thúc với cleanup_pending: false -> tự gỡ MITM & khôi phục bảng ARP sạch
+    // A real worker finishing its cleanup does not prove the remote cache was repaired.
     const stopRes = await fetch(`${base}/api/events/attack`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -612,8 +612,8 @@ describe('E2E Edge Cases Suite (All 14 Cases on Live God-View Hub)', () => {
     const netAfterStop = (await (await fetch(`${base}/api/telemetry/network`)).json()) as {
       network_state: { mitm_active: boolean; arp_table: Array<{ ip: string; spoofed: boolean }> };
     };
-    assert.equal(netAfterStop.network_state.mitm_active, false);
-    assert.ok(netAfterStop.network_state.arp_table.every((e) => e.spoofed === false));
+    assert.equal(netAfterStop.network_state.mitm_active, true);
+    assert.ok(netAfterStop.network_state.arp_table.some((e) => e.spoofed === true));
 
     // EC-S5-03: Bật Khiên L1 (Static ARP) rồi bắn gói ARP giả + host telemetry spoofed đến trễ
     await fetch(`${base}/api/defense/toggle`, {

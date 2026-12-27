@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lan_defense import Firewall
-from lan_packets import event, publish, SNAPLEN
+from lan_packets import capture_filter, event, publish, SNAPLEN
 from lan_scope import Scope
 from lan_status import os_checks
 from reset_network_os import reset_lan
@@ -53,6 +53,29 @@ class Packets(unittest.TestCase):
         self.assertEqual(event(LAB, "eth0", HEADER, packet)["arp_opcode"], "REPLY")
         packet[38:42] = socket.inet_aton(LAB.monitor)
         self.assertIsNone(event(LAB, "eth0", HEADER, packet))
+
+    def test_monitor_arp_preserves_claimed_ip_and_sender_mac(self):
+        packet = bytearray(42)
+        packet[12:22] = bytes.fromhex("0806 0001 0800 0604 0002")
+        packet[22:28] = bytes.fromhex("020000000020")
+        packet[28:32] = socket.inet_aton(LAB.monitor)
+        packet[38:42] = socket.inet_aton(LAB.target)
+        row = event(LAB, "eth0", HEADER, packet)
+        self.assertEqual(row["src_ip"], LAB.monitor)
+        self.assertEqual(row["src_mac"], "02:00:00:00:00:20")
+        self.assertIn(f"arp.src.proto_ipv4 == {LAB.monitor}", row["wireshark_filter"])
+        self.assertIn(f"arp src host {LAB.monitor}", capture_filter(LAB))
+        packet[28:32] = socket.inet_aton("192.168.9.1")
+        self.assertIsNone(event(LAB, "eth0", HEADER, packet))
+
+    def test_docker_client_can_differ_from_monitor(self):
+        packet = bytearray(42)
+        packet[12:22] = bytes.fromhex("0806 0001 0800 0604 0002")
+        packet[28:32] = socket.inet_aton('192.168.9.40')
+        packet[38:42] = socket.inet_aton(LAB.target)
+        self.assertIsNone(event(LAB, 'eth0', HEADER, packet))
+        self.assertEqual(event(LAB, 'eth0', HEADER, packet, arp_client_ip='192.168.9.40')['src_ip'], '192.168.9.40')
+        self.assertIn('arp src host 192.168.9.40', capture_filter(LAB, arp_client_ip='192.168.9.40'))
 
     @patch("lan_packets.http.client.HTTPConnection")
     def test_server_accepting_only_part_is_not_success(self, connection):
@@ -168,10 +191,22 @@ class Defense(unittest.TestCase):
         with patch.object(self.fw, "neighbor", return_value={"lladdr": self.fw.mac, "state": ["PERMANENT"]}):
             self.fw.binding(True)
             self.assertFalse(self.fw.pinned)
+        self.fw.mac_verified = False
         with patch.object(self.fw, "neighbor", return_value={"lladdr": "00:00:00:00:00:01"}):
             with self.assertRaises(RuntimeError):
                 self.fw.binding(True)
         command.assert_not_called()
+
+    @patch('lan_defense.command')
+    def test_l1_can_repair_dynamic_poison_using_previously_verified_baseline(self, command):
+        self.fw.mac_verified = True
+        with patch.object(self.fw, 'neighbor', side_effect=[
+                {'lladdr': '02:00:00:00:00:20', 'state': ['REACHABLE']},
+                {'lladdr': self.fw.mac, 'state': ['PERMANENT']} ]):
+            self.fw.binding(True)
+        self.assertTrue(self.fw.pinned)
+        self.assertIn(self.fw.mac, command.call_args.args)
+        self.assertIn('permanent', command.call_args.args)
 
     def test_reset_checks_every_resource_on_partial_failure(self):
         with patch.object(self.fw, "change", side_effect=[subprocess.TimeoutExpired("test", 1), False]) as change:

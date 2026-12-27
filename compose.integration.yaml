@@ -65,9 +65,14 @@ services:
       HACKER_IP: ${LAB_ATTACKER_IP:-172.30.44.66}
       SERVER_IP: ${LAB_TARGET_IP:-172.30.44.20}
       SERVER_PORT: 8000
+      S5_CLIENT_IP: ${LAB_CLIENT_IP:-172.30.44.10}
       GODVIEW_TELEMETRY_URL: http://godview:4000/api/events/attack
     cap_drop: [ALL]
-    cap_add: [NET_RAW]
+    cap_add: [NET_RAW, NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.send_redirects: "0"
+      net.ipv4.conf.default.send_redirects: "0"
     security_opt: [no-new-privileges:true]
     volumes: ["credentials:/run/lab-secrets:ro", "attacker-data:/app/.data"]
     ports: ["${LAB_BIND_IP:-127.0.0.1}:${LAB_ATTACKER_PORT:-19090}:9000"]

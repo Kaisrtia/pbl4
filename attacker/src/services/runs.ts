@@ -336,7 +336,8 @@ export class Runs {
     const target = { ip: this.config.targetIp, ssh_port: this.config.sshPort, http_port: this.config.httpPort };
     child.stdin!.end(JSON.stringify(run.execution_mode === 'simulated'
       ? request
-      : { ...request, target, ssh: this.config.ssh }));
+      : { ...request, target, ssh: this.config.ssh,
+          ...(scenario === 'S5' ? { arp: this.config.arp, attacker_ip: this.config.attackerIp } : {}) }));
     return { run, closed };
   }
 
