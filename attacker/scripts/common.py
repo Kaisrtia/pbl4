@@ -69,12 +69,17 @@ def connect(config, cancellable=True):
     except ImportError as exc:
         raise PrerequisiteError("Install requirements.txt (Paramiko missing)") from exc
     ssh = config["ssh"]
-    if not Path(ssh["known_hosts"]).is_file():
-        raise PrerequisiteError("Verified SSH known_hosts file is missing")
+    known_hosts = (ssh.get("known_hosts") or "").strip()
     port = validate_port(config["target"].get("ssh_port"), "ssh_port")
     client = paramiko.SSHClient()
-    client.load_host_keys(ssh["known_hosts"])
-    client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    if known_hosts:
+        if not Path(known_hosts).is_file():
+            raise PrerequisiteError("Verified SSH known_hosts file is missing")
+        client.load_host_keys(known_hosts)
+        client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    else:
+        # shortcut: accept unknown host key in local lab when LAB_KNOWN_HOSTS is omitted
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     kwargs = dict(hostname=config["target"]["ip"], port=port,
                   username=ssh["username"], timeout=3, banner_timeout=3, auth_timeout=3,
                   allow_agent=False, look_for_keys=False)

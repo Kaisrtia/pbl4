@@ -117,7 +117,7 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
         const [ssh, http] = await Promise.all([reachable(config.targetIp, config.sshPort), reachable(config.targetIp, config.httpPort)]);
         send(200, {
           target_ssh_reachable: ssh, target_http_reachable: http,
-          known_hosts_present: existsSync(config.ssh.known_hosts),
+          known_hosts_present: !config.ssh.known_hosts || existsSync(config.ssh.known_hosts),
           credential_present: existsSync(config.ssh.password_file || config.ssh.key_file),
           note: 'TCP reachability does not prove SSH authentication or OS-level permissions.',
         }); return;

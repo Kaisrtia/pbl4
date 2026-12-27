@@ -210,6 +210,22 @@ class Workers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 common.validate_port(bad_port, "http_port")
 
+    def test_connect_uses_auto_add_policy_when_known_hosts_omitted(self):
+        fake_paramiko = MagicMock()
+        fake_client = MagicMock()
+        fake_paramiko.SSHClient.return_value = fake_client
+        key_path = Path(__file__).resolve()
+        cfg = {
+            "target": {"ip": "127.0.0.1", "ssh_port": 22},
+            "ssh": {"username": "lab", "known_hosts": "", "key_file": str(key_path)},
+        }
+        with patch.dict(sys.modules, {"paramiko": fake_paramiko}):
+            out = common.connect(cfg, cancellable=False)
+        self.assertIs(out, fake_client)
+        fake_client.load_host_keys.assert_not_called()
+        fake_client.set_missing_host_key_policy.assert_called_once_with(fake_paramiko.AutoAddPolicy.return_value)
+        fake_client.connect.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

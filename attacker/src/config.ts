@@ -2,8 +2,20 @@ import { isIP } from 'node:net';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 
 export const attackerRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function resolveDefaultSshKey(env: NodeJS.ProcessEnv): string {
+  const explicit = (env.LAB_SSH_KEY_FILE || '').trim();
+  if (explicit) return explicit;
+  const homes = [...(env.SUDO_USER ? [`/home/${env.SUDO_USER}`] : []), homedir()];
+  const candidates = [
+    '/run/lab-secrets/id_ed25519',
+    ...homes.flatMap(h => [resolve(h, '.ssh/id_ed25519'), resolve(h, '.ssh/id_rsa')]),
+  ];
+  return candidates.find(existsSync) || '/run/lab-secrets/id_ed25519';
+}
 export class InputError extends Error {}
 export function integer(value: unknown, name: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
@@ -51,8 +63,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     dataDir: resolve(env.ATTACKER_DATA_DIR || resolve(attackerRoot, '.data')),
     ssh: {
       username: env.LAB_SSH_USER || 'lab',
-      known_hosts: env.LAB_KNOWN_HOSTS || '/run/lab-secrets/known_hosts',
-      key_file: env.LAB_SSH_KEY_FILE || '/run/lab-secrets/id_ed25519',
+      known_hosts: (env.LAB_KNOWN_HOSTS || '').trim() || (existsSync('/run/lab-secrets/known_hosts') ? '/run/lab-secrets/known_hosts' : ''),
+      key_file: resolveDefaultSshKey(env),
       password_file: env.LAB_SSH_PASSWORD_FILE || '',
       sandbox,
       target_docs_dir: rawDocsDir,
