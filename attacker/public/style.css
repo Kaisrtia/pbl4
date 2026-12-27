@@ -584,6 +584,11 @@ body.is-resizing-split {
   border-bottom-color: var(--amber);
 }
 
+.pane-tab[hidden],
+.tab-count-badge[hidden] {
+  display: none;
+}
+
 .pane-meta {
   display: flex;
   align-items: center;
@@ -1333,7 +1338,7 @@ body.is-resizing-col {
   border: 1px solid var(--border);
   border-radius: 4px;
   background: #0d0f14;
-  max-height: 190px;
+  max-height: 240px;
   overflow: auto;
 }
 

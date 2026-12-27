@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 let selected = null, currentScenarioId = 'S1', definitions = [], connected = false, busy = false, active = null, requested = null;
 let logAutoScroll = true;
+let lootContextMode = 'run';
 
 const UI_ICON_PATHS = {
   'wifi': '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
@@ -110,14 +111,26 @@ function syncSidebarScenario(scenarioId) {
   });
 }
 
+function updateLootTabVisibility(scenarioId) {
+  const hide = scenarioId === 'S3';
+  const lootBtn = document.querySelector('[data-console-tab="loot"]');
+  const lootPane = $('loot-pane');
+  if (lootBtn) lootBtn.hidden = hide;
+  if (hide && (lootBtn?.classList.contains('is-active') || lootPane?.classList.contains('is-active'))) {
+    switchTab('data-console-tab', 'data-console-pane', 'events');
+  }
+}
+
 function selectScenario(scenarioId) {
   const activeDefs = definitions.length ? definitions : DEFAULT_SCENARIOS;
   const definition = activeDefs.find(s => s.id === scenarioId) || activeDefs[0];
   if (!definition) return;
   currentScenarioId = definition.id;
+  lootContextMode = definition.id === 'S3' ? 'scenario' : 'run';
   if ($('active-scenario-code')) $('active-scenario-code').textContent = definition.id;
   if ($('active-scenario-name')) $('active-scenario-name').textContent = definition.name;
   if ($('active-scenario-layer')) $('active-scenario-layer').textContent = definition.layer || '';
+  updateLootTabVisibility(definition.id);
   renderParameters();
 }
 
@@ -269,9 +282,10 @@ let selectedPacketSeq = null;
 function collectS2Packets(run, events) {
   const bySeq = new Map();
   const measurements = run?.result?.measurements || {};
-  let total = Number(measurements.captured_packet_total || 0);
-  let truncated = Boolean(measurements.captured_packets_truncated);
   let baseline = measurements;
+
+  const acceptHttp = (pkt) =>
+    Boolean(pkt && typeof pkt === 'object' && pkt.seq != null && String(pkt.proto || '').toUpperCase() === 'HTTP');
 
   if (Array.isArray(events)) {
     for (const ev of events) {
@@ -281,11 +295,8 @@ function collectS2Packets(run, events) {
         baseline = { ...p.measurements, ...measurements };
       }
       if (p.stage === 'ARP_PACKET_CAPTURED' && Array.isArray(p.packets)) {
-        if (typeof p.total_captured === 'number' && p.total_captured > total) {
-          total = p.total_captured;
-        }
         for (const pkt of p.packets) {
-          if (pkt && typeof pkt === 'object' && pkt.seq != null) {
+          if (acceptHttp(pkt)) {
             bySeq.set(pkt.seq, pkt);
           }
         }
@@ -295,16 +306,14 @@ function collectS2Packets(run, events) {
 
   if (Array.isArray(measurements.captured_packets)) {
     for (const pkt of measurements.captured_packets) {
-      if (pkt && typeof pkt === 'object' && pkt.seq != null) {
+      if (acceptHttp(pkt)) {
         bySeq.set(pkt.seq, pkt);
       }
     }
   }
 
   const packets = [...bySeq.values()].sort((a, b) => Number(a.seq) - Number(b.seq));
-  if (packets.length > total) total = packets.length;
-  if (total > packets.length) truncated = true;
-  return { packets, total, truncated, meta: baseline };
+  return { packets, total: packets.length, truncated: false, meta: baseline };
 }
 
 function renderS2PacketLoot(container, run, s2Data) {
@@ -327,13 +336,11 @@ function renderS2PacketLoot(container, run, s2Data) {
 
   const tag = document.createElement('span');
   tag.className = 'cf-pill is-arp';
-  tag.textContent = 'ARP SNIFFED';
+  tag.textContent = 'ARP · HTTP';
 
   const nameEl = document.createElement('span');
   nameEl.className = 'cf-filename';
-  nameEl.textContent = truncated
-    ? `${total} gói tin đi qua Attacker (hiển thị ${packets.length} gói đầu)`
-    : `${total} gói tin đi qua Attacker`;
+  nameEl.textContent = `${total} gói HTTP đọc được qua Attacker`;
 
   titleWrap.append(tag, nameEl);
 
@@ -510,11 +517,12 @@ function renderLoot(run, events = []) {
     }
   }
 
-  const lastPktSeq = hasPackets ? s2Data.packets[s2Data.packets.length - 1].seq : 0;
+  const lastPkt = hasPackets ? s2Data.packets[s2Data.packets.length - 1] : null;
+  const previewLenSum = hasPackets ? s2Data.packets.reduce((sum, p) => sum + String(p.preview || '').length, 0) : 0;
   const renderKey = hasFile
     ? `file:${run.run_id}:${file.filename}:${file.sha256 || ''}`
     : hasPackets
-      ? `pkts:${run.run_id}:${run.state}:${s2Data.total}:${s2Data.packets.length}:${lastPktSeq}:${Boolean(s2Data.meta?.forwarding_path_verified)}`
+      ? `pkts:${run.run_id}:${run.state}:${s2Data.total}:${lastPkt?.seq || 0}:${previewLenSum}:${Boolean(s2Data.meta?.forwarding_path_verified)}`
       : `empty:${run?.run_id || ''}:${run?.scenario || ''}:${run?.state || ''}`;
   if (renderKey === lastRenderedLootKey) return;
   lastRenderedLootKey = renderKey;
@@ -530,13 +538,13 @@ function renderLoot(run, events = []) {
     const empty = document.createElement('div');
     empty.className = 'cf-empty';
     if (!run) {
-      empty.textContent = 'Chưa có dữ liệu thu được. Chạy S1 để trích xuất file qua SFTP hoặc chạy S2 (ARP Spoof) để xem các gói tin đi qua Attacker.';
+      empty.textContent = 'Chưa có dữ liệu thu được. Chạy S1 để trích xuất file qua SFTP hoặc chạy S2 (ARP Spoof) để xem các gói HTTP đi qua Attacker.';
     } else if (isS2 && ['STARTING', 'RUNNING'].includes(run.state)) {
-      empty.textContent = 'Đang lắng nghe gói tin đi qua Attacker (giữa Target và Client)… Hãy tạo traffic (HTTP/ping) giữa Target và Client để xem gói tin tại đây.';
+      empty.textContent = 'Đang lắng nghe các gói HTTP đi qua Attacker (giữa Target và Client)… Hãy truy cập web/API giữa Target và Client để thấy gói HTTP tại đây.';
     } else if (isS2) {
-      empty.textContent = `Lần chạy S2 (${run.state}) chưa bắt được gói tin nào giữa Target và Client (có thể Khiên L1 Static ARP đang chặn hoặc chưa có lưu lượng trong thời gian chạy).`;
+      empty.textContent = `Lần chạy S2 (${run.state}) chưa bắt được gói HTTP nào giữa Target và Client (có thể Khiên L1 Static ARP đang chặn hoặc chưa có lưu lượng HTTP trong thời gian chạy).`;
     } else {
-      empty.textContent = `Lần chạy ${run.scenario} (${run.state}) chưa có dữ liệu trích xuất (Loot chỉ áp dụng cho file S1 và gói tin S2).`;
+      empty.textContent = `Lần chạy ${run.scenario} (${run.state}) chưa có dữ liệu trích xuất.`;
     }
     container.append(empty);
     return;
@@ -706,12 +714,21 @@ async function refresh() {
         }
         tr.append(td);
       });
-      tr.onclick = () => { selected = run.run_id; void update(); };
+      tr.onclick = () => {
+        lootContextMode = 'run';
+        selected = run.run_id;
+        void update();
+      };
       tbody.append(tr);
     }
   }
 
   const run = runs.find(r => r.run_id === selected);
+  const effectiveScenario = (lootContextMode === 'scenario' && currentScenarioId === 'S3')
+    ? 'S3'
+    : (run?.scenario || currentScenarioId);
+  updateLootTabVisibility(effectiveScenario);
+
   if (run) {
     const justFinishedRequested = run.run_id === requested && ['COMPLETED', 'FAILED', 'STOPPED'].includes(run.state);
     if (justFinishedRequested) {
@@ -739,8 +756,8 @@ async function refresh() {
     renderEvents(events);
     renderLoot(run, events);
     const hasS1Loot = Boolean(run.result?.measurements?.captured_file);
-    const hasS2Loot = run.scenario === 'S2' && Number(run.result?.measurements?.captured_packet_total || 0) > 0;
-    if (justFinishedRequested && (hasS1Loot || hasS2Loot)) {
+    const hasS2Loot = run.scenario === 'S2' && collectS2Packets(run, events).packets.length > 0;
+    if (justFinishedRequested && (hasS1Loot || hasS2Loot) && effectiveScenario !== 'S3') {
       switchTab('data-console-tab', 'data-console-pane', 'loot');
     }
   } else {
@@ -911,6 +928,7 @@ $('start').onclick = async () => {
     });
     $('sent').textContent = JSON.stringify({ method: 'POST', path: '/api/runs', body: { scenario: currentScenarioId, parameters } }, null, 2);
     const run = await api('runs', 'POST', { scenario: currentScenarioId, parameters });
+    lootContextMode = 'run';
     selected = run.run_id; requested = run.run_id;
     notice('Đã nhận yêu cầu; đang chờ worker.');
     switchTab('data-console-tab', 'data-console-pane', 'events');

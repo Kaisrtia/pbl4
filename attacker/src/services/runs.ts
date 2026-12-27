@@ -281,7 +281,7 @@ export class Runs {
     child.stdout!.on('data', (chunk: string) => {
       if (protocolError) return;
       buffer += chunk;
-      if (Buffer.byteLength(buffer) > 65536) { fail('Worker output exceeded limit'); return; }
+      if (Buffer.byteLength(buffer) > 4 * 1024 * 1024) { fail('Worker output exceeded limit'); return; }
       let position: number;
       while ((position = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, position);

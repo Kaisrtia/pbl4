@@ -118,16 +118,28 @@ class ArpTests(unittest.TestCase):
             with patch.object(s, 'srp', return_value=(answers, [])), self.assertRaises(common.PrerequisiteError):
                 arp.discover(s, 'eth0', '192.168.1.20', '02:00:00:00:00:20', '192.168.1.10', expected)
 
-    def test_packet_observer_filters_summarizes_and_bounds_forwarded_traffic(self):
+    def test_packet_observer_captures_all_http_and_ignores_tcp_noise(self):
         s = self.scapy
         obs = arp.PacketObserver(
             s, 'eth0', '192.168.1.10', '192.168.1.30', '02:00:00:00:00:10', '02:00:00:00:00:20'
         )
-        http_pkt = (
+        http_req = (
+            s.Ether(src='02:00:00:00:00:30', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.30', dst='192.168.1.10')
+            / s.TCP(sport=54321, dport=18000, flags='PA')
+            / s.Raw(load=b'GET /api/products HTTP/1.1\r\nHost: 192.168.1.10:18000\r\n\r\n')
+        )
+        http_resp_headers = (
             s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
             / s.IP(src='192.168.1.10', dst='192.168.1.30')
             / s.TCP(sport=18000, dport=54321, flags='PA')
-            / s.Raw(load=b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}')
+            / s.Raw(load=b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n')
+        )
+        http_resp_body = (
+            s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.10', dst='192.168.1.30')
+            / s.TCP(sport=18000, dport=54321, flags='PA')
+            / s.Raw(load=b'{"ok":true,"items":[1,2,3]}')
         )
         echoed_forward = (
             s.Ether(src='02:00:00:00:00:20', dst='02:00:00:00:00:30')
@@ -135,10 +147,16 @@ class ArpTests(unittest.TestCase):
             / s.TCP(sport=18000, dport=54321, flags='PA')
             / s.Raw(load=b'HTTP/1.1 200 OK\r\n\r\n')
         )
+        tcp_ack_noise = (
+            s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.10', dst='192.168.1.30')
+            / s.TCP(sport=18000, dport=54321, flags='A')
+        )
         unrelated = (
             s.Ether(src='02:00:00:00:00:99', dst='02:00:00:00:00:20')
             / s.IP(src='192.168.1.99', dst='192.168.1.30')
-            / s.ICMP(type=8, id=1, seq=1)
+            / s.TCP(sport=18000, dport=54321, flags='PA')
+            / s.Raw(load=b'GET /ignored HTTP/1.1\r\n\r\n')
         )
         icmp_pkt = (
             s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
@@ -152,28 +170,32 @@ class ArpTests(unittest.TestCase):
             / s.Raw(load=bytes([0x16, 0x03, 0x01, 0x00, 0x05, 0x01, 0x00, 0x00, 0x01, 0x00]))
         )
 
-        for pkt in (http_pkt, echoed_forward, unrelated, icmp_pkt, tls_pkt):
+        for pkt in (http_req, tcp_ack_noise, echoed_forward, unrelated, icmp_pkt, tls_pkt, http_resp_headers, http_resp_body):
             obs.handle(pkt)
 
         batch, total = obs.drain_new()
-        self.assertEqual(total, 3)
-        self.assertEqual(len(batch), 3)
+        self.assertEqual(total, 2)
+        self.assertEqual(len(batch), 2)
         self.assertEqual(batch[0]['proto'], 'HTTP')
-        self.assertEqual(batch[0]['info'], 'HTTP/1.1 200 OK')
-        self.assertIn('{"ok":true}', batch[0]['preview'])
-        self.assertEqual(batch[1]['proto'], 'ICMP')
-        self.assertIn('echo-reply', batch[1]['info'])
-        self.assertEqual(batch[2]['proto'], 'TLS')
-        self.assertTrue(batch[2]['preview'].startswith('[binary '))
+        self.assertEqual(batch[0]['info'], 'GET /api/products HTTP/1.1')
+        self.assertEqual(batch[1]['proto'], 'HTTP')
+        self.assertEqual(batch[1]['info'], 'HTTP/1.1 200 OK')
+        self.assertIn('{"ok":true,"items":[1,2,3]}', batch[1]['preview'])
 
         # Subsequent drain returns empty list
         empty_batch, _ = obs.drain_new()
         self.assertEqual(empty_batch, [])
 
-        # Exceeding MAX_CAPTURED_PACKETS caps stored entries while still counting total
-        for _ in range(arp.MAX_CAPTURED_PACKETS + 5):
-            obs.handle(icmp_pkt)
+        # Captures all HTTP packets beyond 40 without truncation
+        for i in range(60):
+            pkt = (
+                s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
+                / s.IP(src='192.168.1.10', dst='192.168.1.30')
+                / s.TCP(sport=18000, dport=54321, flags='PA')
+                / s.Raw(load=f'HTTP/1.1 200 OK\r\nX-Seq: {i}\r\n\r\nok'.encode())
+            )
+            obs.handle(pkt)
         packets, total_after, verified = obs.snapshot()
-        self.assertEqual(len(packets), arp.MAX_CAPTURED_PACKETS)
-        self.assertEqual(total_after, 3 + arp.MAX_CAPTURED_PACKETS + 5)
+        self.assertEqual(len(packets), 62)
+        self.assertEqual(total_after, 62)
         self.assertTrue(verified)
