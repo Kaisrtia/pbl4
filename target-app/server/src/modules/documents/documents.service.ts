@@ -127,25 +127,12 @@ export class DocumentsService {
       );
     }
 
-    // Kiểm tra chính sách phòng thủ L3 đối với tài liệu mật (Confidential)
     if (doc.is_confidential) {
-      const isL3Active = this.defenseService.isSanitizationEnabled();
-      if (isL3Active) {
-        this.logger.warn(
-          `[SECURITY] Unauthorized download attempt for confidential document [${doc.title}] BLOCKED by L3 Shield!`,
-        );
-        throw new ForbiddenException({
-          statusCode: 403,
-          error: 'Forbidden',
-          message:
-            'L3 Shield: Tài liệu tuyệt mật (Blueprint/Confidential) bị khóa! Quyền truy cập bị từ chối.',
-          shield: 'L3_CONFIDENTIAL_POLICY_ACTIVE',
-        });
-      } else {
-        this.logger.warn(
-          `[SECURITY VULNERABILITY] Confidential document [${doc.title}] LEAKED because L3 Shield is OFF!`,
-        );
-      }
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'Tài liệu mật không được phép tải công khai.',
+      });
     }
 
     return {

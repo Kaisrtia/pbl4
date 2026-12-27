@@ -33,17 +33,14 @@ interface SignalEntry {
 }
 
 /**
- * Ánh xạ 6 rule hợp lệ về đúng 3 lớp phòng thủ (loại trừ hoàn toàn S4, S6):
- * - L1_NETWORK: L1-SYN-001 (S2), L1-ARP-001 (S5)
- * - L2_OS:      L2-FD-001 (S3), L1-SSH-001 (S1)
- * - L3_APP:     L7-SQLI-001 (SQLi), L7-DOS-001 (Heavy DoS)
+ * Ánh xạ 3 rule của 3 kịch bản demo về đúng 3 lớp phòng thủ:
+ * - L1_NETWORK: L1-ARP-001 (S2 · ARP Spoofing)
+ * - L2_OS:      L1-SSH-001 (S1 · SSH tới máy server)
+ * - L3_APP:     L7-DOS-001 (S3 · DDoS tầng ứng dụng)
  */
 export const CORRELATION_RULE_LAYER_MAP: Readonly<Record<string, DefenseLayerCode>> = {
-  'L1-SYN-001': 'L1_NETWORK',
   'L1-ARP-001': 'L1_NETWORK',
-  'L2-FD-001': 'L2_OS',
   'L1-SSH-001': 'L2_OS',
-  'L7-SQLI-001': 'L3_APP',
   'L7-DOS-001': 'L3_APP',
 };
 

@@ -7,23 +7,13 @@ import {
 } from '@nestjs/common';
 import {
   extractClientIp,
-  extractMixMetadata,
   sendTelemetryPayload,
 } from '../../../common/interceptors/telemetry.interceptor';
 import { envConfig } from '../../../config/env.config';
 import { IpBlocklistService } from '../ip-blocklist.service';
 
-const RULE_ID_TO_ATTACK_TAG: Readonly<Record<string, string>> = {
-  'L7-SQLI-001': 'SQL_INJECTION',
-  'L7-DOS-001': 'HEAVY_DOS',
-  'L7-CMDI-001': 'COMMAND_INJECTION',
-  'L7-TRAV-001': 'PATH_TRAVERSAL',
-  'L7-EXFIL-001': 'DATA_EXFILTRATION',
-  'L7-BRUTE-001': 'BRUTE_FORCE',
-};
-
 export function resolveAttackTagFromRuleId(ruleId: string): string {
-  return RULE_ID_TO_ATTACK_TAG[ruleId] || 'BRUTE_FORCE';
+  return ruleId === 'L7-DOS-001' ? 'HEAVY_DOS' : 'HEAVY_DOS';
 }
 
 const CONTROL_PLANE_PREFIXES = [
@@ -75,9 +65,8 @@ export class L7IpBlockGuard implements CanActivate {
     const resolvedRuleId =
       updated.rule_id && /^L[127]-[A-Z]+-\d+$/.test(updated.rule_id)
         ? updated.rule_id
-        : 'L7-BRUTE-001';
+        : 'L7-DOS-001';
     const resolvedAttackTag = resolveAttackTagFromRuleId(resolvedRuleId);
-    const mixMeta = extractMixMetadata(req?.headers);
 
     // Đẩy ngay telemetry về God-View vì NestJS Guard chạy trước Interceptor
     sendTelemetryPayload({
@@ -91,7 +80,6 @@ export class L7IpBlockGuard implements CanActivate {
       payload_summary: {
         query: req?.query || {},
         user_agent: req?.headers?.['user-agent'],
-        ...(mixMeta || {}),
         rule_id: resolvedRuleId,
         detected_patterns: [`l7_ip_ban_${updated.mode.toLowerCase()}`],
         offending_payload: `IP ${clientIp} blocked (${updated.reason})`,
@@ -102,7 +90,6 @@ export class L7IpBlockGuard implements CanActivate {
       rule_id: resolvedRuleId,
       metadata: {
         layer: 'L7_APPLICATION',
-        ...(mixMeta || {}),
         l7_ip_ban: true,
         l7_auto_blocked: updated.mode === 'AUTO',
         block_mode: updated.mode,

@@ -12,7 +12,7 @@
 </head>
 <body>
   <div class="caido-shell" id="caido-shell">
-    <!-- LEFT SIDEBAR (210px, collapsible) -->
+    <!-- LEFT SIDEBAR -->
     <aside class="caido-sidebar" aria-label="Điều hướng Attacker Lab">
       <div class="sb-brand">
         <span class="sb-logo" aria-hidden="true">
@@ -20,7 +20,7 @@
         </span>
         <span class="sb-brand-text">
           <span class="sb-title">ATTACKER LAB</span>
-          <span class="sb-sub">TV2 · :19090</span>
+          <span class="sb-sub">S1 · S2 · S3</span>
         </span>
       </div>
 
@@ -34,50 +34,26 @@
         </div>
 
         <div>
-          <div class="sb-group-label">SCENARIOS</div>
-          <button type="button" class="sb-item" data-nav-scenario="S1" title="S1 · SSH Chain (L2)">
+          <div class="sb-group-label">SCENARIOS (3)</div>
+          <button type="button" class="sb-item is-active" data-nav-scenario="S1" title="S1 · SSH tới máy server (L2)">
             <svg class="sb-icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
-            <span class="sb-item-text"><span class="sb-code">S1</span>SSH Chain</span>
+            <span class="sb-item-text"><span class="sb-code">S1</span>SSH Server</span>
             <span class="sb-layer-tag">L2</span>
           </button>
-          <button type="button" class="sb-item is-active" data-nav-scenario="S2" title="S2 · TCP SYN Flood (L4)">
-            <svg class="sb-icon" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-            <span class="sb-item-text"><span class="sb-code">S2</span>SYN Flood</span>
-            <span class="sb-layer-tag">L4</span>
-          </button>
-          <button type="button" class="sb-item" data-nav-scenario="S3" title="S3 · FD Exhaustion (L2)">
-            <svg class="sb-icon" viewBox="0 0 24 24"><path d="M21 7h-3a2 2 0 0 1-2-2V2"/><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"/><path d="M7 8v8.8c0 .5.4.8.8.8H15"/></svg>
-            <span class="sb-item-text"><span class="sb-code">S3</span>FD Exhaust</span>
-            <span class="sb-layer-tag">L2</span>
-          </button>
-          <button type="button" class="sb-item" data-nav-scenario="S5" title="S5 · ARP Spoofing (L2)">
+          <button type="button" class="sb-item" data-nav-scenario="S2" title="S2 · ARP Spoofing (L1)">
             <svg class="sb-icon" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
-            <span class="sb-item-text"><span class="sb-code">S5</span>ARP Spoof</span>
-            <span class="sb-layer-tag">L2</span>
+            <span class="sb-item-text"><span class="sb-code">S2</span>ARP Spoof</span>
+            <span class="sb-layer-tag">L1</span>
           </button>
-          <button type="button" class="sb-item" data-nav-scenario="L7_SQLI" title="L7 · SQL Injection (L7)">
-            <svg class="sb-icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
-            <span class="sb-item-text"><span class="sb-code">L7</span>SQL Injection</span>
-            <span class="sb-layer-tag">L7</span>
-          </button>
-          <button type="button" class="sb-item" data-nav-scenario="L7_DOS" title="L7 · Heavy CPU DoS (L7)">
+          <button type="button" class="sb-item" data-nav-scenario="S3" title="S3 · DDoS tầng ứng dụng (L3)">
             <svg class="sb-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
-            <span class="sb-item-text"><span class="sb-code">L7</span>CPU DoS</span>
-            <span class="sb-layer-tag">L7</span>
-          </button>
-          <button type="button" class="sb-item" id="nav-mix" title="Open Mix Campaign Controller">
-            <svg class="sb-icon" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></svg>
-            <span class="sb-item-text">Mix Campaign</span>
-            <span class="sb-layer-tag">MIX</span>
+            <span class="sb-item-text"><span class="sb-code">S3</span>App DDoS</span>
+            <span class="sb-layer-tag">L3</span>
           </button>
         </div>
 
         <div>
           <div class="sb-group-label">MONITOR</div>
-          <button type="button" class="sb-item" id="nav-history" title="Show Run History Table">
-            <svg class="sb-icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
-            <span class="sb-item-text">Run History</span>
-          </button>
           <button type="button" class="sb-item" id="nav-console" title="Show Live Event Console">
             <svg class="sb-icon" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m6 9 3 3-3 3"/><path d="M12 15h6"/></svg>
             <span class="sb-item-text">Live Log</span>
@@ -95,7 +71,7 @@
 
     <!-- RIGHT WORKBENCH AREA -->
     <div class="caido-main">
-      <!-- TOP BAR (44px) -->
+      <!-- TOP BAR -->
       <header class="caido-topbar">
         <div class="tb-filter-wrap" title="API token (stored only in page memory)">
           <span class="tb-filter-icon" aria-hidden="true">
@@ -117,11 +93,8 @@
           <svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
           <span>LAUNCH</span>
         </button>
-        <button type="button" id="stop" class="btn btn-stop icon-btn" disabled title="Stop active single run" aria-label="Stop active run">
+        <button type="button" id="stop" class="btn btn-stop icon-btn" disabled title="Stop active run" aria-label="Stop active run">
           <svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
-        </button>
-        <button type="button" id="stop-all" class="btn btn-stop icon-btn" disabled title="Stop all single &amp; mix runs" aria-label="Stop all runs">
-          <svg class="caido-svg" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 9-6 6"/><path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z"/><path d="m9 9 6 6"/></svg>
         </button>
       </header>
 
@@ -133,61 +106,38 @@
 
       <!-- WORKSPACE: TOP HISTORY | RESIZER | BOTTOM 50/50 SPLIT -->
       <main class="caido-workspace" id="caido-workspace">
-        <!-- TOP PANE: DENSE RUN HISTORY TABLE -->
+        <!-- TOP PANE: RUN HISTORY TABLE -->
         <section class="pane-history" aria-label="Run History Table">
           <div class="pane-bar">
             <div class="pane-tabs" role="tablist">
-              <button type="button" class="pane-tab is-active" data-history-tab="runs" title="Run History"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><span>History</span></button>
-              <button type="button" class="pane-tab" data-history-tab="mix" title="Mix Campaign Children"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg><span>Mix</span></button>
+              <button type="button" class="pane-tab is-active" title="Run History"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><span>History</span></button>
             </div>
             <div class="pane-meta">
               <span id="run-count-label">0 runs</span>
-              <span>·</span>
-              <span id="mix-state" class="badge">IDLE</span>
             </div>
           </div>
 
           <div class="history-scroll">
-            <div class="history-view is-active" data-history-pane="runs">
-              <table class="dense-table" id="runs-table">
-                <thead>
-                  <tr>
-                    <th style="width:84px">ID</th>
-                    <th style="width:88px">TIME</th>
-                    <th style="width:140px">SCENARIO</th>
-                    <th style="width:130px">TARGET</th>
-                    <th style="width:76px">DURATION</th>
-                    <th style="width:46px" title="Status">ST</th>
-                    <th>RESULT</th>
-                  </tr>
-                </thead>
-                <tbody id="runs">
-                  <tr><td colspan="7" class="muted">Connect with API token to load run history.</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div class="history-view" data-history-pane="mix">
-              <table class="dense-table">
-                <thead>
-                  <tr>
-                    <th style="width:160px">SCENARIO</th>
-                    <th style="width:68px">LAYER</th>
-                    <th style="width:90px">PHASE / RND</th>
-                    <th style="width:46px" title="Status">ST</th>
-                    <th style="width:110px">OUTCOME</th>
-                    <th>DETAIL / CLEANUP</th>
-                  </tr>
-                </thead>
-                <tbody id="mix-children">
-                  <tr><td colspan="6" class="muted">Chưa có kịch bản con.</td></tr>
-                </tbody>
-              </table>
-            </div>
+            <table class="dense-table" id="runs-table">
+              <thead>
+                <tr>
+                  <th style="width:84px">ID</th>
+                  <th style="width:88px">TIME</th>
+                  <th style="width:140px">SCENARIO</th>
+                  <th style="width:130px">TARGET</th>
+                  <th style="width:76px">DURATION</th>
+                  <th style="width:46px" title="Status">ST</th>
+                  <th>RESULT</th>
+                </tr>
+              </thead>
+              <tbody id="runs">
+                <tr><td colspan="7" class="muted">Connect with API token to load run history.</td></tr>
+              </tbody>
+            </table>
           </div>
         </section>
 
-        <!-- HORIZONTAL RESIZER (VS Code terminal style) -->
+        <!-- HORIZONTAL RESIZER -->
         <div
           class="pane-resizer"
           id="pane-resizer"
@@ -200,73 +150,26 @@
 
         <!-- BOTTOM PANE: 50% / 50% SPLIT VIEW -->
         <section class="pane-split">
-          <!-- LEFT 50%: SCENARIO PARAMETERS / MIX CONTROLLER -->
+          <!-- LEFT 50%: SCENARIO PARAMETERS -->
           <div class="split-left">
             <div class="pane-bar">
               <div class="pane-tabs" role="tablist">
-                <button type="button" class="pane-tab is-active" data-editor-tab="single" title="Scenario Parameters"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg><span>Params</span></button>
-                <button type="button" class="pane-tab" data-editor-tab="mix" title="Mix Campaign Controller"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></svg><span>Mix</span></button>
+                <button type="button" class="pane-tab is-active" title="Scenario Parameters"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg><span>Params</span></button>
               </div>
               <div class="pane-meta">
-                <span>Request / Payload</span>
+                <span>Scenario Config</span>
               </div>
             </div>
 
             <div class="pane-body">
-              <!-- SINGLE SCENARIO -->
-              <div class="editor-view is-active" data-editor-pane="single">
-                <div class="active-scenario-bar" id="active-scenario-bar" aria-live="polite">
-                  <span class="active-scenario-code" id="active-scenario-code">S2</span>
-                  <span class="active-scenario-name" id="active-scenario-name">SYN có giới hạn</span>
-                  <span class="active-scenario-layer" id="active-scenario-layer">L1</span>
-                </div>
-                <p id="description" class="scenario-desc">Chọn kịch bản trực tiếp từ thanh SCENARIOS bên trái.</p>
-                <div id="parameters"></div>
-                <p class="hint-line">Chọn kịch bản trực tiếp ở thanh SCENARIOS bên trái (S1, S2, S3, S5, L7_SQLI, L7_DOS). Target defenses managed by God-View.</p>
+              <div class="active-scenario-bar" id="active-scenario-bar" aria-live="polite">
+                <span class="active-scenario-code" id="active-scenario-code">S1</span>
+                <span class="active-scenario-name" id="active-scenario-name">SSH tới máy server</span>
+                <span class="active-scenario-layer" id="active-scenario-layer">L2</span>
               </div>
-
-              <!-- MIX CAMPAIGN CONTROLLER -->
-              <div class="editor-view" data-editor-pane="mix" id="mix-panel">
-                <div class="preset-row">
-                  <button type="button" class="btn btn-xs btn-with-icon" data-preset="concurrent-3layer" title="Preset: Song song L1+L2+L3"><svg class="caido-svg" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg><span>3L Sync</span></button>
-                  <button type="button" class="btn btn-xs btn-with-icon" data-preset="rotation-fast" title="Preset: Xoay vòng nhanh 3 lớp"><svg class="caido-svg" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 9 3-3 3 3"/><path d="M13 18H7a2 2 0 0 1-2-2V6"/><path d="m22 15-3 3-3-3"/><path d="M11 6h6a2 2 0 0 1 2 2v10"/></svg><span>3L Rot</span></button>
-                  <button type="button" class="btn btn-xs btn-with-icon" data-preset="rotation-all6" title="Preset: Xoay vòng 6 kịch bản liên tục"><svg class="caido-svg" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12c-2-2.67-4-4-6-4a4 4 0 1 0 0 8c2 0 4-1.33 6-4Zm0 0c2 2.67 4 4 6 4a4 4 0 0 0 0-8c-2 0-4 1.33-6 4Z"/></svg><span>6L Loop</span></button>
-                </div>
-
-                <div class="field-row">
-                  <label class="field-label">
-                    Mix Mode
-                    <select id="mix-mode">
-                      <option value="concurrent">Concurrent Mix</option>
-                      <option value="rotation">Rapid Rotation</option>
-                    </select>
-                  </label>
-                  <label class="field-label">
-                    Duration (s)
-                    <input id="mix-duration" type="number" min="1" max="120" value="15">
-                  </label>
-                  <label class="field-label">
-                    Phase (s)
-                    <input id="mix-phase" type="number" min="1" max="30" value="4">
-                  </label>
-                  <label class="field-label">
-                    Gap (ms)
-                    <input id="mix-gap" type="number" min="0" max="5000" value="300">
-                  </label>
-                  <label class="field-label">
-                    Rounds (0=∞)
-                    <input id="mix-rounds" type="number" min="0" max="20" value="2">
-                  </label>
-                </div>
-
-                <div class="scenario-grid" id="mix-scenarios"></div>
-
-                <div class="action-row">
-                  <button type="button" class="btn btn-launch icon-btn" id="mix-start" disabled title="Start Mix Campaign" aria-label="Start mix campaign"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg></button>
-                  <button type="button" class="btn btn-stop icon-btn" id="mix-stop" disabled title="Stop Mix Campaign" aria-label="Stop mix campaign"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
-                  <span id="mix-meta" class="hint-line" style="margin:0">Chưa chạy chiến dịch Mix nào.</span>
-                </div>
-              </div>
+              <p id="description" class="scenario-desc">Chọn kịch bản trực tiếp từ thanh SCENARIOS bên trái.</p>
+              <div id="parameters"></div>
+              <p class="hint-line">3 kịch bản demo: S1 (SSH Server), S2 (ARP Spoofing), S3 (App DDoS). Khiên phòng thủ do God-View điều khiển.</p>
             </div>
           </div>
 

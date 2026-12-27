@@ -9,37 +9,26 @@
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS' | 'HEAD' | (string & {});
 
 /**
- * Các nhãn phân loại tấn công định danh trong các kịch bản PBL4
+ * Các nhãn phân loại tấn công định danh cho 3 kịch bản demo:
+ * - S1: SSH_CHAIN (SSH tới máy server)
+ * - S2: ARP_SPOOF (ARP Spoofing / L2 MitM)
+ * - S3: HEAVY_DOS (DDoS tầng ứng dụng L7)
  */
 export type AttackType =
   | 'NORMAL'
-  | 'BRUTE_FORCE'
-  | 'PATH_TRAVERSAL'
-  | 'COMMAND_INJECTION'
-  | 'DATA_EXFILTRATION'
-  | 'REVERSE_SHELL'
-  | 'FD_EXHAUSTION'
-  | 'FORK_BOMB'
-  | 'SQL_INJECTION'
-  | 'HEAVY_DOS'
-  | 'SYN_FLOOD'
+  | 'SSH_CHAIN'
   | 'ARP_SPOOF'
+  | 'HEAVY_DOS'
   | (string & {});
 
 /**
- * Kết quả khớp luật phát hiện tầng ứng dụng L7 (Task F2-T3)
+ * Kết quả khớp luật phát hiện tầng ứng dụng L7
  */
 export interface L7RuleMatch {
   rule_id: string;
   rule_name: string;
   layer: 'L7_APPLICATION';
-  category:
-    | 'SQL_INJECTION'
-    | 'COMMAND_INJECTION'
-    | 'PATH_TRAVERSAL'
-    | 'DATA_EXFILTRATION'
-    | 'HEAVY_DOS'
-    | 'BRUTE_FORCE';
+  category: 'HEAVY_DOS';
   severity: 'MEDIUM' | 'HIGH' | 'CRITICAL';
   client_ip: string;
   endpoint: string;
@@ -205,22 +194,17 @@ export interface SniffedPacket {
 }
 
 /**
- * Tổng hợp trạng thái tấn công mạng L2/L4 trên God-View (Task W3-T1)
+ * Tổng hợp trạng thái tấn công mạng L2 (ARP Spoofing) trên God-View
  */
 export interface NetworkAttackState {
   mitm_active: boolean;
   arp_table: ArpCacheEntry[];
   sniffed_packets: SniffedPacket[];
-  syn_history: number[];
-  syn_pps?: number;
-  syn_pps_history?: number[];
-  syn_dropped_pps?: number;
-  syn_dropped_total?: number;
   last_updated: string;
 }
 
 // ==========================================
-// W4-T1: OS & Application L7 Telemetry Schemas
+// OS (S1 SSH) & Application L7 (S3 DDoS) Telemetry Schemas
 // ==========================================
 
 /**
@@ -236,11 +220,11 @@ export interface ProcessTreeNode {
 }
 
 /**
- * Trạng thái kết nối Reverse Shell ngược từ Target Server về Hacker
+ * Trạng thái phiên SSH (S1) từ Attacker tới Target Server
  */
 export interface ReverseShellStatus {
   active: boolean;
-  kind?: 'reverse_shell' | 'ssh_chain';
+  kind?: 'ssh_chain';
   spawned_at: string | null;
   shell_cmd: string | null;
   server_ip: string;
@@ -250,30 +234,12 @@ export interface ReverseShellStatus {
 }
 
 /**
- * Trạng thái đồng hồ đo File Descriptors (`lsof`) & Tài nguyên HĐH
- */
-export interface FileDescriptorStatus {
-  open_fds: number;
-  max_fds: number;
-  peak_fds: number;
-  status: 'NORMAL' | 'WARNING' | 'EXHAUSTED';
-  suspicious_files: string[];
-  process_count: number;
-}
-
-/**
- * Một mục cảnh báo tấn công Tầng Ứng dụng L7 (SQLi, Brute-force, Command Injection, Path Traversal, Heavy DoS)
+ * Một mục cảnh báo tấn công DDoS Tầng Ứng dụng L7 (S3)
  */
 export interface L7SecurityAlert {
   id: string;
   timestamp: string;
-  category:
-    | 'SQL_INJECTION'
-    | 'BRUTE_FORCE'
-    | 'COMMAND_INJECTION'
-    | 'PATH_TRAVERSAL'
-    | 'DATA_EXFILTRATION'
-    | 'HEAVY_DOS';
+  category: 'HEAVY_DOS';
   severity: 'HIGH' | 'CRITICAL';
   client_ip: string;
   endpoint: string;
@@ -289,46 +255,39 @@ export interface L7SecurityAlert {
 }
 
 /**
- * Bộ đếm thống kê các đòn tấn công L7
+ * Bộ đếm thống kê đòn tấn công DDoS L7 (S3)
  */
 export interface L7AttackCounters {
-  sqli_count: number;
-  brute_force_count: number;
-  cmd_injection_count: number;
-  path_traversal_count: number;
   heavy_dos_count: number;
 }
 
 /**
- * Tổng hợp trạng thái giám sát HĐH & Tầng Ứng dụng L7 trên God-View (Task W4-T1)
+ * Tổng hợp trạng thái giám sát HĐH (S1 SSH) & Tầng Ứng dụng L7 (S3 DDoS) trên God-View
  */
 export interface OsAndL7AttackState {
   pstree: ProcessTreeNode[];
   suspicious_processes: string[];
   reverse_shell: ReverseShellStatus;
-  fd_metrics: FileDescriptorStatus;
   l7_alerts: L7SecurityAlert[];
   l7_counters: L7AttackCounters;
   last_updated: string;
 }
 
 // ==========================================
-// W5-T1: 3-Layer Defense Funnel Schemas (Khiên Mạng L1 - Khiên HĐH L2 - Khiên Ứng dụng L3/L7)
+// 3-Layer Defense Funnel Schemas (L1 Network - L2 OS - L3 App)
 // ==========================================
 
 export type DefenseLayerId = 'l1' | 'l2' | 'l3';
 
 export interface L3SubFlagsState {
-  anti_sqli: boolean;
   rate_limit: boolean;
-  input_sanitization: boolean;
 }
 
 /**
- * Trạng thái tổng hợp của 3 Lớp Khiên Chắn trên God-View (Task W5-T1)
- * - l1_network: Khiên Mạng (L2/L4) — Static ARP chống giả mạo MAC & iptables giới hạn SYN/RST
- * - l2_os: Khiên Hệ điều hành & Nhân (OS/Kernel) — tcp_syncookies=1, ulimit -n, cgroups, user nologin
- * - l3_app: Khiên Ứng dụng (L7) — Prepared Statements, Token Bucket Rate Limiting, Input Sanitization
+ * Trạng thái tổng hợp của 3 Lớp Khiên Chắn trên God-View:
+ * - l1_network: Khiên Mạng (L1) — Static ARP chống S2 ARP Spoofing & iptables chặn IP
+ * - l2_os: Khiên Hệ điều hành (L2) — Kiểm soát truy cập S1 SSH / tài khoản dịch vụ
+ * - l3_app: Khiên Ứng dụng (L3/L7) — Dynamic Rate Limiting & IP Ban chống S3 App DDoS
  */
 export interface ThreeLayerDefenseState {
   l1_network: boolean;
@@ -338,36 +297,10 @@ export interface ThreeLayerDefenseState {
   updated_at: string;
 }
 
-// ==========================================
-// W6-T1 & W6-ALL: 1-Touch Lab Reset & Multi-Layer Kill Chain Schemas
-// ==========================================
-
-export type KillChainStageId = 1 | 2 | 3 | 4 | 5;
-
-export interface KillChainStageStatus {
-  stage: KillChainStageId;
-  code: 'RECON_MITM' | 'L7_AUTH_BYPASS' | 'OS_REVERSE_SHELL' | 'DATA_EXFILTRATION' | 'SYN_FD_IMPACT';
-  title: string;
-  layer: 'L2_NETWORK' | 'L7_APP' | 'OS_KERNEL' | 'L4_OS_IMPACT';
-  state: 'IDLE' | 'RUNNING' | 'COMPROMISED' | 'BLOCKED';
-  blocked_by: string | null;
-  last_tag?: string | null;
-  summary: string;
-  executed_at: string | null;
-}
-
-export interface KillChainProgressState {
-  active: boolean;
-  current_stage: KillChainStageId | null;
-  stages: KillChainStageStatus[];
-  last_updated: string;
-}
-
 export interface LabResetSummary {
   network_arp_restored: boolean;
   mitm_disabled: boolean;
   os_reverse_shell_killed: boolean;
-  fd_table_reset: boolean;
   telemetry_buffer_cleared: boolean;
   defense_shields_reset: boolean;
   target_app_reset: boolean;

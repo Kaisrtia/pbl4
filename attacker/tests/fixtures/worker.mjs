@@ -14,7 +14,7 @@ else if (mode === 'fragmented') {
   process.on('SIGTERM', () => {});
   setInterval(() => {}, 1000);
 } else {
-  if (mode === 's5-scope') emit({ type: 'progress', stage: 'TEST_SCOPE', arp: config.arp, target: config.target, attacker_ip: config.attacker_ip });
+  if (mode === 's2-scope') emit({ type: 'progress', stage: 'TEST_SCOPE', arp: config.arp, target: config.target, attacker_ip: config.attacker_ip });
   const timer = setInterval(() => {}, 1000);
   process.on('SIGTERM', () => {
     clearInterval(timer);

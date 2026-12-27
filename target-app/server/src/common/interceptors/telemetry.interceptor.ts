@@ -54,44 +54,6 @@ const deliveryStats: TelemetryDeliveryStats = {
   last_error_at: null,
 };
 
-export interface MixHeaderMetadata {
-  campaign_id?: string;
-  mix_mode?: string;
-  phase_index?: number;
-  scenario?: string;
-}
-
-export function extractMixMetadata(
-  headers?: Record<string, unknown>,
-): MixHeaderMetadata | null {
-  if (!headers) return null;
-  const readStr = (key: string): string | undefined => {
-    const val = headers[key];
-    if (typeof val === 'string' && val.trim()) return val.trim().slice(0, 80);
-    if (Array.isArray(val) && typeof val[0] === 'string' && val[0].trim()) {
-      return val[0].trim().slice(0, 80);
-    }
-    return undefined;
-  };
-  const campaignId = readStr('x-pbl4-campaign-id');
-  const mixMode = readStr('x-pbl4-mix-mode');
-  const scenario = readStr('x-pbl4-scenario');
-  const rawPhase = readStr('x-pbl4-phase-index');
-  const phaseIndex =
-    rawPhase !== undefined && /^\d+$/.test(rawPhase)
-      ? Number(rawPhase)
-      : undefined;
-  if (!campaignId && !mixMode && !scenario && phaseIndex === undefined) {
-    return null;
-  }
-  return {
-    ...(campaignId ? { campaign_id: campaignId } : {}),
-    ...(mixMode ? { mix_mode: mixMode } : {}),
-    ...(phaseIndex !== undefined ? { phase_index: phaseIndex } : {}),
-    ...(scenario ? { scenario } : {}),
-  };
-}
-
 export function getTelemetryDeliveryStats(): TelemetryDeliveryStats {
   return {
     ...deliveryStats,
@@ -282,8 +244,6 @@ export class TelemetryInterceptor implements NestInterceptor {
       }
     }
 
-    const mixMeta = extractMixMetadata(req.headers);
-
     const payload = {
       timestamp: new Date().toISOString(),
       method,
@@ -296,7 +256,6 @@ export class TelemetryInterceptor implements NestInterceptor {
         query: req.query,
         body_preview: req.method === 'POST' ? req.body : undefined,
         user_agent: req.headers['user-agent'],
-        ...(mixMeta || {}),
         ...(ruleMatch
           ? {
               rule_id: ruleMatch.rule_id,
@@ -312,26 +271,17 @@ export class TelemetryInterceptor implements NestInterceptor {
       defense_action: violationResult?.auto_blocked
         ? 'blocked'
         : evaluation.defense_action,
-      ...(ruleMatch || mixMeta
+      ...(ruleMatch
         ? {
-            ...(ruleMatch
-              ? {
-                  rule_id: ruleMatch.rule_id,
-                  rule_match: ruleMatch,
-                }
-              : {}),
+            rule_id: ruleMatch.rule_id,
+            rule_match: ruleMatch,
             metadata: {
-              ...(ruleMatch
-                ? {
-                    layer: ruleMatch.layer,
-                    rule_id: ruleMatch.rule_id,
-                    rule_name: ruleMatch.rule_name,
-                    severity: ruleMatch.severity,
-                    threshold: ruleMatch.threshold,
-                    observed_value: ruleMatch.observed_value,
-                  }
-                : {}),
-              ...(mixMeta || {}),
+              layer: ruleMatch.layer,
+              rule_id: ruleMatch.rule_id,
+              rule_name: ruleMatch.rule_name,
+              severity: ruleMatch.severity,
+              threshold: ruleMatch.threshold,
+              observed_value: ruleMatch.observed_value,
               ...(violationResult
                 ? {
                     l7_violation_count: violationResult.violation_count,

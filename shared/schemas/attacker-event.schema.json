@@ -13,15 +13,12 @@
     "source_node": { "const": "ATTACKER" },
     "source_ip": { "type": "string" },
     "target_ip": { "type": "string" },
-    "scenario": { "enum": ["S1", "S2", "S3", "S5", "L7_SQLI", "L7_DOS"] },
+    "scenario": { "enum": ["S1", "S2", "S3"] },
     "event_type": { "enum": ["RUN_STATE", "WORKER_EVENT"] },
     "execution_mode": { "enum": ["real", "simulated"] },
     "payload": { "type": "object" }
   },
   "allOf": [{
-    "if": { "properties": { "execution_mode": { "const": "simulated" } } },
-    "then": { "properties": { "scenario": { "enum": ["S5"] } } }
-  }, {
     "if": { "properties": { "event_type": { "const": "RUN_STATE" } } },
     "then": { "properties": { "payload": {
       "required": ["state"],

@@ -24,7 +24,7 @@ def command(*args):
 def private_ip(value):
     ip = ipaddress.IPv4Address(value)
     if not any(ip in network for network in PRIVATE):
-        raise ValueError('S5 requires private lab IPv4 addresses')
+        raise ValueError('S2 requires private lab IPv4 addresses')
     return str(ip)
 
 
@@ -51,7 +51,7 @@ def interface_for(config):
     peer = private_ip(config.get('arp', {}).get('client_ip', ''))
     local = private_ip(config.get('attacker_ip', ''))
     if len({target, peer, local}) != 3:
-        raise ValueError('S5 needs three distinct IPv4 addresses')
+        raise ValueError('S2 needs three distinct IPv4 addresses')
     links = json.loads(command('ip', '-j', '-4', 'addr', 'show', 'up').stdout)
     chosen = config.get('arp', {}).get('interface', '')
     for link in links:
@@ -68,13 +68,13 @@ def interface_for(config):
             for ip in (target, peer):
                 route = json.loads(command('ip', '-j', 'route', 'get', ip).stdout)[0]
                 if route.get('dev') != iface or route.get('gateway') or route.get('type') == 'local':
-                    raise PrerequisiteError('S5 endpoints must be directly connected on the selected interface')
+                    raise PrerequisiteError('S2 endpoints must be directly connected on the selected interface')
             gateways = json.loads(command('ip', '-j', 'route', 'show', 'default').stdout)
             if any(r.get('gateway') in (target, peer) for r in gateways):
-                raise PrerequisiteError('S5 endpoints must not be the default gateway')
+                raise PrerequisiteError('S2 endpoints must not be the default gateway')
             layer2 = json.loads(command('ip', '-j', 'link', 'show', 'dev', iface).stdout)[0]
             return iface, local, mac(layer2['address']), target, peer
-    raise PrerequisiteError('S5 requires HACKER_IP, SERVER_IP and S5_CLIENT_IP on the same local LAN')
+    raise PrerequisiteError('S2 requires HACKER_IP, SERVER_IP and S2_CLIENT_IP on the same local LAN')
 
 
 def discover(scapy, iface, local, own_mac, ip, expected=''):
@@ -86,10 +86,10 @@ def discover(scapy, iface, local, own_mac, ip, expected=''):
              if reply.haslayer(scapy.ARP) and reply[scapy.ARP].op == 2
              and reply[scapy.ARP].psrc == ip and reply[scapy.ARP].pdst == local}
     if len(found) != 1 or own_mac in found:
-        raise PrerequisiteError(f'S5 requires one unambiguous live MAC reply for {ip}')
+        raise PrerequisiteError(f'S2 requires one unambiguous live MAC reply for {ip}')
     value = found.pop()
     if expected and value != mac(expected):
-        raise PrerequisiteError(f'S5 live MAC for {ip} differs from the configured baseline')
+        raise PrerequisiteError(f'S2 live MAC for {ip} differs from the configured baseline')
     return value
 
 
@@ -101,7 +101,7 @@ class Forwarding:
         self.touched = False
         self.rule = ('-i', iface, '-o', iface, '-s', target, '-d', peer,
                      '-m', 'mac', '--mac-source', target_mac,
-                     '-m', 'comment', '--comment', f'pbl4-s5-{run_id}', '-j', 'ACCEPT')
+                     '-m', 'comment', '--comment', f'pbl4-s2-{run_id}', '-j', 'ACCEPT')
         self.rule_attempted = False
 
     def enable(self):
@@ -164,7 +164,7 @@ def run(config, scapy):
     target_mac = discover(scapy, iface, local, own_mac, target, options.get('target_mac', ''))
     peer_mac = discover(scapy, iface, local, own_mac, peer, options.get('client_mac', ''))
     if target_mac == peer_mac:
-        raise PrerequisiteError('S5 endpoints have the same MAC; check proxy ARP or hotspot isolation')
+        raise PrerequisiteError('S2 endpoints have the same MAC; check proxy ARP or hotspot isolation')
     sender = scapy.conf.L2socket(iface=iface)
     forwarding = Forwarding(iface, target, peer, target_mac, config['run_id'])
     forged = scapy.Ether(src=own_mac, dst=target_mac) / scapy.ARP(
@@ -220,7 +220,7 @@ def run(config, scapy):
         config['cleanup_pending'] = bool(errors)
     measurements['cleanup_errors'] = errors
     if failure:
-        event(config, 'error', message=f'S5 {type(failure).__name__}; inspect local permissions and forwarding')
+        event(config, 'error', message=f'S2 {type(failure).__name__}; inspect local permissions and forwarding')
     return result('ARP send/restore operations finished. Verify Target ARP cache and connectivity independently.',
                   measurements, outcome='INCONCLUSIVE' if cancelled or errors or failure else 'OBSERVED',
                   cleanup_pending=bool(errors))
@@ -228,21 +228,21 @@ def run(config, scapy):
 
 def execute(config):
     if not sys.platform.startswith('linux'):
-        raise PrerequisiteError('Real S5 currently requires a Linux attacker (native or Docker)')
+        raise PrerequisiteError('Real S2 currently requires a Linux attacker (native or Docker)')
     try:
         import scapy.all as scapy
     except ImportError as exc:
         raise PrerequisiteError('Install attacker/requirements.txt (Scapy missing)') from exc
     # Independent controllers sharing a network namespace must not race sysctl restoration.
     namespace = os.stat('/proc/self/ns/net').st_ino
-    descriptor = os.open(f'/tmp/pbl4-s5-{namespace}.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    descriptor = os.open(f'/tmp/pbl4-s2-{namespace}.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, 'w') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise PrerequisiteError('Another S5 worker is using this network namespace') from exc
+            raise PrerequisiteError('Another S2 worker is using this network namespace') from exc
         return run(config, scapy)
 
 
 if __name__ == '__main__':
-    sys.exit(main('S5', execute))
+    sys.exit(main('S2', execute))

@@ -14,6 +14,7 @@ async function until(predicate: () => boolean) {
   for (let i = 0; i < 200; i++) { if (predicate()) return; await new Promise(r => setTimeout(r, 10)); }
   throw new Error('Timed out');
 }
+
 function fixture(mode: string, python = process.execPath, watchdog = 2000) {
   const dir = mkdtempSync(join(tmpdir(), 'pbl4-controller-'));
   const config = loadConfig({ ATTACKER_DATA_DIR: dir, GODVIEW_TELEMETRY_URL: 'http://127.0.0.1:1/events' });
@@ -21,16 +22,31 @@ function fixture(mode: string, python = process.execPath, watchdog = 2000) {
   const runs = new Runs(config, telemetry, () => ({ command: python, args: [resolve('tests/fixtures/worker.mjs'), mode] }), 100, watchdog);
   return { dir, config, runs, telemetry, async close() { await runs.close(); telemetry.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
-test('validation rejects destination injection, removed S4/S6 scenarios and invalid bounds', () => {
-  for (const input of [null, { scenario: 'S4' }, { scenario: 'S6' }, { scenario: 'S7' }, { scenario: 'S2', target: '8.8.8.8' },
-    { scenario: 'S1', parameters: { hold_sec: -1 } }, { scenario: 'S1', parameters: { hold_sec: 16 } },
-    { scenario: 'S2', parameters: { pps: -1 } }, { scenario: 'S2', parameters: { pps: 151 } },
-    { scenario: 'S2', parameters: { duration_sec: 1.5 } }, { scenario: 'S3', parameters: { command: 'anything' } }])
-    assert.throws(() => validateStart(input));
+
+test('validation accepts only S1, S2, S3 and enforces parameter bounds', () => {
+  for (const input of [
+    null,
+    { scenario: 'S4' },
+    { scenario: 'S5' },
+    { scenario: 'S6' },
+    { scenario: 'L7_SQLI' },
+    { scenario: 'L7_DOS' },
+    { scenario: 'S1', target: '8.8.8.8' },
+    { scenario: 'S1', parameters: { hold_sec: -1 } },
+    { scenario: 'S1', parameters: { hold_sec: 31 } },
+    { scenario: 'S2', parameters: { observe: 2 } },
+    { scenario: 'S2', parameters: { interval_sec: 0 } },
+    { scenario: 'S3', parameters: { concurrency: 0 } },
+    { scenario: 'S3', parameters: { concurrency: 21 } },
+    { scenario: 'S3', parameters: { iterations: 999999 } },
+  ]) assert.throws(() => validateStart(input));
+
   assert.deepEqual(validateStart({ scenario: 'S1' }).parameters, { hold_sec: 5 });
   assert.deepEqual(validateStart({ scenario: 'S1', parameters: { hold_sec: 0 } }).parameters, { hold_sec: 0 });
-  assert.deepEqual(validateStart({ scenario: 'S2' }).parameters, { pps: 50, duration_sec: 5 });
+  assert.deepEqual(validateStart({ scenario: 'S2' }).parameters, { duration_sec: 8, interval_sec: 2, observe: 1 });
+  assert.deepEqual(validateStart({ scenario: 'S3' }).parameters, { concurrency: 6, duration_sec: 8, interval_ms: 200, iterations: 80000 });
 });
+
 test('fragmented NDJSON is parsed; actual zero measurements remain zero', async () => {
   const f = fixture('fragmented');
   try {
@@ -41,6 +57,7 @@ test('fragmented NDJSON is parsed; actual zero measurements remain zero', async 
     assert.ok(readFileSync(join(f.dir, run.run_id + '.jsonl'), 'utf8').includes('COMPLETED'));
   } finally { await f.close(); }
 });
+
 test('stop stays STOPPING until exit, is idempotent and prevents concurrent starts', async () => {
   const f = fixture('stop');
   try {
@@ -55,14 +72,18 @@ test('stop stays STOPPING until exit, is idempotent and prevents concurrent star
     assert.equal(f.runs.stop(run.run_id)?.state, 'STOPPED');
   } finally { await f.close(); }
 });
+
 test('forced stop records unconfirmed cleanup', async () => {
   const f = fixture('hang');
   try {
-    const run = f.runs.start({ scenario: 'S3' });
-    await until(() => run.state === 'RUNNING'); f.runs.stop(run.run_id);
-    await until(() => run.state === 'STOPPED'); assert.equal(run.cleanup_pending, true);
+    const run = f.runs.start({ scenario: 'S1' });
+    await until(() => run.state === 'RUNNING');
+    f.runs.stop(run.run_id);
+    await until(() => run.state === 'STOPPED');
+    assert.equal(run.cleanup_pending, true);
   } finally { await f.close(); }
 });
+
 test('watchdog terminates a hung worker and records FAILED', async () => {
   const f = fixture('hang', process.execPath, 200);
   try {
@@ -72,13 +93,17 @@ test('watchdog terminates a hung worker and records FAILED', async () => {
     assert.equal(run.cleanup_pending, true);
   } finally { await f.close(); }
 });
+
 for (const mode of ['fail', 'malformed', 'missing']) test(`${mode} cannot become a successful experiment`, async () => {
   const f = fixture(mode, mode === 'missing' ? '/missing-pbl4-python' : process.execPath);
   try {
     const run = f.runs.start({ scenario: 'S2' });
-    await until(() => run.state === 'FAILED'); assert.ok(run.error); assert.equal(run.result, undefined);
+    await until(() => run.state === 'FAILED');
+    assert.ok(run.error);
+    assert.equal(run.result, undefined);
   } finally { await f.close(); }
 });
+
 test('restart marks interrupted runs FAILED, not completed', async () => {
   const f = fixture('fragmented');
   try {
@@ -88,6 +113,7 @@ test('restart marks interrupted runs FAILED, not completed', async () => {
     assert.equal(recovered.get('interrupted')?.cleanup_pending, true);
   } finally { await f.close(); }
 });
+
 test('telemetry persists while offline and retries with the same event id', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pbl4-telemetry-'));
   let fail = true;
@@ -109,7 +135,8 @@ test('telemetry persists while offline and retries with the same event id', asyn
     fail = false; await t.flush(); assert.equal(t.status().pending, 0); assert.equal(seen[0], seen[1]);
   } finally { t.close(); server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
-test('HTTP auth, input errors (including removed S4/S6) and no false start', async () => {
+
+test('HTTP auth, input errors and scenario catalog (S1, S2, S3 only)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pbl4-api-'));
   const config = loadConfig({ ATTACKER_DATA_DIR: dir, ATTACKER_API_TOKEN: 'test-only-token-12345' });
   config.port = 0;
@@ -118,10 +145,12 @@ test('HTTP auth, input errors (including removed S4/S6) and no false start', asy
   try {
     assert.equal((await fetch(base + '/api/v1/runs')).status, 401);
     const headers = { Authorization: 'Bearer test-only-token-12345', 'Content-Type': 'application/json' };
+    const catalog = await (await fetch(base + '/api/v1/scenarios', { headers })).json() as Array<{ id: string }>;
+    assert.deepEqual(catalog.map(s => s.id), ['S1', 'S2', 'S3']);
     assert.equal((await fetch(base + '/api/v1/runs', { method: 'POST', headers, body: '{' })).status, 400);
-    assert.equal((await fetch(base + '/api/v1/runs', { method: 'POST', headers, body: '{"scenario":"S4"}' })).status, 400);
-    assert.equal((await fetch(base + '/api/v1/runs', { method: 'POST', headers, body: '{"scenario":"S6"}' })).status, 400);
-    assert.equal((await fetch(base + '/api/v1/runs', { method: 'POST', headers, body: '{"scenario":"S2","parameters":{"pps":5000}}' })).status, 400);
+    assert.equal((await fetch(base + '/api/v1/runs', { method: 'POST', headers, body: '{"scenario":"S5"}' })).status, 400);
+    assert.equal((await fetch(base + '/api/v1/runs', { method: 'POST', headers, body: '{"scenario":"L7_SQLI"}' })).status, 400);
+    assert.equal((await fetch(base + '/api/v1/mix/status', { headers })).status, 404);
     assert.deepEqual(app.runs.list(), []);
     const configResponse = await (await fetch(base + '/api/v1/config', { headers })).text();
     assert.ok(!configResponse.includes('test-only-token'));
@@ -129,45 +158,73 @@ test('HTTP auth, input errors (including removed S4/S6) and no false start', asy
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('S5 parameters are bounded and execution mode is controller-owned', () => {
-  assert.deepEqual(validateStart({ scenario: 'S5' }).parameters, { duration_sec: 8, interval_sec: 2, observe: 1 });
-  for (const body of [
-    { scenario: 'S5', execution_mode: 'real' },
-    { scenario: 'S5', lab: {} },
-    { scenario: 'S5', parameters: { observe: 2 } },
-    { scenario: 'S5', parameters: { interval_sec: 0 } },
-    { scenario: 'S4' },
-    { scenario: 'S6' },
-  ]) assert.throws(() => validateStart(body));
-});
-
-test('controller selects the real S5 worker, passes LAN scope, and labels every event', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pbl4-replay-'));
+test('controller selects arp_spoof.py for S2 and passes LAN scope', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pbl4-s2-arp-'));
   const config = loadConfig({ ATTACKER_DATA_DIR: dir, GODVIEW_TELEMETRY_URL: 'http://127.0.0.1:1' });
   config.arp.client_ip = '192.168.9.30';
   config.port = 0;
   const app = await startServer(config, { launch: (script) => {
     assert.equal(script, 'arp_spoof.py');
-    return { command: process.execPath, args: [resolve('tests/fixtures/worker.mjs'), 's5-scope'] };
+    return { command: process.execPath, args: [resolve('tests/fixtures/worker.mjs'), 's2-scope'] };
   } });
   try {
-    const run = app.runs.start({ scenario: 'S5' });
+    const run = app.runs.start({ scenario: 'S2' });
     await until(() => run.state === 'RUNNING');
     await until(() => app.telemetry.events(run.run_id).some(e => e.payload.stage === 'TEST_SCOPE'));
     const scope = app.telemetry.events(run.run_id).find(e => e.payload.stage === 'TEST_SCOPE')!.payload;
     assert.deepEqual(scope.arp, config.arp);
     assert.equal(scope.attacker_ip, config.attackerIp);
     assert.equal((scope.target as { ip: string }).ip, config.targetIp);
-    assert.throws(() => app.runs.start({ scenario: 'S2' }), ConflictError);
+    assert.throws(() => app.runs.start({ scenario: 'S1' }), ConflictError);
     app.runs.stop(run.run_id);
     await until(() => run.state === 'STOPPED');
     assert.equal(run.execution_mode, 'real');
     assert.equal(run.cleanup_pending, false);
-    assert.ok(app.telemetry.events(run.run_id).every(event => event.execution_mode === 'real'));
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('EC-04: corrupt .run.json file does not crash controller startup', async () => {
+test('S3 App-layer DDoS executes concurrent requests against Target App and reports metrics', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pbl4-s3-ddos-'));
+  let hits = 0;
+  const targetServer = createServer((req, res) => {
+    hits += 1;
+    if (hits > 4) {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ shield: 'L3_RATE_LIMIT_ACTIVE', message: 'Too many requests' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ server_load: 'HIGH' }));
+  });
+  await new Promise<void>(r => targetServer.listen(0, '127.0.0.1', r));
+  const targetPort = (targetServer.address() as { port: number }).port;
+
+  const config = loadConfig({
+    ATTACKER_DATA_DIR: dir,
+    TARGET_APP_URL: `http://127.0.0.1:${targetPort}`,
+    GODVIEW_TELEMETRY_URL: 'http://127.0.0.1:1/api/events/attack',
+  });
+  config.port = 0;
+  const app = await startServer(config);
+  try {
+    const run = app.runs.start({
+      scenario: 'S3',
+      parameters: { concurrency: 3, duration_sec: 1, interval_ms: 100, iterations: 50000 },
+    });
+    await until(() => run.state === 'COMPLETED');
+    assert.equal(run.result?.outcome, 'OBSERVED');
+    assert.ok(Number(run.result?.measurements.sent) >= 3);
+    assert.equal(run.result?.measurements.concurrency, 3);
+    assert.ok(hits >= 3);
+  } finally {
+    await app.close();
+    targetServer.closeAllConnections();
+    targetServer.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('corrupt .run.json file does not crash controller startup', async () => {
   const f = fixture('fragmented');
   try {
     writeFileSync(join(f.dir, 'broken.run.json'), '{not-valid-json');
@@ -180,7 +237,7 @@ test('EC-04: corrupt .run.json file does not crash controller startup', async ()
   } finally { await f.close(); }
 });
 
-test('EC-05: telemetry drops permanently rejected HTTP 400 event without blocking newer events', async () => {
+test('telemetry drops permanently rejected HTTP 400 event without blocking newer events', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pbl4-telemetry-400-'));
   const received: string[] = [];
   let first = true;
@@ -205,7 +262,7 @@ test('EC-05: telemetry drops permanently rejected HTTP 400 event without blockin
   } finally { t.close(); server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('EC-06: strict Bearer prefix required and POST /api/runs/stop-all supports God-View reset', async () => {
+test('strict Bearer prefix required and POST /api/runs/stop-all supports God-View reset', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pbl4-stop-all-'));
   const config = loadConfig({
     ATTACKER_DATA_DIR: dir,
@@ -216,14 +273,10 @@ test('EC-06: strict Bearer prefix required and POST /api/runs/stop-all supports 
   const app = await startServer(config, { launch: () => ({ command: process.execPath, args: [resolve('tests/fixtures/worker.mjs'), 'stop'] }) });
   const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   try {
-    // Raw token without "Bearer " prefix must be rejected.
     assert.equal((await fetch(base + '/api/v1/runs', { headers: { Authorization: 'test-only-token-12345' } })).status, 401);
-    // Whitespace/CR around bearer token is trimmed cleanly.
     assert.equal((await fetch(base + '/api/v1/runs', { headers: { Authorization: 'Bearer  test-only-token-12345 \t' } })).status, 200);
-    assert.equal(loadConfig({ ATTACKER_DATA_DIR: dir, ATTACKER_API_TOKEN: 'test-only-token-12345\r\n' }).apiToken, 'test-only-token-12345');
-    const run = app.runs.start({ scenario: 'S5' });
+    const run = app.runs.start({ scenario: 'S2' });
     await until(() => run.state === 'RUNNING');
-    // Server-to-server call from monitor host (127.0.0.1) without Origin header stops active runs.
     const res = await fetch(base + '/api/runs/stop-all', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-let selected = null, currentScenarioId = 'S2', definitions = [], mixDefinitions = [], connected = false, busy = false, active = null, mixStatus = null, requested = null;
+let selected = null, currentScenarioId = 'S1', definitions = [], connected = false, busy = false, active = null, requested = null;
 let logAutoScroll = true;
 
 const UI_ICON_PATHS = {
@@ -48,28 +48,10 @@ function makeStatusIconPill(state) {
 }
 
 const DEFAULT_SCENARIOS = [
-  { id: 'S1', layer: 'L2', name: 'Chuỗi SSH lab', description: 'SSH thật; reconnect, giữ phiên và thao tác tệp mẫu có phạm vi. Không cài backdoor hoặc xóa log hệ thống.', defaults: { hold_sec: 5 } },
-  { id: 'S2', layer: 'L1', name: 'SYN có giới hạn', description: 'Raw SYN qua Scapy; không tự chuyển sang TCP connect khi thiếu quyền.', defaults: { pps: 50, duration_sec: 5 } },
-  { id: 'S3', layer: 'L2', name: 'Giới hạn file descriptor', description: 'Tiến trình Python riêng trên Target qua SSH; đọc giới hạn FD thật.', defaults: { max_fds: 128, hold_sec: 3 } },
-  { id: 'S5', layer: 'L1', name: 'ARP Spoofing (L2 MitM)', description: 'Đầu độc bảng ARP và khôi phục hai endpoint sau khi hoàn tất.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
-  { id: 'L7_SQLI', layer: 'L3', name: 'SQL Injection (L3)', description: "Tấn công SQL Injection (POST /api/auth/login · admin' --) kiểm chứng Khiên L3 Anti-SQLi & Auto-Block.", defaults: { duration_sec: 8, interval_ms: 500 } },
-  { id: 'L7_DOS', layer: 'L3', name: 'Heavy CPU DoS (L3)', description: 'Tấn công lặp GET /api/reports/analytics?iterations=80000 kiểm chứng Rate Limiter L3 & Auto-Block.', defaults: { duration_sec: 8, interval_ms: 500 } },
+  { id: 'S1', layer: 'L2', name: 'SSH tới máy server', description: 'Kết nối SSH thật tới Target Server và giữ phiên an toàn (sẵn sàng mở rộng thao tác hậu SSH).', defaults: { hold_sec: 5 } },
+  { id: 'S2', layer: 'L1', name: 'ARP Spoofing (L2 MitM)', description: 'Đầu độc bảng ARP và khôi phục hai endpoint sau khi hoàn tất.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
+  { id: 'S3', layer: 'L3', name: 'DDoS tầng ứng dụng (L7)', description: 'Bắn đồng thời nhiều luồng HTTP nặng (GET /api/reports/analytics) kiểm chứng Khiên L3 Rate Limit & Auto-Block.', defaults: { concurrency: 6, duration_sec: 8, interval_ms: 200, iterations: 80000 } },
 ];
-
-const DEFAULT_MIX_SCENARIOS = [
-  { id: 'S2', layer: 'L1', name: 'TCP SYN Flood' },
-  { id: 'S5', layer: 'L1', name: 'ARP Spoofing' },
-  { id: 'S1', layer: 'L2', name: 'Chuỗi SSH Lab' },
-  { id: 'S3', layer: 'L2', name: 'FD Exhaustion' },
-  { id: 'L7_SQLI', layer: 'L3', name: 'SQL Injection' },
-  { id: 'L7_DOS', layer: 'L3', name: 'Heavy CPU DoS' },
-];
-
-const PRESETS = {
-  'concurrent-3layer': { mode: 'concurrent', scenarios: ['S2', 'S3', 'L7_SQLI', 'L7_DOS'], duration_sec: 15, phase_duration_sec: 4, switch_gap_ms: 300, rounds: 1 },
-  'rotation-fast': { mode: 'rotation', scenarios: ['S2', 'S3', 'L7_SQLI', 'L7_DOS'], duration_sec: 20, phase_duration_sec: 4, switch_gap_ms: 300, rounds: 2 },
-  'rotation-all6': { mode: 'rotation', scenarios: ['S1', 'S2', 'S3', 'S5', 'L7_SQLI', 'L7_DOS'], duration_sec: 30, phase_duration_sec: 4, switch_gap_ms: 300, rounds: 0 },
-};
 
 async function api(path, method = 'GET', body, timeoutMs = 5000) {
   const fullPath = path.startsWith('/') ? path : '/api/v1/' + path;
@@ -104,10 +86,6 @@ function setConnectionBadge(isReachable) {
   }
 }
 
-function isMixActive() {
-  return Boolean(mixStatus && ['STARTING', 'RUNNING', 'STOPPING'].includes(mixStatus.state));
-}
-
 function switchTab(attrBtn, attrPane, target) {
   document.querySelectorAll(`[${attrBtn}]`).forEach(btn => {
     btn.classList.toggle('is-active', btn.getAttribute(attrBtn) === target);
@@ -121,36 +99,6 @@ function syncSidebarScenario(scenarioId) {
   document.querySelectorAll('[data-nav-scenario]').forEach(btn => {
     btn.classList.toggle('is-active', btn.getAttribute('data-nav-scenario') === scenarioId);
   });
-  if ($('nav-mix')) $('nav-mix').classList.remove('is-active');
-}
-
-function renderMixScenarioCards(items, checkedSet) {
-  const container = $('mix-scenarios');
-  const currentChecked = checkedSet || new Set(
-    [...container.querySelectorAll('input[data-mix-scenario]:checked')].map(el => el.value),
-  );
-  const initialDefault = currentChecked.size === 0 ? new Set(['S2', 'S3', 'L7_SQLI', 'L7_DOS']) : currentChecked;
-  container.replaceChildren();
-  for (const item of items) {
-    const label = document.createElement('label');
-    label.className = 'scenario-card';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.value = item.id;
-    cb.dataset.mixScenario = item.id;
-    cb.checked = initialDefault.has(item.id);
-    const info = document.createElement('div');
-    const title = document.createElement('div');
-    const badge = document.createElement('span');
-    badge.className = 'layer';
-    badge.textContent = item.layer;
-    title.append(badge, document.createTextNode(' ' + item.id));
-    const sub = document.createElement('small');
-    sub.textContent = item.name;
-    info.append(title, sub);
-    label.append(cb, info);
-    container.append(label);
-  }
 }
 
 function selectScenario(scenarioId) {
@@ -175,10 +123,12 @@ function renderParameters() {
     label.textContent = name;
     const input = document.createElement('input');
     input.type = 'number';
-    input.step = name === 'interval_ms' ? '50' : '1';
+    input.step = name === 'interval_ms' ? '50' : name === 'iterations' ? '10000' : '1';
     input.min = name === 'interval_ms'
-      ? '100'
-      : (name === 'observe' || (val === 'S1' && name === 'hold_sec')) ? '0' : '1';
+      ? '50'
+      : name === 'iterations'
+        ? '10000'
+        : (name === 'observe' || (val === 'S1' && name === 'hold_sec')) ? '0' : '1';
     input.value = value;
     input.dataset.parameter = name;
     label.append(input);
@@ -194,13 +144,6 @@ function applyBadgeClass(el, state) {
   else if (state === 'STOPPING') el.classList.add('stopping');
   else if (state === 'FAILED') el.classList.add('failed');
   else if (state === 'STOPPED') el.classList.add('stopped');
-}
-
-function statusPillClass(state) {
-  if (state === 'COMPLETED' || state === 'RUNNING' || state === 'STARTING') return 'st-pill ok';
-  if (state === 'FAILED') return 'st-pill err';
-  if (state === 'STOPPING') return 'st-pill warn';
-  return 'st-pill';
 }
 
 function formatTime(iso) {
@@ -225,16 +168,15 @@ function summarizeResult(run) {
   if (run.result && typeof run.result === 'object') {
     if (run.result.summary) return String(run.result.summary);
     if (run.result.outcome) return String(run.result.outcome);
-    if (run.result.status) return String(run.result.status);
   }
   return run.state === 'RUNNING' ? 'In progress…' : '—';
 }
 
 function classifyLogLine(payload) {
   const txt = JSON.stringify(payload || {}).toUpperCase();
-  if (txt.includes('BLOCKED') || txt.includes('DROPPED') || txt.includes('MITIGAT')) return ['is-blocked', 'BLOCKED'];
+  if (txt.includes('BLOCKED') || txt.includes('DROPPED') || txt.includes('MITIGAT') || txt.includes('RATE_LIMITED') || txt.includes('IP_BANNED')) return ['is-blocked', 'BLOCKED'];
   if (txt.includes('ERROR') || txt.includes('FAILED') || txt.includes('TIMEOUT')) return ['is-error', 'ERROR'];
-  if (txt.includes('EXPLOIT') || txt.includes('COMPROMIS') || txt.includes('SUCCESS') || txt.includes('BYPASS')) return ['is-exploited', 'EXPLOIT'];
+  if (txt.includes('EXPLOIT') || txt.includes('COMPROMIS') || txt.includes('CONNECTED') || txt.includes('ARP_REPLY')) return ['is-exploited', 'ACTIVE'];
   if (txt.includes('COMPLETED') || txt.includes('DONE') || txt.includes('CLEAN')) return ['is-ok', 'OK'];
   return ['is-sent', 'SENT'];
 }
@@ -273,79 +215,21 @@ function renderEvents(events) {
   }
 }
 
-function renderMixStatus() {
-  const status = mixStatus;
-  const stateEl = $('mix-state');
-  const metaEl = $('mix-meta');
-  const tbody = $('mix-children');
-  if (!status || !status.campaign_id) {
-    stateEl.textContent = 'IDLE';
-    applyBadgeClass(stateEl, 'IDLE');
-    metaEl.textContent = 'Chưa chạy chiến dịch Mix nào.';
-    tbody.innerHTML = '<tr><td colspan="6" class="muted">Chưa có kịch bản con.</td></tr>';
-    return;
-  }
-  stateEl.textContent = status.state;
-  applyBadgeClass(stateEl, status.state);
-  const activeText = status.active_scenarios.length ? status.active_scenarios.join(', ') : '—';
-  const roundText = status.mode === 'rotation'
-    ? ` · Vòng ${status.round}/${status.rounds === 0 ? '∞' : status.rounds} · Pha ${status.phase_index}`
-    : '';
-  metaEl.textContent = `Campaign ${status.campaign_id.slice(0, 8)} · ${status.mode.toUpperCase()}${roundText} · Đang chạy: ${activeText}`;
-
-  tbody.replaceChildren();
-  if (!status.child_runs || status.child_runs.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" class="muted">Đang khởi tạo kịch bản con…</td></tr>';
-    return;
-  }
-  for (const child of status.child_runs) {
-    const tr = document.createElement('tr');
-    const detailParts = [];
-    if (child.summary) detailParts.push(child.summary);
-    if (child.error) detailParts.push('Lỗi: ' + child.error);
-    if (child.cleanup_pending) detailParts.push('Cần kiểm tra dọn dẹp Target');
-    const cells = [
-      `${child.scenario} (${child.execution_mode})`,
-      child.layer,
-      `P${child.phase_index} / R${child.round}`,
-      child.state,
-      child.outcome || '—',
-      detailParts.join(' · ') || '—',
-    ];
-    cells.forEach((text, idx) => {
-      const td = document.createElement('td');
-      if (idx === 3) {
-        td.append(makeStatusIconPill(child.state));
-      } else {
-        td.textContent = text;
-        td.title = text;
-      }
-      tr.append(td);
-    });
-    tbody.append(tr);
-  }
-}
-
 function buttons() {
-  const mixRunning = isMixActive();
-  const anyActive = Boolean(active) || mixRunning;
+  const anyActive = Boolean(active);
   const startBtn = $('start');
   startBtn.disabled = !connected || busy || anyActive;
   startBtn.innerHTML = anyActive || busy
     ? `${uiIcon('loader-2', 12, 'caido-spin')}<span>RUNNING</span>`
     : `${uiIcon('play', 12)}<span>LAUNCH</span>`;
   $('stop').disabled = !connected || !active || active.state === 'STOPPING';
-  $('mix-start').disabled = !connected || busy || anyActive;
-  $('mix-stop').disabled = !connected || !mixRunning || mixStatus?.state === 'STOPPING';
-  $('stop-all').disabled = !connected || !anyActive;
 }
 
 async function refresh() {
-  const [runs, config, currentMix] = await Promise.all([api('runs'), api('config'), api('mix/status')]);
+  const [runs, config] = await Promise.all([api('runs'), api('config')]);
   connected = true;
   setConnectionBadge(true);
-  mixStatus = currentMix;
-  active = runs.find(r => !r.campaign_id && ['STARTING', 'RUNNING', 'STOPPING'].includes(r.state));
+  active = runs.find(r => ['STARTING', 'RUNNING', 'STOPPING'].includes(r.state));
   $('target').textContent = `Attacker ${config.attacker_ip} -> Target ${config.target_ip} · SSH :${config.ssh_port} · HTTP :${config.http_port} | Pending telemetry: ${config.telemetry.pending}${config.telemetry.delivery_error ? ' · God-View err: ' + config.telemetry.delivery_error : ''}`;
 
   const countLabel = $('run-count-label');
@@ -355,17 +239,16 @@ async function refresh() {
   const tbody = $('runs');
   tbody.replaceChildren();
   if (runs.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" class="muted">No runs yet. Select a scenario and press LAUNCH ATTACK.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="muted">No runs yet. Select S1, S2, or S3 and press LAUNCH.</td></tr>';
   } else {
     for (const run of runs) {
       const tr = document.createElement('tr');
       if (run.run_id === selected) tr.classList.add('is-selected');
-      const tag = run.campaign_id ? ` [MIX:${run.mix_mode}]` : '';
       const cells = [
         run.run_id.slice(0, 8),
         formatTime(run.started_at),
-        `${run.scenario}${tag}`,
-        `${config.target_ip}:${config.http_port}`,
+        run.scenario,
+        `${config.target_ip}:${run.scenario === 'S1' ? config.ssh_port : config.http_port}`,
         formatDuration(run),
         run.state,
         summarizeResult(run),
@@ -399,7 +282,6 @@ async function refresh() {
     const events = await api('events?run_id=' + encodeURIComponent(run.run_id));
     renderEvents(events);
   }
-  renderMixStatus();
   buttons();
 }
 
@@ -416,24 +298,6 @@ async function update() {
 /* ── UI NAVIGATION & TABS ────────────────────────────────────────────────── */
 definitions = [...DEFAULT_SCENARIOS];
 selectScenario(currentScenarioId);
-renderMixScenarioCards(DEFAULT_MIX_SCENARIOS);
-
-document.querySelectorAll('[data-history-tab]').forEach(btn => {
-  btn.addEventListener('click', () => switchTab('data-history-tab', 'data-history-pane', btn.dataset.historyTab));
-});
-
-document.querySelectorAll('[data-editor-tab]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const target = btn.dataset.editorTab;
-    switchTab('data-editor-tab', 'data-editor-pane', target);
-    if (target === 'mix') {
-      document.querySelectorAll('[data-nav-scenario]').forEach(b => b.classList.remove('is-active'));
-      if ($('nav-mix')) $('nav-mix').classList.add('is-active');
-    } else {
-      syncSidebarScenario(currentScenarioId);
-    }
-  });
-});
 
 document.querySelectorAll('[data-console-tab]').forEach(btn => {
   btn.addEventListener('click', () => switchTab('data-console-tab', 'data-console-pane', btn.dataset.consoleTab));
@@ -441,42 +305,22 @@ document.querySelectorAll('[data-console-tab]').forEach(btn => {
 
 document.querySelectorAll('[data-nav-scenario]').forEach(btn => {
   btn.addEventListener('click', () => {
-    const id = btn.dataset.navScenario;
-    switchTab('data-editor-tab', 'data-editor-pane', 'single');
-    selectScenario(id);
+    selectScenario(btn.dataset.navScenario);
     notice('');
   });
 });
 
-if ($('nav-mix')) {
-  $('nav-mix').addEventListener('click', () => {
-    switchTab('data-editor-tab', 'data-editor-pane', 'mix');
-    switchTab('data-history-tab', 'data-history-pane', 'mix');
-    document.querySelectorAll('[data-nav-scenario]').forEach(b => b.classList.remove('is-active'));
-    $('nav-mix').classList.add('is-active');
-  });
-}
+if ($('nav-preflight')) $('nav-preflight').addEventListener('click', () => $('token').focus());
+if ($('nav-console')) $('nav-console').addEventListener('click', () => switchTab('data-console-tab', 'data-console-pane', 'events'));
 
-if ($('nav-preflight')) {
-  $('nav-preflight').addEventListener('click', () => $('token').focus());
-}
-if ($('nav-history')) {
-  $('nav-history').addEventListener('click', () => switchTab('data-history-tab', 'data-history-pane', 'runs'));
-}
-if ($('nav-console')) {
-  $('nav-console').addEventListener('click', () => switchTab('data-console-tab', 'data-console-pane', 'events'));
-}
 if ($('btn-collapse-sidebar')) {
   $('btn-collapse-sidebar').addEventListener('click', () => {
     const collapsed = $('caido-shell').classList.toggle('is-collapsed');
     const icon = $('collapse-icon');
-    if (icon) {
-      icon.innerHTML = collapsed
-        ? UI_ICON_PATHS['panel-left-open']
-        : UI_ICON_PATHS['panel-left-close'];
-    }
+    if (icon) icon.innerHTML = collapsed ? UI_ICON_PATHS['panel-left-open'] : UI_ICON_PATHS['panel-left-close'];
   });
 }
+
 if ($('btn-log-autoscroll')) {
   $('btn-log-autoscroll').addEventListener('click', () => {
     logAutoScroll = !logAutoScroll;
@@ -486,16 +330,16 @@ if ($('btn-log-autoscroll')) {
     btn.title = logAutoScroll ? 'Auto-scroll ON (click to pause)' : 'Auto-scroll PAUSED (click to resume)';
   });
 }
+
 if ($('btn-log-clear')) {
   $('btn-log-clear').addEventListener('click', () => {
     $('events').textContent = 'Console cleared. Waiting for next update…';
   });
 }
-if ($('notice')) {
-  $('notice').addEventListener('click', () => notice(''));
-}
 
-/* ── HORIZONTAL PANE RESIZER (VS Code terminal style) ────────────────────── */
+if ($('notice')) $('notice').addEventListener('click', () => notice(''));
+
+/* ── HORIZONTAL PANE RESIZER ─────────────────────────────────────────────── */
 (function initPaneResizer() {
   const workspace = $('caido-workspace');
   const resizer = $('pane-resizer');
@@ -510,17 +354,14 @@ if ($('notice')) {
   function applyPct(pct, save = false) {
     const clamped = Math.max(12, Math.min(82, Number(pct) || DEFAULT_PCT));
     workspace.style.setProperty('--history-h', `${clamped.toFixed(2)}%`);
-    if (save) {
-      try { localStorage.setItem(STORAGE_KEY, clamped.toFixed(2)); } catch {}
-    }
+    if (save) { try { localStorage.setItem(STORAGE_KEY, clamped.toFixed(2)); } catch {} }
   }
 
   function applyPx(topPx, save = false) {
     const rect = workspace.getBoundingClientRect();
     if (!rect.height) return;
     const maxTop = Math.max(MIN_TOP_PX, rect.height - MIN_BOTTOM_PX - RESIZER_PX);
-    const clampedPx = Math.max(MIN_TOP_PX, Math.min(maxTop, topPx));
-    applyPct((clampedPx / rect.height) * 100, save);
+    applyPct((Math.max(MIN_TOP_PX, Math.min(maxTop, topPx)) / rect.height) * 100, save);
   }
 
   try {
@@ -528,26 +369,20 @@ if ($('notice')) {
     if (saved) applyPct(parseFloat(saved), false);
   } catch {}
 
-  let dragging = false;
-  let lastTopPx = null;
-
+  let dragging = false, lastTopPx = null;
   resizer.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    dragging = true;
-    lastTopPx = null;
+    dragging = true; lastTopPx = null;
     resizer.classList.add('is-dragging');
     document.body.classList.add('is-resizing-split');
     resizer.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
-
   resizer.addEventListener('pointermove', (e) => {
     if (!dragging) return;
-    const rect = workspace.getBoundingClientRect();
-    lastTopPx = e.clientY - rect.top;
+    lastTopPx = e.clientY - workspace.getBoundingClientRect().top;
     applyPx(lastTopPx, false);
   });
-
   function stopDrag(e) {
     if (!dragging) return;
     dragging = false;
@@ -556,50 +391,23 @@ if ($('notice')) {
     try { resizer.releasePointerCapture(e.pointerId); } catch {}
     if (lastTopPx !== null) applyPx(lastTopPx, true);
   }
-
   resizer.addEventListener('pointerup', stopDrag);
   resizer.addEventListener('pointercancel', stopDrag);
-
-  resizer.addEventListener('dblclick', () => {
-    applyPct(DEFAULT_PCT, true);
-  });
-
+  resizer.addEventListener('dblclick', () => applyPct(DEFAULT_PCT, true));
   resizer.addEventListener('keydown', (e) => {
     const rect = workspace.getBoundingClientRect();
     const curPx = resizer.getBoundingClientRect().top - rect.top;
-    if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      applyPx(curPx - 24, true);
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      applyPx(curPx + 24, true);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      applyPct(DEFAULT_PCT, true);
-    }
+    if (e.key === 'ArrowUp') { e.preventDefault(); applyPx(curPx - 24, true); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); applyPx(curPx + 24, true); }
+    else if (e.key === 'Enter') { e.preventDefault(); applyPct(DEFAULT_PCT, true); }
   });
 })();
 
-/* ── PRESETS & CONTROLLER ACTIONS ────────────────────────────────────────── */
-document.querySelectorAll('[data-preset]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const preset = PRESETS[btn.dataset.preset];
-    if (!preset) return;
-    $('mix-mode').value = preset.mode;
-    $('mix-duration').value = preset.duration_sec;
-    $('mix-phase').value = preset.phase_duration_sec;
-    $('mix-gap').value = preset.switch_gap_ms;
-    $('mix-rounds').value = preset.rounds;
-    renderMixScenarioCards(mixDefinitions.length ? mixDefinitions : DEFAULT_MIX_SCENARIOS, new Set(preset.scenarios));
-    notice(`Đã chọn preset: ${btn.textContent}`);
-  });
-});
-
+/* ── CONTROLLER ACTIONS ──────────────────────────────────────────────────── */
 $('connect').onclick = async () => {
   try {
-    [definitions, mixDefinitions] = await Promise.all([api('scenarios'), api('mix/scenarios')]);
+    definitions = await api('scenarios');
     selectScenario(currentScenarioId);
-    renderMixScenarioCards(mixDefinitions);
     notice('');
     await update();
   } catch (error) {
@@ -635,45 +443,6 @@ $('stop').onclick = async () => {
   if (!active) return;
   try { await api(`runs/${active.run_id}/stop`, 'POST', {}); notice('Đã gửi yêu cầu dừng; chờ xác nhận kết thúc và dọn dẹp.'); await update(); }
   catch (error) { notice(error); }
-};
-
-$('mix-start').onclick = async () => {
-  busy = true; buttons();
-  try {
-    const scenarios = [...document.querySelectorAll('input[data-mix-scenario]:checked')].map(el => el.value);
-    if (scenarios.length === 0) throw new Error('Hãy chọn ít nhất 1 kịch bản trong Mix Controller.');
-    const body = {
-      mode: $('mix-mode').value,
-      scenarios,
-      duration_sec: Number($('mix-duration').value),
-      phase_duration_sec: Number($('mix-phase').value),
-      switch_gap_ms: Number($('mix-gap').value),
-      rounds: Number($('mix-rounds').value),
-      parameters: {},
-    };
-    const status = await api('mix/start', 'POST', body);
-    mixStatus = status;
-    notice(`Đã khởi chạy chiến dịch Mix (${status.mode}): ${status.scenarios.join(', ')}`);
-    switchTab('data-history-tab', 'data-history-pane', 'mix');
-    await update();
-  } catch (error) { notice(error); }
-  finally { busy = false; buttons(); }
-};
-
-$('mix-stop').onclick = async () => {
-  try {
-    await api('mix/stop', 'POST', {});
-    notice('Đã gửi yêu cầu dừng chiến dịch Mix; đang chờ các tiến trình con kết thúc sạch.');
-    await update();
-  } catch (error) { notice(error); }
-};
-
-$('stop-all').onclick = async () => {
-  try {
-    await api('/api/runs/stop-all', 'POST', {});
-    notice('Đã gửi lệnh Stop All cho toàn bộ phiên đơn lẻ & chiến dịch Mix.');
-    await update();
-  } catch (error) { notice(error); }
 };
 
 async function poll() { if (connected) await update(); setTimeout(poll, 1000); }

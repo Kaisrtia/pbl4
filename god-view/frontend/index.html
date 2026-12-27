@@ -57,11 +57,6 @@
         <span>RULES</span>
         <span id="pe-rules-hit-badge" class="pe-ws-tab-count">0 HITS</span>
       </button>
-      <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="edgecases">
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 2h4M7 2v4l-3.8 6.3A1 1 0 0 0 4 13.8h8a1 1 0 0 0 .8-1.5L9 6V2"/><path d="M5.2 10h5.6"/></svg>
-        <span>EDGE CASES</span>
-        <span id="pe-edgecases-count-badge" class="pe-ws-tab-count">15 CASES</span>
-      </button>
       <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="analytics">
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 13V7M6 13V4M10 13V8M14 13V2"/></svg>
         <span>ANALYTICS</span>
@@ -229,8 +224,7 @@
           </div>
 
           <div class="l3-subflags-row" aria-label="Cờ con Khiên L7">
-            <button id="btn-subflag-sqli" class="subflag-chip">SQLi: <strong id="subflag-sqli-val">OFF</strong></button>
-            <button id="btn-subflag-ratelimit" class="subflag-chip">RateLimit: <strong id="subflag-ratelimit-val">OFF</strong></button>
+            <button id="btn-subflag-ratelimit" class="subflag-chip">RateLimit (S3): <strong id="subflag-ratelimit-val">OFF</strong></button>
           </div>
         </div>
 
@@ -281,13 +275,6 @@
             </div>
             <div class="socket-metric">
               <div class="metric-top">
-                <span class="metric-label">SYN_RECV</span>
-                <span id="metric-syn-recv" class="metric-num">0</span>
-              </div>
-              <div class="meter-bar"><div id="meter-syn-recv-fill" class="meter-fill fill-red" style="width: 0%;"></div></div>
-            </div>
-            <div class="socket-metric">
-              <div class="metric-top">
                 <span class="metric-label">TIME_WAIT</span>
                 <span id="metric-time-wait" class="metric-num">0</span>
               </div>
@@ -310,8 +297,8 @@
             <div class="card-badges">
               <span class="badge badge-normal">● NORMAL</span>
               <span class="badge badge-attack">● ATTACK</span>
-              <span id="mitm-badge-indicator" class="badge badge-mitm hidden">MITM ACTIVE [S5]</span>
-              <span id="revshell-badge-indicator" class="badge badge-revshell hidden">SSH CHAIN [S1]</span>
+              <span id="mitm-badge-indicator" class="badge badge-mitm hidden">MITM ACTIVE [S2]</span>
+              <span id="revshell-badge-indicator" class="badge badge-revshell hidden">SSH ACTIVE [S1]</span>
               <span id="shield-l1-badge" class="badge badge-shield inactive" title="Khiên Mạng L1">L1: OFF</span>
               <span id="shield-l2-badge" class="badge badge-shield inactive" title="Khiên HĐH L2">L2: OFF</span>
               <span id="shield-badge-indicator" class="badge badge-shield inactive" title="Khiên Ứng dụng L3">L3: OFF</span>
@@ -526,15 +513,10 @@
                   <option value="ALL">ALL TRAFFIC</option>
                   <option value="NORMAL">NORMAL</option>
                   <option value="ATTACK_ONLY">ALL ATTACKS</option>
-                  <optgroup label="★ CHÍNH (3 LỚP)">
-                    <option value="SYN_FLOOD">[L1] S2 · SYN Flood</option>
-                    <option value="FD_EXHAUSTION">[L2] S3 · FD Exhaustion</option>
-                    <option value="SQL_INJECTION">[L3] SQL Injection</option>
-                  </optgroup>
-                  <optgroup label="[BACKUP]">
-                    <option value="ARP_SPOOF">[L1] S5 · ARP Spoof</option>
-                    <option value="SSH_CHAIN">[L2] S1 · SSH Chain</option>
-                    <option value="HEAVY_DOS">[L3] Heavy DoS</option>
+                  <optgroup label="DEMO SCENARIOS (3)">
+                    <option value="SSH_CHAIN">[L2] S1 · SSH Server</option>
+                    <option value="ARP_SPOOF">[L1] S2 · ARP Spoofing</option>
+                    <option value="HEAVY_DOS">[L3] S3 · App DDoS</option>
                   </optgroup>
                 </select>
               </div>
@@ -606,10 +588,10 @@
           <div class="pr-kpi-card is-rules">
             <div class="pr-kpi-top">
               <span class="pr-kpi-step">ACTIVE RULES</span>
-              <span class="pr-verdict-pill rules" id="pr-active-rules-pill">6 / 6 ON</span>
+              <span class="pr-verdict-pill rules" id="pr-active-rules-pill">3 / 3 ON</span>
             </div>
             <div class="pr-kpi-value" id="pr-stat-total-hits">0</div>
-            <div class="pr-kpi-sub">3 Primary + 3 Backup</div>
+            <div class="pr-kpi-sub">S1 SSH · S2 ARP · S3 DDoS</div>
           </div>
         </section>
 
@@ -627,10 +609,9 @@
                 </div>
                 <select id="pr-filter-proto" class="pr-select" aria-label="Lọc giao thức">
                   <option value="ALL">ALL PROTO</option>
-                  <option value="ARP">ARP (L2)</option>
-                  <option value="TCP">TCP (L4)</option>
-                  <option value="SSH">SSH (L4)</option>
-                  <option value="HTTP">HTTP (L7)</option>
+                  <option value="ARP">ARP (L2 · S2)</option>
+                  <option value="SSH">SSH (L4 · S1)</option>
+                  <option value="HTTP">HTTP (L7 · S3)</option>
                 </select>
                 <select id="pr-filter-verdict" class="pr-select" aria-label="Lọc trạng thái">
                   <option value="ALL">ALL VERDICT</option>
@@ -688,10 +669,10 @@
             </div>
             <div class="pr-controls">
               <select id="pr-filter-catalog-layer" class="pr-select" aria-label="Lọc danh mục luật">
-                <option value="ALL">ALL 3 LAYERS (6)</option>
-                <option value="L1_NETWORK">L1 · NETWORK (2)</option>
-                <option value="L2_OS">L2 · OS KERNEL (2)</option>
-                <option value="L3_APP">L3 · APP / L7 (2)</option>
+                <option value="ALL">ALL 3 LAYERS (3)</option>
+                <option value="L1_NETWORK">L1 · NETWORK (1)</option>
+                <option value="L2_OS">L2 · OS KERNEL (1)</option>
+                <option value="L3_APP">L3 · APP / L7 (1)</option>
               </select>
             </div>
           </div>
@@ -716,47 +697,7 @@
         </section>
       </div>
 
-      <!-- CENTER VIEW 3: EDGE CASE LAB -->
-      <div class="pe-center-view pe-edgecases-stage" id="ws-pane-edgecases" aria-label="Edge Case Lab 2-List">
-        <div class="ec-layout">
-          <aside class="card ec-scenario-card" aria-label="6 Kịch bản chính">
-            <div class="card-header">
-              <div class="card-title">
-                6 SCENARIOS
-                <span id="ec-summary-badge" class="badge badge-normal">0 / 15 PASS</span>
-              </div>
-              <div class="card-badges">
-                <button type="button" id="btn-ec-refresh" class="cyber-btn btn-sm pe-icon-btn" title="Reload edge-case scenarios and reset statuses" aria-label="Reload scenarios"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
-              </div>
-            </div>
-            <div class="ec-scenario-list" id="ec-scenario-list">
-              <div class="sniffer-empty">Loading scenarios...</div>
-            </div>
-          </aside>
-
-          <section class="card ec-cases-card" aria-label="Danh sách Edge Case">
-            <div class="card-header ec-cases-header">
-              <div class="ec-selected-heading">
-                <div class="card-title">
-                  <span id="ec-selected-scenario-title">SELECT SCENARIO</span>
-                  <span id="ec-selected-layer-badge" class="badge badge-shield">L1 · NETWORK</span>
-                </div>
-                <div class="ec-selected-desc" id="ec-selected-scenario-desc">Chọn kịch bản bên trái để chạy kiểm chứng Edge Case.</div>
-              </div>
-              <div class="ec-header-actions">
-                <button type="button" id="btn-ec-run-scenario" class="cyber-btn btn-sm btn-ec-run-all pe-btn-with-icon" disabled title="Run all edge cases in the selected scenario"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/><path d="m16 12 5 3-5 3v-6Z"/></svg><span>RUN ALL</span></button>
-                <button type="button" id="btn-ec-reset-lab" class="cyber-btn btn-sm btn-danger pe-icon-btn" title="Reset lab and clear edge-case results" aria-label="Reset lab"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
-              </div>
-            </div>
-            <div id="ec-feedback-banner" class="ec-feedback hidden" role="status" aria-live="polite"></div>
-            <div class="ec-case-list" id="ec-case-list">
-              <div class="sniffer-empty">Loading edge cases...</div>
-            </div>
-          </section>
-        </div>
-      </div>
-
-      <!-- CENTER VIEW 4: DEFENSE ANALYTICS -->
+      <!-- CENTER VIEW 3: DEFENSE ANALYTICS -->
       <section class="pe-center-view card analytics-card" id="analytics-dashboard-section" aria-label="Thống Kê Phòng Thủ 3 Lớp & Xuất Báo Cáo">
         <div class="card-header">
           <div class="card-title">
@@ -771,17 +712,17 @@
         <div class="analytics-body">
           <div class="analytics-kpi-grid">
             <div class="analytics-kpi-box kpi-l1">
-              <div class="akpi-label">L1 · NETWORK (S2 / S5)</div>
+              <div class="akpi-label">L1 · NETWORK (S2 ARP)</div>
               <div class="akpi-value" id="akpi-l1-total">0</div>
               <div class="akpi-sub" id="akpi-l1-sub">Blocked: 0 · Exploited: 0</div>
             </div>
             <div class="analytics-kpi-box kpi-l2">
-              <div class="akpi-label">L2 · OS KERNEL (S3 / S1)</div>
+              <div class="akpi-label">L2 · OS KERNEL (S1 SSH)</div>
               <div class="akpi-value" id="akpi-l2-total">0</div>
               <div class="akpi-sub" id="akpi-l2-sub">Blocked: 0 · Exploited: 0</div>
             </div>
             <div class="analytics-kpi-box kpi-l3">
-              <div class="akpi-label">L3 · APP L7 (SQLi / DoS)</div>
+              <div class="akpi-label">L3 · APP L7 (S3 DDoS)</div>
               <div class="akpi-value" id="akpi-l3-total">0</div>
               <div class="akpi-sub" id="akpi-l3-sub">Blocked: 0 · Exploited: 0</div>
             </div>
@@ -836,38 +777,18 @@
 
       <!-- RIGHT PANE: ALWAYS-VISIBLE TELEMETRY INSPECTOR -->
       <div class="pe-right-pane pe-inspector-pane pe-side-body" id="pe-right-pane-inspector">
-        <div class="pe-insp-quickbar" aria-label="Chuyển nhanh 6 bộ giám sát">
-          <button type="button" class="pe-insp-qbtn is-active" data-inspect-target="syn-rst-card" title="SYN Backlog (L1 · S2)">SYN<span class="pe-qbtn-dot" id="dot-syn-rst-card"></span></button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="arp-cache-card" title="ARP Cache (L1 · S5)">ARP<span class="pe-qbtn-dot" id="dot-arp-cache-card"></span></button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="mitm-sniffer-card" title="MitM Sniffer (S5)">MITM<span class="pe-qbtn-dot" id="dot-mitm-sniffer-card"></span></button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="fd-gauge-card" title="File Descriptors (L2 · S3)">FD<span class="pe-qbtn-dot" id="dot-fd-gauge-card"></span></button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="pstree-card" title="OS Process Tree (L2 · S1)">PS<span class="pe-qbtn-dot" id="dot-pstree-card"></span></button>
-          <button type="button" class="pe-insp-qbtn" data-inspect-target="l7-alerts-card" title="L7 Security Alerts (L3)">L7<span class="pe-qbtn-dot" id="dot-l7-alerts-card"></span></button>
+        <div class="pe-insp-quickbar" aria-label="Chuyển nhanh 4 bộ giám sát (S1/S2/S3)">
+          <button type="button" class="pe-insp-qbtn is-active" data-inspect-target="arp-cache-card" title="ARP Cache (L1 · S2)">ARP<span class="pe-qbtn-dot" id="dot-arp-cache-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="mitm-sniffer-card" title="MitM Sniffer (S2)">MITM<span class="pe-qbtn-dot" id="dot-mitm-sniffer-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="pstree-card" title="SSH &amp; OS Process Tree (L2 · S1)">SSH<span class="pe-qbtn-dot" id="dot-pstree-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="l7-alerts-card" title="L7 App DDoS Alerts (L3 · S3)">DDoS<span class="pe-qbtn-dot" id="dot-l7-alerts-card"></span></button>
         </div>
 
         <div class="pe-telemetry-stage pe-inspector-host" id="ws-pane-telemetry">
-          <!-- 1. SYN BACKLOG (Default Active Inspector) -->
-          <div class="card w3-card pe-insp-card" id="syn-rst-card">
+          <!-- 1. ARP CACHE TABLE (Default Active Inspector) -->
+          <div class="card w3-card pe-insp-card" id="arp-cache-card">
             <div class="card-header">
-              <div class="card-title">SYN BACKLOG <span class="demo-tier-badge primary">L1 · S2</span></div>
-              <div class="card-badges"><span id="syn-backlog-badge" class="badge badge-normal">STABLE</span></div>
-            </div>
-            <div class="w3-card-body syn-rst-body">
-              <div class="syn-chart-header">
-                <span>SYN/s: <strong id="syn-pps-current">0</strong> · RECV: <strong id="syn-chart-current">0</strong></span>
-                <span>PEAK: <strong id="syn-chart-peak">0</strong></span>
-              </div>
-              <div class="syn-bar-chart" id="syn-bar-chart" role="img" aria-label="Biểu đồ cột TCP SYN"></div>
-              <div class="syn-defense-hint" title="Ngưỡng >= 20 SYN/5s · Khiên L1 iptables & L2 syncookies">
-                <span id="syn-metric-source-hint"><code>SYN/s</code> (PCAP) · <code>SYN_RECV</code> (Host)</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 2. ARP CACHE TABLE -->
-          <div class="card w3-card pe-insp-card is-hidden" id="arp-cache-card">
-            <div class="card-header">
-              <div class="card-title">ARP CACHE <small>/proc/net/arp</small></div>
+              <div class="card-title">ARP CACHE <span class="demo-tier-badge primary">L1 · S2</span></div>
               <div class="card-badges"><span id="arp-status-badge" class="badge badge-normal">VERIFIED</span></div>
             </div>
             <div class="w3-card-body">
@@ -883,59 +804,24 @@
             </div>
           </div>
 
-          <!-- 3. MITM CREDENTIAL SNIFFER -->
+          <!-- 2. MITM CREDENTIAL SNIFFER -->
           <div class="card w3-card pe-insp-card is-hidden" id="mitm-sniffer-card">
             <div class="card-header">
-              <div class="card-title">MITM SNIFFER <span class="demo-tier-badge backup">S5</span></div>
+              <div class="card-title">MITM SNIFFER <span class="demo-tier-badge primary">L1 · S2</span></div>
               <div class="card-badges">
                 <span id="sniffer-count-badge" class="badge badge-shield">0</span>
                 <span id="sniffer-status-badge" class="badge badge-shield inactive">STANDBY</span>
               </div>
             </div>
             <div class="w3-card-body sniffer-window" id="mitm-sniffer-list" aria-live="polite">
-              <div class="sniffer-empty">Standby · Waiting for ARP MitM</div>
+              <div class="sniffer-empty">Standby · Waiting for S2 ARP MitM</div>
             </div>
           </div>
 
-          <!-- 4. FILE DESCRIPTORS -->
-          <div class="card w4-card pe-insp-card is-hidden" id="fd-gauge-card">
-            <div class="card-header">
-              <div class="card-title">FILE DESCRIPTORS <span class="demo-tier-badge primary">L2 · S3</span></div>
-              <div class="card-badges"><span id="fd-status-badge" class="badge badge-normal">NORMAL</span></div>
-            </div>
-            <div class="w4-card-body fd-gauge-body">
-              <div class="fd-gauge-layout">
-                <div class="fd-radial-wrapper">
-                  <svg class="fd-radial-svg" viewBox="0 0 140 90" aria-label="File Descriptors Gauge">
-                    <path class="fd-arc-bg" d="M 15 78 A 55 55 0 0 1 125 78" fill="none" stroke-width="12" stroke-linecap="round"/>
-                    <path id="fd-arc-fill" class="fd-arc-fill" d="M 15 78 A 55 55 0 0 1 125 78" fill="none" stroke-width="12" stroke-linecap="round" stroke-dasharray="173" stroke-dashoffset="165"/>
-                  </svg>
-                  <div class="fd-gauge-center">
-                    <div class="fd-gauge-pct" id="fd-gauge-percent">4%</div>
-                    <div class="fd-gauge-sub"><span id="fd-open-count">42</span> / <span id="fd-max-limit">1024</span></div>
-                  </div>
-                </div>
-                <div class="fd-stats-col">
-                  <div class="fd-stat-row"><span class="fd-stat-label">OPEN FDs</span><strong id="fd-stat-open" class="fd-stat-val">42</strong></div>
-                  <div class="fd-stat-row"><span class="fd-stat-label">ULIMIT -N</span><strong id="fd-stat-max" class="fd-stat-val">1024</strong></div>
-                  <div class="fd-stat-row"><span class="fd-stat-label">PEAK FDs</span><strong id="fd-stat-peak" class="fd-stat-val">42</strong></div>
-                  <div class="fd-stat-row"><span class="fd-stat-label">PROCS</span><strong id="fd-stat-procs" class="fd-stat-val">4</strong></div>
-                </div>
-              </div>
-              <div class="fd-bar-section">
-                <div class="meter-bar fd-linear-bar"><div id="fd-linear-fill" class="meter-fill fill-green" style="width: 4%;"></div></div>
-                <div class="fd-files-box" id="fd-suspicious-files">
-                  <span class="fd-files-label">lsof:</span>
-                  <code id="fd-files-list">Healthy</code>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 5. OS PROCESS TREE -->
+          <!-- 3. OS PROCESS TREE (S1 SSH) -->
           <div class="card w4-card pe-insp-card is-hidden" id="pstree-card">
             <div class="card-header">
-              <div class="card-title">OS PROCESS TREE <span class="demo-tier-badge backup">S1</span></div>
+              <div class="card-title">OS PROCESS TREE <span class="demo-tier-badge primary">L2 · S1</span></div>
               <div class="card-badges">
                 <span id="pstree-proc-count-badge" class="badge badge-shield">4</span>
                 <span id="pstree-status-badge" class="badge badge-normal">CLEAN</span>
@@ -943,25 +829,24 @@
             </div>
             <div class="w4-card-body">
               <div id="revshell-alert-box" class="revshell-alert-box hidden">
-                <strong id="revshell-alert-title">ANOMALOUS PROC!</strong> <span id="revshell-alert-desc">Process</span> <code id="revshell-cmd-value">--</code>
+                <strong id="revshell-alert-title">SSH SESSION ACTIVE!</strong> <span id="revshell-alert-desc">Session</span> <code id="revshell-cmd-value">--</code>
               </div>
               <div class="pstree-container" id="pstree-view" role="tree" aria-label="Cây tiến trình"></div>
             </div>
           </div>
 
-          <!-- 6. L7 SECURITY ALERTS -->
+          <!-- 4. L7 APP DDOS ALERTS (S3) -->
           <div class="card w4-card pe-insp-card is-hidden" id="l7-alerts-card">
             <div class="card-header">
-              <div class="card-title">L7 ALERTS <span class="demo-tier-badge primary">L3</span></div>
+              <div class="card-title">L7 DDoS ALERTS <span class="demo-tier-badge primary">L3 · S3</span></div>
               <div class="card-badges"><span id="l7-alert-total-badge" class="badge badge-normal">0</span></div>
             </div>
             <div class="w4-card-body l7-alerts-body">
-              <div class="l7-counters-bar l7-counters-two">
-                <div class="l7-counter-pill pill-sqli"><span class="l7-cnt-label">SQLi</span><strong id="cnt-sqli">0</strong></div>
-                <div class="l7-counter-pill pill-dos"><span class="l7-cnt-label">CPU DoS</span><strong id="cnt-heavydos">0</strong></div>
+              <div class="l7-counters-bar">
+                <div class="l7-counter-pill pill-dos"><span class="l7-cnt-label">App DDoS (S3)</span><strong id="cnt-heavydos">0</strong></div>
               </div>
               <div class="l7-alerts-list" id="l7-alerts-list" aria-live="polite">
-                <div class="sniffer-empty">Standby · Waiting for L7 SQLi / DoS</div>
+                <div class="sniffer-empty">Standby · Waiting for S3 App-layer DDoS</div>
               </div>
             </div>
           </div>

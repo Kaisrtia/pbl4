@@ -22,9 +22,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const telemetryUrl = env.GODVIEW_TELEMETRY_URL || `http://${env.GODVIEW_IP || '172.20.0.99'}:${env.GODVIEW_BACKEND_PORT || '8080'}/api/events/attack`;
   const url = new URL(telemetryUrl);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Telemetry requires http(s)');
-  const mixTelemetryUrl = env.GODVIEW_MIX_TELEMETRY_URL || new URL('/api/mix/status', url).toString();
-  const mixUrl = new URL(mixTelemetryUrl);
-  if (!['http:', 'https:'].includes(mixUrl.protocol)) throw new Error('Mix telemetry requires http(s)');
   const httpPort = port('SERVER_PORT', 8000);
   const targetAppUrl = env.TARGET_APP_URL || `http://${targetIp}:${httpPort}`;
   const appUrl = new URL(targetAppUrl);
@@ -37,16 +34,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     port: port('HACKER_API_PORT', 9000),
     attackerIp, targetIp,
     arp: {
-      client_ip: env.S5_CLIENT_IP || env.CLIENT_IP || env.GODVIEW_IP || '',
-      interface: env.S5_INTERFACE || '',
-      target_mac: env.S5_TARGET_MAC || '',
-      client_mac: env.S5_CLIENT_MAC || '',
+      client_ip: env.S2_CLIENT_IP || env.S5_CLIENT_IP || env.CLIENT_IP || env.GODVIEW_IP || '',
+      interface: env.S2_INTERFACE || env.S5_INTERFACE || '',
+      target_mac: env.S2_TARGET_MAC || env.S5_TARGET_MAC || '',
+      client_mac: env.S2_CLIENT_MAC || env.S5_CLIENT_MAC || '',
     },
     httpPort, sshPort: port('TARGET_SSH_PORT', 22),
     targetAppUrl,
     telemetryUrl,
-    mixTelemetryUrl,
-    l7RunnerScript: env.ATTACKER_L7_RUNNER_SCRIPT || resolve(attackerRoot, '../scripts/attack-l7.mjs'),
     apiToken: (env.ATTACKER_API_TOKEN || '').trim(),
     python: env.PYTHON_BIN || 'python3',
     scriptsDir: resolve(attackerRoot, 'scripts'),
@@ -58,12 +53,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       password_file: env.LAB_SSH_PASSWORD_FILE || '',
       sandbox,
     },
-    limits: { pps: 150, duration_sec: 15, max_fds: 256, hold_sec: 8 },
+    limits: { concurrency: 20, duration_sec: 30, hold_sec: 30 },
   };
 }
 export type Config = ReturnType<typeof loadConfig>;
 export function loadEnvFiles() {
-  // Existing environment always wins; attacker/.env overrides defaults from the root file.
   for (const path of [resolve(attackerRoot, '.env'), resolve(attackerRoot, '../.env')]) {
     if (existsSync(path)) process.loadEnvFile(path);
   }

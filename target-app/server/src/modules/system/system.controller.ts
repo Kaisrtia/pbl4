@@ -124,45 +124,12 @@ export class SystemController {
       throw new BadRequestException('Vui lòng truyền tham số ?host=<target>');
     }
 
-    const shellDangerousChars = [
-      ';',
-      '|',
-      '&',
-      '`',
-      '$',
-      '(',
-      ')',
-      '>',
-      '<',
-      '\n',
-    ];
-    const isProtected = this.defenseService.isSanitizationEnabled();
-    const isInjectionDetected = shellDangerousChars.some((char) =>
-      host.includes(char),
-    );
-
-    // Khi Khiên L3 BẬT: Bộ lọc phát hiện các ký tự điều hướng shell nguy hiểm và chặn lại
-    if (isProtected && isInjectionDetected) {
-      this.logger.warn(
-        `[SYSTEM] Command Injection attack BLOCKED by L3 Shield for host payload: [${host}]`,
-      );
+    const shellDangerousChars = [';', '|', '&', '`', '$', '(', ')', '>', '<', '\n'];
+    if (shellDangerousChars.some((char) => host.includes(char))) {
       throw new BadRequestException({
         statusCode: 400,
-        message:
-          'L3 Sanitization Shield: Phát hiện ký tự điều hướng lệnh Shell nguy hiểm!',
-        shield: 'L3_COMMAND_INJECTION_BLOCKED',
+        message: 'Tham số host không hợp lệ!',
       });
-    }
-
-    // Khi Khiên L3 TẮT (hoặc input an toàn): Thực thi trực tiếp qua shell
-    if (!isProtected && isInjectionDetected) {
-      this.logger.warn(
-        `[SYSTEM] Command Injection EXPLOITED (L3 Shield OFF) for host payload: [${host}]`,
-      );
-      res?.setHeader(
-        'X-Security-Warning',
-        'Command-Injection-Bypassed-Shield-Off',
-      );
     }
 
     let stdout = '';
@@ -179,18 +146,14 @@ export class SystemController {
 
     return {
       status: 'success',
-      message: isInjectionDetected
-        ? '⚠️ [CẢNH BÁO AN NINH] Lệnh hệ điều hành đã được thực thi qua lỗ hổng Command Injection (Khiên L3 đang tắt)!'
-        : 'Thực thi kiểm tra kết nối mạng thành công',
+      message: 'Thực thi kiểm tra kết nối mạng thành công',
       host,
       command: `ping -c 1 ${host}`,
       output: (stdout || stderr || '').trim(),
       stdout: stdout.trim(),
       stderr: stderr.trim(),
-      defense_mode: isProtected
-        ? 'SECURED_SANITIZED'
-        : 'VULNERABLE_DIRECT_EXEC',
-      command_injection_bypassed: isInjectionDetected,
+      defense_mode: 'SECURED_SANITIZED',
+      command_injection_bypassed: false,
     };
   }
 

@@ -31,7 +31,7 @@ export class DefenseController {
   @ApiOperation({
     summary: 'Lấy trạng thái Khiên L3 hiện tại',
     description:
-      'Trả về trạng thái của Master Shield và các cờ con: anti_sqli, rate_limit, input_sanitization.',
+      'Trả về trạng thái của Master Shield L3, rate_limit và auto_block.',
   })
   @ApiResponse({ status: 200, description: 'Lấy trạng thái thành công' })
   getStatus() {
@@ -65,7 +65,7 @@ export class DefenseController {
   @ApiOperation({
     summary: 'Bật / Tắt Khiên L3 (Nút Lab Control)',
     description:
-      'Gửi body rỗng `{}` để đảo toàn bộ Master L3 (bật/tắt cả 3 khiên con), hoặc gửi `{ "flag": "anti_sqli" }` để đảo riêng 1 khiên con.',
+      'Gửi body rỗng `{}` để đảo Master L3 (rate_limit), hoặc gửi `{ "flag": "rate_limit" | "auto_block" }` để đảo riêng 1 cờ.',
   })
   @ApiBody({
     required: false,
@@ -74,7 +74,7 @@ export class DefenseController {
       properties: {
         flag: {
           type: 'string',
-          enum: ['anti_sqli', 'rate_limit', 'input_sanitization', 'auto_block'],
+          enum: ['rate_limit', 'auto_block'],
           description:
             'Cờ con muốn toggle riêng (bỏ trống để toggle Master L3)',
         },

@@ -5,10 +5,9 @@ import { isIPv4 } from 'node:net';
 import { pathToFileURL } from 'node:url';
 
 const scenes = [
-  ['S1', 'Phiên SSH', 'Quan sát đăng nhập', 'L2 · Kiểm tra tài khoản dịch vụ và shell nologin'],
-  ['S2', 'Lưu lượng SYN', 'Số SYN tăng trong cửa sổ quan sát', 'L1 · Đối chiếu bộ đếm lọc SYN và L2 · syncookies'],
-  ['S3', 'File descriptor', 'Tiến trình tiến gần giới hạn tệp mở', 'L2 · Đối chiếu số FD, nofile và cgroup của Node'],
-  ['S5', 'Ánh xạ ARP', 'Địa chỉ MAC khác giá trị đã biết', 'L1 · Kiểm tra bảng láng giềng trước và sau khôi phục'],
+  ['S1', 'SSH tới máy server', 'Thiết lập phiên SSH tới Target Server', 'L2 · Kiểm tra tài khoản dịch vụ và kiểm soát truy cập SSH'],
+  ['S2', 'ARP Spoofing', 'Địa chỉ MAC khác giá trị đã biết trong bảng ARP', 'L1 · Kiểm tra Static ARP trước và sau khôi phục'],
+  ['S3', 'DDoS tầng ứng dụng', 'Bắn nhiều luồng HTTP nặng vào ứng dụng L7', 'L3 · Đối chiếu Rate Limiting và IP Blocklist tầng ứng dụng'],
 ];
 
 export class Replay {
@@ -85,5 +84,5 @@ export function demoServer(host: string, monitor: string) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const host = process.env.DEMO_IP || '127.0.0.1';
   const monitor = process.env.GODVIEW_IP || '127.0.0.1';
-  demoServer(host, monitor).listen(19090, host, () => console.log(`Mô phỏng S1, S2, S3, S5 · http://${host}:19090`));
+  demoServer(host, monitor).listen(19090, host, () => console.log(`Mô phỏng S1, S2, S3 · http://${host}:19090`));
 }

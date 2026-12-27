@@ -916,7 +916,7 @@ class CyberTopology3DEngine {
     );
     this.normalLinksGroup.add(atkTube);
 
-    // 2. MITM bent amber relay conduits (hidden unless S5 active & L1 OFF)
+    // 2. MITM bent amber relay conduits (hidden unless S2 ARP Spoofing active & L1 OFF)
     this.mitmLinksGroup = new THREE.Group();
     this.mitmLinksGroup.visible = false;
     this.linkGroup.add(this.mitmLinksGroup);
@@ -1398,7 +1398,6 @@ class CyberTopology3DEngine {
       const isBlockedByL3 = Boolean(
         log.attack_tag !== 'REVERSE_SHELL' &&
           (snap.defenseL3Active ||
-            (snap.defenseL3Subflags && snap.defenseL3Subflags.input_sanitization) ||
             log.defense_action === 'blocked' ||
             log.defense_action === 'sanitized' ||
             (typeof log.status_code === 'number' && log.status_code >= 400)),
@@ -1428,8 +1427,7 @@ class CyberTopology3DEngine {
     }
 
     if (isAttack) {
-      const isSyn = log.attack_tag === 'SYN_FLOOD';
-      const count = isSyn ? 14 : log.attack_tag === 'HEAVY_DOS' ? 10 : 6;
+      const count = log.attack_tag === 'HEAVY_DOS' ? 12 : 6;
       for (let i = 0; i < count; i++) {
         this._createParticleObj({
           start: hStart.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4)),
@@ -1440,11 +1438,8 @@ class CyberTopology3DEngine {
           type: 'ATTACK',
           tag: log.attack_tag || 'ATTACK',
           color: '#EF4444',
-          scale: isSyn ? 0.95 : 1.05,
+          scale: 1.05,
         });
-      }
-      if (isSyn) {
-        this._spawnFloatingLabel(new THREE.Vector3(2.1, 2.5, 2.0), 'SYN FLOOD (+SYN_RECV)', '#DC2626');
       }
       this.hooks.pulseHackerAlert();
     } else if (snap.mitmActive) {
@@ -1587,10 +1582,7 @@ class CyberTopology3DEngine {
     // 4. Update 3 Concentric Shield Domes
     const l3Any = Boolean(
       snap.defenseL3Active ||
-        (snap.defenseL3Subflags &&
-          (snap.defenseL3Subflags.anti_sqli ||
-            snap.defenseL3Subflags.rate_limit ||
-            snap.defenseL3Subflags.input_sanitization)),
+        (snap.defenseL3Subflags && snap.defenseL3Subflags.rate_limit),
     );
     const activeMap = { L1: Boolean(snap.defenseL1Active), L2: Boolean(snap.defenseL2Active), L3: l3Any };
 

@@ -44,27 +44,12 @@ function uiIcon(name, size = 12, extraCls = '') {
 }
 
 // ==============================================================================
-// PHẠM VI DEMO CHỐT CHO HỘI ĐỒNG (3 CHÍNH + 3 BACKUP — ẨN HOÀN TOÀN DƯ THỪA TRÊN FE)
+// PHẠM VI DEMO: 3 KỊCH BẢN (S1 SSH, S2 ARP SPOOFING, S3 APP DDOS)
 // ==============================================================================
-const PRIMARY_RULE_IDS = new Set(['L1-SYN-001', 'L2-FD-001', 'L7-SQLI-001']);
-const BACKUP_RULE_IDS = new Set(['L1-ARP-001', 'L1-SSH-001', 'L7-DOS-001']);
-const VISIBLE_RULE_IDS = new Set([...PRIMARY_RULE_IDS, ...BACKUP_RULE_IDS]);
-const HIDDEN_ATTACK_TAGS = new Set([
-  'PATH_TRAVERSAL',
-  'COMMAND_INJECTION',
-  'REVERSE_SHELL',
-  'BRUTE_FORCE',
-  'DATA_EXFILTRATION',
-  'FORK_BOMB',
-]);
-const DEMO_RULE_ORDER = [
-  'L1-SYN-001',
-  'L2-FD-001',
-  'L7-SQLI-001',
-  'L1-ARP-001',
-  'L1-SSH-001',
-  'L7-DOS-001',
-];
+const VISIBLE_RULE_IDS = new Set(['L1-ARP-001', 'L1-SSH-001', 'L7-DOS-001']);
+const DEMO_RULE_ORDER = ['L1-SSH-001', 'L1-ARP-001', 'L7-DOS-001'];
+const ALLOWED_SCENARIO_IDS = new Set(['S1', 'S2', 'S3']);
+const ALLOWED_ATTACK_TAGS = new Set(['NORMAL', 'SSH_CHAIN', 'ARP_SPOOF', 'HEAVY_DOS']);
 
 function isVisibleRuleId(ruleId) {
   if (!ruleId) return true;
@@ -73,22 +58,14 @@ function isVisibleRuleId(ruleId) {
 
 function getDemoLayerForRule(rule) {
   if (!rule) return 'L3_APP';
-  // S1 · Chuỗi SSH Lab (L1-SSH-001) thuộc nhóm BACKUP L2 OS trong kịch bản demo chốt
   if (rule.rule_id === 'L1-SSH-001') return 'L2_OS';
   return rule.defense_layer || 'L3_APP';
 }
 
 function isVisibleAttackTag(tag) {
   if (!tag) return true;
-  return !HIDDEN_ATTACK_TAGS.has(String(tag).toUpperCase());
+  return ALLOWED_ATTACK_TAGS.has(String(tag).toUpperCase());
 }
-
-const ALLOWED_SCENARIO_IDS = new Set(['S1', 'S2', 'S3', 'S5', 'SQLI', 'HEAVY_DOS']);
-const EDGE_CASE_LAYER_GROUPS = [
-  { layer: 'L1_NETWORK', title: 'L1 · NETWORK', scenarios: ['S2', 'S5'], chipCls: 'l1' },
-  { layer: 'L2_OS', title: 'L2 · OS KERNEL', scenarios: ['S3', 'S1'], chipCls: 'l2' },
-  { layer: 'L3_APP', title: 'L3 · APPLICATION', scenarios: ['SQLI', 'HEAVY_DOS'], chipCls: 'l3' },
-];
 
 function isVisibleAttackEvent(event) {
   if (!event || !event.scenario) return false;
@@ -122,9 +99,7 @@ const state = {
   defenseL2Active: false,
   defenseL3Active: null,
   defenseL3Subflags: {
-    anti_sqli: false,
     rate_limit: false,
-    input_sanitization: false,
   },
   attackEvents: [],
   autoScroll: true,
@@ -142,11 +117,9 @@ const state = {
   warningLastLog: null,
   hackerAlertTimer: null,
   serverAlertTimer: null,
-  activeInspectorCard: 'syn-rst-card',
+  activeInspectorCard: 'arp-cache-card',
   activeRightTab: 'shield',
   blocklistFeedbackTimer: null,
-  synPeak: 0,
-  synPpsPeak: 0,
   nodes: {
     client: '--.--.--.--',
     target: '--.--.--.--',
@@ -156,7 +129,6 @@ const state = {
   lanConfig: null,
   lanHeartbeat: null,
   detectedMonitorIps: [],
-  // F2-T1: Detection Rules Engine & Live Packet Inspector State
   detectionRules: [],
   ruleHits: [],
   ruleStats: {
@@ -164,8 +136,8 @@ const state = {
     suppressed_hits: 0,
     mitigated_hits: 0,
     unmitigated_hits: 0,
-    active_rules_count: 12,
-    total_rules_count: 12,
+    active_rules_count: 3,
+    total_rules_count: 3,
     by_layer: { L1_NETWORK: 0, L2_OS: 0, L3_APP: 0 },
     mitigated_by_layer: { L1_NETWORK: 0, L2_OS: 0, L3_APP: 0 },
     unmitigated_by_layer: { L1_NETWORK: 0, L2_OS: 0, L3_APP: 0 },
@@ -192,11 +164,6 @@ const state = {
     mitm_active: false,
     arp_table: [],
     sniffed_packets: [],
-    syn_history: Array(16).fill(0),
-    syn_pps: 0,
-    syn_pps_history: Array(16).fill(0),
-    syn_dropped_pps: 0,
-    syn_dropped_total: 0,
   },
   osL7State: {
     pstree: [
@@ -228,40 +195,14 @@ const state = {
       shell_cmd: null,
       server_ip: '--.--.--.--',
       hacker_ip: '--.--.--.--',
-      hacker_port: 4444,
+      hacker_port: 22,
       pid: null,
-    },
-    fd_metrics: {
-      open_fds: 42,
-      max_fds: 1024,
-      peak_fds: 42,
-      status: 'NORMAL',
-      suspicious_files: [],
-      process_count: 4,
     },
     l7_alerts: [],
     l7_counters: {
-      sqli_count: 0,
-      brute_force_count: 0,
-      cmd_injection_count: 0,
-      path_traversal_count: 0,
       heavy_dos_count: 0,
     },
   },
-  bruteForceCounter: 0,
-  killChain: {
-    active: false,
-    current_stage: null,
-    autoPlaying: false,
-    stages: [
-      { stage: 1, code: 'RECON_MITM', state: 'IDLE', blocked_by: null, summary: 'ARP Poisoning & HTTP Credential Sniffer' },
-      { stage: 2, code: 'L7_AUTH_BYPASS', state: 'IDLE', blocked_by: null, summary: '1 req/s L1 Bypass & SQLi Admin Auth' },
-      { stage: 3, code: 'OS_REVERSE_SHELL', state: 'IDLE', blocked_by: null, summary: 'Cmd Injection -> /bin/sh -> nc :4444' },
-      { stage: 4, code: 'DATA_EXFILTRATION', state: 'IDLE', blocked_by: null, summary: 'Path Traversal /etc/passwd & R&D Flag' },
-      { stage: 5, code: 'SYN_FD_IMPACT', state: 'IDLE', blocked_by: null, summary: 'SYN_RECV Flood & lsof EMFILE' },
-    ],
-  },
-  // F3-T1: Auto-Mitigation & Active IP Blocklist State
   autoMitigation: {
     enabled: false,
     auto_block_ip: true,
@@ -277,13 +218,11 @@ const state = {
       manual_blocked_count: 0,
     },
   },
-  // Dashboard Analytics Rolling 30s Traffic Timeline
   analytics: {
     timeline: createEmptyAnalyticsTimeline(30),
     currentSecondAttack: 0,
     currentSecondBlocked: 0,
   },
-  // CORR-04: Coordinated Multi-Layer Incidents State
   correlation: {
     incidents: [],
     summary: {
@@ -294,26 +233,12 @@ const state = {
     feedbackTimer: null,
   },
   isResettingLab: false,
-  // EC-UI-02: Edge Case Lab 2-List State
-  edgeCases: {
-    loaded: false,
-    loading: false,
-    scenarios: [],
-    totalScenarios: 0,
-    totalCases: 0,
-    selectedScenario: 'S2',
-    runningCaseIds: new Set(),
-    runningScenario: null,
-    feedbackTimer: null,
-  },
-  // W6-T1, F4-T1 & MIX-05: rAF Event Batching & Throttling State (60 FPS dưới Concurrent Mix & Attack Loop)
   perf: {
     incomingLogQueue: [],
     incomingAttackEventQueue: [],
     pendingMetrics: null,
     pendingNetworkState: null,
     pendingOsL7State: null,
-    pendingKillChain: null,
     pendingDefense: null,
     dirtyPackets: false,
     dirtyRules: false,
@@ -339,7 +264,6 @@ document.addEventListener('DOMContentLoaded', () => {
   updateDefenseUI(null);
   updateNetworkStateUI(state.networkState);
   updateOsL7StateUI(state.osL7State);
-  updateKillChainUI(state.killChain);
   initSocket();
   initCanvas();
   initEventListeners();
@@ -348,7 +272,6 @@ document.addEventListener('DOMContentLoaded', () => {
   startAnalyticsTimelineTicker();
   renderAnalyticsDashboard();
   renderCorrelationIncidents();
-  loadEdgeCasesCatalog(false);
 });
 
 function initSocket() {
@@ -420,9 +343,6 @@ function initSocket() {
     if (data.detection_snapshot) {
       applyDetectionSnapshot(data.detection_snapshot);
     }
-    if (data.kill_chain) {
-      updateKillChainUI(data.kill_chain);
-    }
     if (Array.isArray(data.incidents) || data.correlation_summary) {
       updateCorrelationUI(data.incidents, data.correlation_summary);
     }
@@ -484,24 +404,12 @@ function initSocket() {
     schedulePerfFlush();
   });
 
-  // Nhận cập nhật trạng thái HĐH & Tầng L7 trực tiếp (W4-T1: pstree, reverse shell, lsof, SQLi/Brute-force)
   state.socket.on('OS_L7_STATE_UPDATE', (payload) => {
     if (payload.metrics) state.perf.pendingMetrics = payload.metrics;
     if (payload.os_l7_state) state.perf.pendingOsL7State = payload.os_l7_state;
     schedulePerfFlush();
   });
 
-  // Nhận cập nhật tiến trình Kill Chain 5 giai đoạn (W6-ALL)
-  state.socket.on('KILL_CHAIN_UPDATE', (payload) => {
-    if (payload && payload.kill_chain) {
-      updateKillChainUI(payload.kill_chain);
-    }
-    if (payload && payload.defense_layers) {
-      updateDefenseUI(payload.defense_layers.l3_app, payload.defense_layers);
-    }
-  });
-
-  // Nhận sự kiện đồng bộ khi khiên phòng thủ thay đổi (W5-T1: L1, L2, L3)
   state.socket.on('DEFENSE_TOGGLED', (payload) => {
     updateDefenseUI(payload.defense_l3_state, payload.defense_layers, payload.current_state);
   });
@@ -520,19 +428,14 @@ function initSocket() {
     document.getElementById('defense-error').textContent = payload.message;
   });
 
-  // Nhận sự kiện xóa rỗng bộ đệm & 1-Touch Lab Reset (W6-T1)
   state.socket.on('GOD_VIEW_RESET', (payload) => {
     state.logs = [];
     state.attackEvents = [];
-    state.synPeak = 0;
-    state.synPpsPeak = 0;
-    state.bruteForceCounter = 0;
     state.perf.incomingLogQueue = [];
     state.perf.incomingAttackEventQueue = [];
     state.perf.pendingMetrics = null;
     state.perf.pendingNetworkState = null;
     state.perf.pendingOsL7State = null;
-    state.perf.pendingKillChain = null;
     state.perf.pendingDefense = null;
     state.perf.dirtyPackets = false;
     state.perf.dirtyRules = false;
@@ -588,7 +491,6 @@ function initSocket() {
     if (payload && payload.detection_snapshot) {
       applyDetectionSnapshot(payload.detection_snapshot);
     }
-    if (payload && payload.kill_chain) updateKillChainUI(payload.kill_chain);
     if (payload && payload.auto_mitigation) {
       updateAutoMitigationUI(payload.auto_mitigation);
     }
@@ -605,9 +507,6 @@ function initSocket() {
     clearParticles();
     resetInspectorQueue();
     renderAnalyticsDashboard();
-    if (state.edgeCases.loaded) {
-      loadEdgeCasesCatalog(true);
-    }
   });
 
   // Xử lý đo độ trễ RTT
@@ -640,11 +539,10 @@ const MAX_PARTICLE_SPAWNS_PER_FRAME = 10;
 
 function enqueueTelemetryUpdate(payload) {
   if (!payload) return;
-  const { log, metrics, network_state, os_l7_state, kill_chain, defense_l3_state, defense_layers } = payload;
+  const { log, metrics, network_state, os_l7_state, defense_l3_state, defense_layers } = payload;
 
   if (log && isVisibleAttackTag(log.attack_tag)) {
     state.perf.incomingLogQueue.push(log);
-    // Giới hạn hàng đợi khi tab ở nền (rAF bị tạm dừng) để tránh phình RAM & treo UI khi quay lại tab
     if (state.perf.incomingLogQueue.length > state.maxLogs) {
       state.perf.incomingLogQueue = state.perf.incomingLogQueue.slice(-state.maxLogs);
     }
@@ -653,7 +551,6 @@ function enqueueTelemetryUpdate(payload) {
   if (metrics) state.perf.pendingMetrics = metrics;
   if (network_state) state.perf.pendingNetworkState = network_state;
   if (os_l7_state) state.perf.pendingOsL7State = os_l7_state;
-  if (kill_chain) state.perf.pendingKillChain = kill_chain;
   if (defense_layers || defense_l3_state !== undefined) {
     state.perf.pendingDefense = { defense_l3_state, defense_layers };
   }
@@ -683,11 +580,6 @@ function flushPerfFrame() {
     const osState = state.perf.pendingOsL7State;
     state.perf.pendingOsL7State = null;
     updateOsL7StateUI(osState);
-  }
-  if (state.perf.pendingKillChain) {
-    const kc = state.perf.pendingKillChain;
-    state.perf.pendingKillChain = null;
-    updateKillChainUI(kc);
   }
   if (latestMetrics) {
     updateMetricsUI(latestMetrics);
@@ -736,7 +628,6 @@ function flushPerfFrame() {
   if (state.perf.dirtyAnalytics) {
     state.perf.dirtyAnalytics = false;
     renderAnalyticsDashboard();
-    updateKillChainUI(state.killChain);
   }
 
   // 2. Gom nhóm (Batching) toàn bộ bản tin HTTP/Attack log & ATTACK_EVENT đến trong cùng 1 frame
@@ -792,13 +683,8 @@ function flushPerfFrame() {
     const existingLogIds = new Set(state.logs.map((item) => item && item.id).filter(Boolean));
     const scenarioTagMap = {
       S1: 'SSH_CHAIN',
-      S2: 'SYN_FLOOD',
-      S3: 'FD_EXHAUSTION',
-      S5: 'ARP_SPOOF',
-      SQLI: 'SQL_INJECTION',
-      L7_SQLI: 'SQL_INJECTION',
-      HEAVY_DOS: 'HEAVY_DOS',
-      L7_DOS: 'HEAVY_DOS',
+      S2: 'ARP_SPOOF',
+      S3: 'HEAVY_DOS',
     };
     const particleCandidates = [];
     let hasNewAttackEvents = false;
@@ -970,15 +856,11 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
   }
   if (currentState && typeof currentState === 'object') {
     state.defenseL3Subflags = {
-      anti_sqli: Boolean(currentState.anti_sqli),
       rate_limit: Boolean(currentState.rate_limit),
-      input_sanitization: Boolean(currentState.input_sanitization),
     };
   } else if (typeof state.defenseL3Active === 'boolean' && (!defenseLayers || !defenseLayers.l3_subflags)) {
     state.defenseL3Subflags = {
-      anti_sqli: state.defenseL3Active,
       rate_limit: state.defenseL3Active,
-      input_sanitization: state.defenseL3Active,
     };
   }
 
@@ -1042,10 +924,7 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
 
   const l3AnySubActive = Boolean(
     state.defenseL3Active ||
-      (typeof state.defenseL3Active === 'boolean' &&
-        (state.defenseL3Subflags.anti_sqli ||
-          state.defenseL3Subflags.rate_limit ||
-          state.defenseL3Subflags.input_sanitization)),
+      (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.rate_limit),
   );
 
   if (typeof state.defenseL3Active !== 'boolean') {
@@ -1093,24 +972,12 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
     }
   }
 
-  // 4. Update L3 Sub-flag chips
-  const sqliChip = document.getElementById('btn-subflag-sqli');
-  const sqliVal = document.getElementById('subflag-sqli-val');
+  // 4. Update L3 Sub-flag chip (RateLimit for S3 App DDoS)
   const rlChip = document.getElementById('btn-subflag-ratelimit');
   const rlVal = document.getElementById('subflag-ratelimit-val');
-  const sanChip = document.getElementById('btn-subflag-sanitize');
-  const sanVal = document.getElementById('subflag-sanitize-val');
-
-  const sqliOn = typeof state.defenseL3Active === 'boolean' && (state.defenseL3Active || state.defenseL3Subflags.anti_sqli);
   const rlOn = typeof state.defenseL3Active === 'boolean' && (state.defenseL3Active || state.defenseL3Subflags.rate_limit);
-  const sanOn = typeof state.defenseL3Active === 'boolean' && (state.defenseL3Active || state.defenseL3Subflags.input_sanitization);
-
-  if (sqliChip) sqliChip.classList.toggle('subflag-on', sqliOn);
-  if (sqliVal) sqliVal.textContent = sqliOn ? 'ON' : 'OFF';
   if (rlChip) rlChip.classList.toggle('subflag-on', rlOn);
   if (rlVal) rlVal.textContent = rlOn ? 'ON' : 'OFF';
-  if (sanChip) sanChip.classList.toggle('subflag-on', sanOn);
-  if (sanVal) sanVal.textContent = sanOn ? 'ON' : 'OFF';
 
   // 5. Update Master Funnel Summary Pill & Badge
   const activeCount =
@@ -1140,38 +1007,28 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
 function updateMetricsUI(metrics) {
   if (!metrics || typeof metrics !== 'object') return;
   const est = Number(metrics.established) || 0;
-  const syn = Number(metrics.syn_recv) || 0;
   const tw = Number(metrics.time_wait) || 0;
 
   const estEl = document.getElementById('metric-established');
-  const synEl = document.getElementById('metric-syn-recv');
   const twEl = document.getElementById('metric-time-wait');
   const estFill = document.getElementById('meter-established-fill');
-  const synFill = document.getElementById('meter-syn-recv-fill');
   const twFill = document.getElementById('meter-time-wait-fill');
   const box = document.getElementById('sockets-box');
 
   if (estEl) estEl.textContent = String(est);
-  if (synEl) synEl.textContent = String(syn);
   if (twEl) twEl.textContent = String(tw);
 
   if (estFill) estFill.style.width = `${Math.min(100, Math.max(est > 0 ? 4 : 0, (est / Math.max(40, est)) * 100))}%`;
-  if (synFill) synFill.style.width = `${Math.min(100, Math.max(syn > 0 ? 4 : 0, (syn / Math.max(100, syn)) * 100))}%`;
   if (twFill) twFill.style.width = `${Math.min(100, Math.max(tw > 0 ? 4 : 0, (tw / Math.max(80, tw)) * 100))}%`;
   if (box && metrics.source) {
     box.title = `TCP socket telemetry (${metrics.source}${metrics.last_updated ? ' · ' + metrics.last_updated : ''})`;
   }
-
-  if (syn > state.synPeak) {
-    state.synPeak = syn;
-  }
-  renderSynBarChart(state.networkState.syn_history, syn);
 }
 
 // ==========================================
-// 3B. W3-T1: L2/L4 NETWORK ATTACK VISUALIZATION (ARP, MITM, SYN CHART)
+// 3B. L2 NETWORK ATTACK VISUALIZATION (S2 ARP SPOOFING & MITM)
 // ==========================================
-function updateNetworkStateUI(netState, metrics) {
+function updateNetworkStateUI(netState) {
   if (!netState) return;
   state.networkState = {
     ...state.networkState,
@@ -1195,11 +1052,6 @@ function updateNetworkStateUI(netState, metrics) {
 
   renderArpCacheTable(state.networkState.arp_table, state.networkState.mitm_active);
   renderMitmSnifferWindow(state.networkState.sniffed_packets, state.networkState.mitm_active);
-  const currentSyn = metrics && typeof metrics.syn_recv === 'number'
-    ? metrics.syn_recv
-    : (state.networkState.syn_history[state.networkState.syn_history.length - 1] || 0);
-  if (currentSyn > state.synPeak) state.synPeak = currentSyn;
-  renderSynBarChart(state.networkState.syn_history, currentSyn);
 }
 
 function renderArpCacheTable(arpTable, mitmActive) {
@@ -1304,96 +1156,11 @@ function renderMitmSnifferWindow(packets, mitmActive) {
   }
 }
 
-function renderSynBarChart(history, currentVal) {
-  const chartEl = document.getElementById('syn-bar-chart');
-  const ppsEl = document.getElementById('syn-pps-current');
-  const currentEl = document.getElementById('syn-chart-current');
-  const peakEl = document.getElementById('syn-chart-peak');
-  const badgeEl = document.getElementById('syn-backlog-badge');
-  const cardEl = document.getElementById('syn-rst-card');
-  const hintEl = document.getElementById('syn-metric-source-hint');
-  if (!chartEl) return;
-
-  const recvSeries = Array.isArray(history) && history.length > 0 ? history : Array(16).fill(0);
-  const ppsSeries =
-    Array.isArray(state.networkState.syn_pps_history) && state.networkState.syn_pps_history.length > 0
-      ? state.networkState.syn_pps_history
-      : Array(16).fill(0);
-  const latestRecv = typeof currentVal === 'number' ? currentVal : (recvSeries[recvSeries.length - 1] || 0);
-  const latestPps = typeof state.networkState.syn_pps === 'number'
-    ? state.networkState.syn_pps
-    : (ppsSeries[ppsSeries.length - 1] || 0);
-  const droppedTotal = typeof state.networkState.syn_dropped_total === 'number'
-    ? state.networkState.syn_dropped_total
-    : 0;
-
-  const peakRecv = Math.max(state.synPeak, latestRecv, ...recvSeries.map((v) => (typeof v === 'number' ? v : 0)));
-  const peakPps = Math.max(state.synPpsPeak, latestPps, ...ppsSeries.map((v) => (typeof v === 'number' ? v : 0)));
-  state.synPeak = peakRecv;
-  state.synPpsPeak = peakPps;
-
-  // Ưu tiên vẽ chuỗi tốc độ SYN/s thật từ PCAP khi có lưu lượng bắt được; nếu không thì vẽ SYN_RECV thật từ kernel
-  const usePpsMode = latestPps > 0 || ppsSeries.some((v) => v > 0) || !(latestRecv > 0 || recvSeries.some((v) => v > 0));
-  const series = usePpsMode ? ppsSeries : recvSeries;
-  const latest = usePpsMode ? latestPps : latestRecv;
-  const peakVal = usePpsMode ? peakPps : peakRecv;
-  const warnThreshold = usePpsMode ? 15 : 20;
-  const criticalThreshold = usePpsMode ? 40 : 80;
-
-  if (ppsEl) ppsEl.textContent = String(latestPps);
-  if (currentEl) currentEl.textContent = String(latestRecv);
-  if (peakEl) peakEl.textContent = usePpsMode ? `${peakVal}/s` : String(peakVal);
-
-  if (hintEl) {
-    const droppedSummary = droppedTotal > 0 ? ` · Dropped: <code>${droppedTotal}</code>` : '';
-    hintEl.innerHTML = `<code>SYN/s</code> (PCAP) · <code>SYN_RECV</code> (Host)${droppedSummary}`;
-  }
-
-  if (latest >= criticalThreshold) {
-    setInspectorDot('syn-rst-card', 'alert');
-    badgeEl.className = 'badge badge-attack pe-pill-icon';
-    badgeEl.innerHTML = `${uiIcon('flame', 10)}<span>${usePpsMode ? `SYN FLOOD: ${latest}/s` : 'BACKLOG: FLOODED'}</span>`;
-    cardEl.classList.add('card-alert-red');
-  } else if (latest >= warnThreshold) {
-    setInspectorDot('syn-rst-card', 'warn');
-    badgeEl.className = 'badge badge-mitm pe-pill-icon';
-    badgeEl.innerHTML = `${uiIcon('alert-triangle', 10)}<span>${usePpsMode ? `SYN RATE: ${latest}/s` : 'BACKLOG: ELEVATED'}</span>`;
-    cardEl.classList.remove('card-alert-red');
-  } else {
-    setInspectorDot('syn-rst-card', '');
-    badgeEl.className = 'badge badge-normal';
-    badgeEl.textContent = 'BACKLOG: STABLE';
-    cardEl.classList.remove('card-alert-red');
-  }
-
-  chartEl.innerHTML = '';
-  const maxScale = usePpsMode ? Math.max(100, peakVal) : Math.max(250, peakVal);
-  for (const val of series) {
-    const col = document.createElement('div');
-    col.className = 'syn-bar-col';
-
-    const pct = Math.min(100, Math.max(4, Math.round((val / maxScale) * 100)));
-    let colorClass = '';
-    if (val >= criticalThreshold) colorClass = 'syn-critical';
-    else if (val >= warnThreshold) colorClass = 'syn-warn';
-
-    col.innerHTML = `
-      <span class="syn-bar-val">${val > 0 ? val : ''}</span>
-      <div class="syn-bar-fill ${colorClass}" style="height: ${pct}%;"></div>
-    `;
-    chartEl.appendChild(col);
-  }
-}
-
 // ==========================================
-// 3C. W4-T1: OS & APPLICATION L7 VISUALIZATION (PSTREE, REVERSE SHELL, LSOF FD GAUGE, SQLI/BRUTE-FORCE)
+// 3C. OS (S1 SSH) & APPLICATION L7 (S3 APP DDOS) VISUALIZATION
 // ==========================================
 function isSshChainSession(revShell) {
-  return Boolean(
-    revShell &&
-      (revShell.kind === 'ssh_chain' ||
-        (typeof revShell.shell_cmd === 'string' && revShell.shell_cmd.includes('ssh_chain'))),
-  );
+  return Boolean(revShell && (revShell.kind === 'ssh_chain' || revShell.active));
 }
 
 function updateOsL7StateUI(osState) {
@@ -1409,14 +1176,11 @@ function updateOsL7StateUI(osState) {
   const serverStatus = document.getElementById('server-status');
 
   if (revShell.active && !state.defenseL2Active) {
-    const isSshChain = isSshChainSession(revShell);
-    if (isSshChain) purgeReverseShellParticles();
+    purgeReverseShellParticles();
     if (revBadge) revBadge.classList.remove('hidden');
     if (serverNode) serverNode.classList.add('compromised');
     if (serverStatus) {
-      serverStatus.textContent = isSshChain
-        ? `🔐 SSH CHAIN :${revShell.hacker_port || 22} ← ${revShell.hacker_ip || state.nodes.attacker}`
-        : `🐚 REVERSE SHELL -> ${revShell.hacker_ip || state.nodes.attacker}:${revShell.hacker_port || 4444}`;
+      serverStatus.textContent = `🔐 SSH :${revShell.hacker_port || 22} ← ${revShell.hacker_ip || state.nodes.attacker}`;
     }
   } else {
     purgeReverseShellParticles();
@@ -1426,7 +1190,6 @@ function updateOsL7StateUI(osState) {
   }
 
   renderProcessTree(state.osL7State.pstree, revShell);
-  renderFdGauge(state.osL7State.fd_metrics);
   renderL7AlertsTable(state.osL7State.l7_alerts, state.osL7State.l7_counters);
 }
 
@@ -1549,96 +1312,14 @@ function renderProcessTree(pstree, revShell) {
   }
 }
 
-function renderFdGauge(fdMetrics) {
-  if (!fdMetrics) return;
-  const openFds = typeof fdMetrics.open_fds === 'number' ? fdMetrics.open_fds : 42;
-  const maxFds = typeof fdMetrics.max_fds === 'number' && fdMetrics.max_fds > 0 ? fdMetrics.max_fds : 1024;
-  const peakFds = typeof fdMetrics.peak_fds === 'number' ? fdMetrics.peak_fds : openFds;
-  const procCount = typeof fdMetrics.process_count === 'number' ? fdMetrics.process_count : 4;
-
-  const ratio = Math.min(1, Math.max(0, openFds / maxFds));
-  const pct = Math.round(ratio * 100);
-
-  // Arc length of semicircle R=55 is PI * 55 ≈ 172.8
-  const arcTotal = 173;
-  const dashOffset = Math.round(arcTotal * (1 - ratio));
-
-  const arcEl = document.getElementById('fd-arc-fill');
-  const pctEl = document.getElementById('fd-gauge-percent');
-  const openEl = document.getElementById('fd-open-count');
-  const maxEl = document.getElementById('fd-max-limit');
-  const statOpen = document.getElementById('fd-stat-open');
-  const statMax = document.getElementById('fd-stat-max');
-  const statPeak = document.getElementById('fd-stat-peak');
-  const statProcs = document.getElementById('fd-stat-procs');
-  const linearFill = document.getElementById('fd-linear-fill');
-  const statusBadge = document.getElementById('fd-status-badge');
-  const card = document.getElementById('fd-gauge-card');
-  const filesListEl = document.getElementById('fd-files-list');
-
-  if (arcEl) arcEl.setAttribute('stroke-dashoffset', String(dashOffset));
-  if (pctEl) pctEl.textContent = `${pct}%`;
-  if (openEl) openEl.textContent = String(openFds);
-  if (maxEl) maxEl.textContent = String(maxFds);
-  if (statOpen) statOpen.textContent = String(openFds);
-  if (statMax) statMax.textContent = String(maxFds);
-  if (statPeak) statPeak.textContent = String(peakFds);
-  if (statProcs) statProcs.textContent = String(procCount);
-  if (linearFill) linearFill.style.width = `${Math.max(4, pct)}%`;
-
-  if (pct >= 85 || fdMetrics.status === 'EXHAUSTED') {
-    setInspectorDot('fd-gauge-card', 'alert');
-    if (arcEl) arcEl.setAttribute('class', 'fd-arc-fill fd-critical');
-    if (linearFill) linearFill.className = 'meter-fill fill-red';
-    if (statusBadge) {
-      statusBadge.className = 'badge badge-attack pe-pill-icon';
-      statusBadge.innerHTML = `${uiIcon('flame', 10)}<span>EMFILE: FD EXHAUSTED</span>`;
-    }
-    if (card) card.classList.add('card-alert-red');
-  } else if (pct >= 55 || fdMetrics.status === 'WARNING') {
-    setInspectorDot('fd-gauge-card', 'warn');
-    if (arcEl) arcEl.setAttribute('class', 'fd-arc-fill fd-warn');
-    if (linearFill) linearFill.className = 'meter-fill fill-yellow';
-    if (statusBadge) {
-      statusBadge.className = 'badge badge-mitm pe-pill-icon';
-      statusBadge.innerHTML = `${uiIcon('alert-triangle', 10)}<span>FD: ELEVATED</span>`;
-    }
-    if (card) card.classList.remove('card-alert-red');
-  } else {
-    setInspectorDot('fd-gauge-card', '');
-    if (arcEl) arcEl.setAttribute('class', 'fd-arc-fill');
-    if (linearFill) linearFill.className = 'meter-fill fill-green';
-    if (statusBadge) {
-      statusBadge.className = 'badge badge-normal';
-      statusBadge.textContent = 'FD: NORMAL';
-    }
-    if (card) card.classList.remove('card-alert-red');
-  }
-
-  if (filesListEl) {
-    const files = (Array.isArray(fdMetrics.suspicious_files) ? fdMetrics.suspicious_files : []).filter(
-      (f) => !/\/etc\/passwd|\/proc\/self\/environ|reverse-shell/i.test(String(f)),
-    );
-    if (files.length > 0) {
-      filesListEl.textContent = files.join(' | ');
-      filesListEl.style.color = '#DC2626';
-    } else {
-      filesListEl.textContent = 'Standard sockets & SQLite WAL descriptors healthy';
-      filesListEl.style.color = 'var(--text-navy)';
-    }
-  }
-}
-
 function renderL7AlertsTable(alerts, counters) {
   const listEl = document.getElementById('l7-alerts-list');
   const totalBadge = document.getElementById('l7-alert-total-badge');
   const card = document.getElementById('l7-alerts-card');
-  const cntSqli = document.getElementById('cnt-sqli');
   const cntHeavyDos = document.getElementById('cnt-heavydos');
   if (!listEl) return;
 
   const c = counters || {};
-  if (cntSqli) cntSqli.textContent = String(c.sqli_count || 0);
   if (cntHeavyDos) cntHeavyDos.textContent = String(c.heavy_dos_count || 0);
 
   // Hiển thị toàn bộ cảnh báo L7 thực tế nhận từ backend (tránh ẩn nhầm khi có Brute-Force / CMDi / Traversal)
@@ -1752,7 +1433,7 @@ function getIsoShieldMetrics(h) {
  * Trả về null nếu không có lớp khiên tương ứng nào đang bật (gói tin lọt qua phễu và đánh trúng đích!)
  */
 function resolveBlockingShieldLayer(tag) {
-  // 1. Tấn công Mạng L2/L4: ARP Spoofing -> Chặn tại Khiên Mạng L1
+  // 1. S2 ARP Spoofing -> Chặn tại Khiên Mạng L1
   if (tag === 'ARP_SPOOF') {
     if (state.defenseL1Active) {
       return {
@@ -1765,40 +1446,7 @@ function resolveBlockingShieldLayer(tag) {
     return null;
   }
 
-  // 2. TCP SYN Flood (L4): Chặn ở Vòng ngoài L1 (iptables limit) HOẶC Vòng giữa L2 (Kernel tcp_syncookies=1)
-  if (tag === 'SYN_FLOOD') {
-    if (state.defenseL1Active) {
-      return {
-        layer: 'L1',
-        radius: SHIELD_RADII.L1_NETWORK,
-        color: '#10B981',
-        label: 'DROPPED [L1: IPTABLES SYN]',
-      };
-    }
-    if (state.defenseL2Active) {
-      return {
-        layer: 'L2',
-        radius: SHIELD_RADII.L2_OS,
-        color: '#D97706',
-        label: 'MITIGATED [L2: SYNCOOKIES]',
-      };
-    }
-    return null;
-  }
-
-  // 3. Tấn công Tài nguyên Hệ điều hành: FD Exhaustion (S3 Chính) & SSH Chain (S1 Backup) -> Chặn tại Vòng giữa L2
-  if (tag === 'FD_EXHAUSTION' || tag === 'FORK_BOMB') {
-    if (state.defenseL2Active) {
-      return {
-        layer: 'L2',
-        radius: SHIELD_RADII.L2_OS,
-        color: '#D97706',
-        label: 'CONTAINED [L2: ULIMIT]',
-      };
-    }
-    return null;
-  }
-
+  // 2. S1 SSH tới máy server -> Chặn tại Khiên HĐH L2
   if (tag === 'SSH_CHAIN') {
     if (state.defenseL2Active) {
       return {
@@ -1811,47 +1459,8 @@ function resolveBlockingShieldLayer(tag) {
     return null;
   }
 
-  // 4. OS Command Injection & Reverse Shell
-  if (tag === 'COMMAND_INJECTION' || tag === 'REVERSE_SHELL') {
-    const l3SanitizerOn = Boolean(
-      state.defenseL3Active || (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.input_sanitization),
-    );
-    if (l3SanitizerOn && tag !== 'REVERSE_SHELL') {
-      return {
-        layer: 'L3',
-        radius: SHIELD_RADII.L3_APP,
-        color: '#0B3AA8',
-        label: 'BLOCKED [L3: SANITIZER]',
-      };
-    }
-    if (state.defenseL2Active) {
-      return {
-        layer: 'L2',
-        radius: SHIELD_RADII.L2_OS,
-        color: '#D97706',
-        label: 'SHELL KILLED [L2: CGROUPS]',
-      };
-    }
-    return null;
-  }
-
-  // 5. Tấn công Tầng Ứng dụng L7
-  if (tag === 'SQL_INJECTION') {
-    const l3SqliOn = Boolean(
-      state.defenseL3Active || (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.anti_sqli),
-    );
-    if (l3SqliOn) {
-      return {
-        layer: 'L3',
-        radius: SHIELD_RADII.L3_APP,
-        color: '#0B3AA8',
-        label: 'BLOCKED [L3: PREPARED SQL]',
-      };
-    }
-    return null;
-  }
-
-  if (tag === 'BRUTE_FORCE' || tag === 'HEAVY_DOS') {
+  // 3. S3 DDoS tầng ứng dụng -> Chặn tại Khiên L3 Rate Limit
+  if (tag === 'HEAVY_DOS') {
     const l3RateLimitOn = Boolean(
       state.defenseL3Active || (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.rate_limit),
     );
@@ -1861,21 +1470,6 @@ function resolveBlockingShieldLayer(tag) {
         radius: SHIELD_RADII.L3_APP,
         color: '#0B3AA8',
         label: '429 BLOCKED [L3: RATE LIMIT]',
-      };
-    }
-    return null;
-  }
-
-  if (tag === 'PATH_TRAVERSAL') {
-    const l3SanitizerOn = Boolean(
-      state.defenseL3Active || (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.input_sanitization),
-    );
-    if (l3SanitizerOn) {
-      return {
-        layer: 'L3',
-        radius: SHIELD_RADII.L3_APP,
-        color: '#0B3AA8',
-        label: 'BLOCKED [L3: PATH SANITIZER]',
       };
     }
     return null;
@@ -2235,12 +1829,9 @@ function spawnPacketParticles(log) {
   if (!isVisibleAttackTag(log.attack_tag)) return;
 
   if (log.attack_tag === 'COMMAND_INJECTION' || log.attack_tag === 'REVERSE_SHELL') {
-    const l3SanitizerOn = Boolean(
-      state.defenseL3Active || (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.input_sanitization),
-    );
     const isBlockedByL3 = Boolean(
       log.attack_tag !== 'REVERSE_SHELL' &&
-        (l3SanitizerOn ||
+        (state.defenseL3Active ||
           log.defense_action === 'blocked' ||
           log.defense_action === 'sanitized' ||
           (typeof log.status_code === 'number' && log.status_code >= 400)),
@@ -2279,9 +1870,7 @@ function spawnPacketParticles(log) {
   }
 
   if (isAttack) {
-    // Kẻ tấn công bắn hạt đỏ #EF4444 từ Hacker đến Server
-    const isSynFlood = log.attack_tag === 'SYN_FLOOD';
-    const particleCount = isSynFlood ? 24 : log.attack_tag === 'HEAVY_DOS' ? 18 : 8;
+    const particleCount = log.attack_tag === 'HEAVY_DOS' ? 18 : 8;
     for (let i = 0; i < particleCount; i++) {
       particles.push({
         x: hackerPos.x,
@@ -2297,15 +1886,6 @@ function spawnPacketParticles(log) {
         size: 3.2 + Math.random() * 2.0,
         tag: log.attack_tag || 'ATTACK',
         spread: (Math.random() - 0.5) * 45,
-      });
-    }
-    if (isSynFlood) {
-      floatingLabels.push({
-        x: (hackerPos.x + serverPos.x) / 2 - 40,
-        y: (hackerPos.y + serverPos.y) / 2,
-        text: '🌊 SYN FLOOD (+SYN_RECV)',
-        alpha: 1,
-        color: '#DC2626',
       });
     }
 
@@ -2597,10 +2177,7 @@ function drawIsometricElbowLane(x1, y1, x2, y2, strokeColor = '#94A3B8', lineWid
 function drawIsometricShieldPlanes(sX, sY) {
   const l3AnyActive = Boolean(
     state.defenseL3Active ||
-      (typeof state.defenseL3Active === 'boolean' &&
-        (state.defenseL3Subflags.anti_sqli ||
-          state.defenseL3Subflags.rate_limit ||
-          state.defenseL3Subflags.input_sanitization)),
+      (typeof state.defenseL3Active === 'boolean' && state.defenseL3Subflags.rate_limit),
   );
 
   const metrics = getIsoShieldMetrics(canvasLogicalH);
@@ -3083,12 +2660,8 @@ function initEventListeners() {
     toggleDefense();
   });
 
-  const sqliChip = document.getElementById('btn-subflag-sqli');
-  if (sqliChip) sqliChip.addEventListener('click', () => toggleDefenseSubFlag('anti_sqli'));
   const rlChip = document.getElementById('btn-subflag-ratelimit');
   if (rlChip) rlChip.addEventListener('click', () => toggleDefenseSubFlag('rate_limit'));
-  const sanChip = document.getElementById('btn-subflag-sanitize');
-  if (sanChip) sanChip.addEventListener('click', () => toggleDefenseSubFlag('input_sanitization'));
 
   // W6-T1: Nút "Reset Lab 1-Chạm" (1-Touch Reset Lab)
   document.getElementById('btn-reset-state').addEventListener('click', () => {
@@ -3280,25 +2853,7 @@ function initEventListeners() {
     }
   });
 
-  // EC-UI-02: Sự kiện Edge Case Lab (Tải lại, Chạy tất cả case kịch bản đang chọn, Reset Lab)
-  const ecRefreshBtn = document.getElementById('btn-ec-refresh');
-  if (ecRefreshBtn) {
-    ecRefreshBtn.addEventListener('click', () => loadEdgeCasesCatalog(true));
-  }
-  const ecRunScenarioBtn = document.getElementById('btn-ec-run-scenario');
-  if (ecRunScenarioBtn) {
-    ecRunScenarioBtn.addEventListener('click', () => {
-      if (state.edgeCases.selectedScenario) {
-        runEdgeCase(state.edgeCases.selectedScenario, null);
-      }
-    });
-  }
-  const ecResetLabBtn = document.getElementById('btn-ec-reset-lab');
-  if (ecResetLabBtn) {
-    ecResetLabBtn.addEventListener('click', () => triggerOneTouchLabReset());
-  }
-
-  // Chuyển đổi Center Workspace Views (topology | packets | edgecases | analytics)
+  // Chuyển đổi Center Workspace Views (topology | packets | analytics)
   document.querySelectorAll('.pe-ws-tab[data-ws-target]').forEach((tab) => {
     tab.addEventListener('click', () => {
       const target = tab.getAttribute('data-ws-target');
@@ -3453,7 +3008,7 @@ function selectActiveInspectorCard(cardId, openInspectorTab = true, isManual = f
   const cards = document.querySelectorAll('.pe-insp-card');
   if (!cards.length) return;
   const exists = Array.from(cards).some((c) => c.id === cardId);
-  const nextId = exists ? cardId : 'syn-rst-card';
+  const nextId = exists ? cardId : 'arp-cache-card';
   state.activeInspectorCard = nextId;
 
   if (isManual) {
@@ -3577,7 +3132,7 @@ function initProtocolExplorerShellControls() {
 }
 
 function switchWorkspaceView(target) {
-  const allowedViews = new Set(['topology', 'telemetry', 'packets', 'edgecases', 'analytics', 'all']);
+  const allowedViews = new Set(['topology', 'packets', 'analytics']);
   const nextView = allowedViews.has(target) ? target : 'topology';
   document.body.setAttribute('data-active-workspace', nextView);
 
@@ -3588,7 +3143,7 @@ function switchWorkspaceView(target) {
     t.setAttribute('aria-selected', active ? 'true' : 'false');
   });
 
-  if (nextView === 'packets' || nextView === 'all') {
+  if (nextView === 'packets') {
     state.perf.dirtyPackets = false;
     state.perf.dirtyRules = false;
     state.perf.dirtyCatalog = false;
@@ -3598,18 +3153,10 @@ function switchWorkspaceView(target) {
     renderRuleAlertsFeed();
     renderRulesCatalogTable();
   }
-  if (nextView === 'edgecases' || nextView === 'all') {
-    if (!state.edgeCases.loaded && !state.edgeCases.loading) {
-      loadEdgeCasesCatalog(false);
-    } else {
-      renderEdgeCaseScenarioList();
-      renderEdgeCaseItemsList();
-    }
-  }
   if (nextView === 'analytics') {
     requestAnimationFrame(() => renderAnalyticsDashboard());
   }
-  if (nextView === 'topology' || nextView === 'telemetry' || nextView === 'all') {
+  if (nextView === 'topology') {
     requestAnimationFrame(() => {
       resizeCanvas();
       renderCorrelationIncidents();
@@ -3748,11 +3295,8 @@ function attackEventToTelemetryLog(event) {
 
   const scenarioTagMap = {
     S1: 'SSH_CHAIN',
-    S2: 'SYN_FLOOD',
-    S3: 'FD_EXHAUSTION',
-    S5: 'ARP_SPOOF',
-    SQLI: 'SQL_INJECTION',
-    HEAVY_DOS: 'HEAVY_DOS',
+    S2: 'ARP_SPOOF',
+    S3: 'HEAVY_DOS',
   };
   const tag = scenarioTagMap[event.scenario] || 'ATTACK';
   const resultObj = p.result && typeof p.result === 'object' ? p.result : {};
@@ -3761,11 +3305,8 @@ function attackEventToTelemetryLog(event) {
     state.autoMitigation.active_blocklist.some((b) => b.ip === srcIp);
   const shieldActive =
     (event.scenario === 'S1' && Boolean(state.defenseL2Active)) ||
-    (event.scenario === 'S2' && Boolean(state.defenseL1Active || state.defenseL2Active)) ||
-    (event.scenario === 'S3' && Boolean(state.defenseL2Active)) ||
-    (event.scenario === 'S5' && Boolean(state.defenseL1Active)) ||
-    ((event.scenario === 'SQLI' || event.scenario === 'L7_SQLI') && Boolean(state.defenseL3Active || state.defenseL3Subflags.anti_sqli)) ||
-    ((event.scenario === 'HEAVY_DOS' || event.scenario === 'L7_DOS') && Boolean(state.defenseL3Active || state.defenseL3Subflags.rate_limit));
+    (event.scenario === 'S2' && Boolean(state.defenseL1Active)) ||
+    (event.scenario === 'S3' && Boolean(state.defenseL3Active || state.defenseL3Subflags.rate_limit));
   const isBlocked = Boolean(resultObj.outcome === 'BLOCKED' || isIpBlocked || shieldActive);
   const stageInfo = p.stage ? `${p.stage} (${step})` : step;
 
@@ -3804,7 +3345,7 @@ function renderAttackEvents() {
   if (!container) return;
   container.replaceChildren();
   if (!visibleEvents.length) {
-    container.textContent = 'Chưa nhận sự kiện Attacker (S2, S3, S5, S1). Chạy kịch bản từ Attacker Lab để xem sự kiện.';
+    container.textContent = 'Chưa nhận sự kiện Attacker (S1, S2, S3). Chạy kịch bản từ Attacker Lab để xem sự kiện.';
     return;
   }
   for (const event of visibleEvents.slice(-50).reverse()) {
@@ -3840,111 +3381,8 @@ function escapeHtml(str) {
 }
 
 // ==========================================
-// 7. W6-T1 & W6-ALL: 1-TOUCH LAB RESET & 3-LAYER DEMO MATRIX STEPPER
+// 7. 1-TOUCH LAB RESET & 3-LAYER SHIELD CONTROLS
 // ==========================================
-function updateKillChainUI(kcState) {
-  if (kcState && Array.isArray(kcState.stages)) {
-    state.killChain = {
-      ...state.killChain,
-      ...kcState,
-    };
-  }
-
-  const badge = document.getElementById('killchain-status-badge');
-  const visibleHits = (state.ruleHits || []).filter((h) => isVisibleRuleId(h.rule_id));
-
-  // Tổng hợp trạng thái thực cho từng lớp phòng thủ (L1: S2/S5 | L2: S3/S1 | L3: SQLi/Heavy DoS)
-  const layerConfigs = [
-    { id: 'l1', code: 'L1_NETWORK', ruleIds: new Set(['L1-SYN-001', 'L1-ARP-001']), kcStages: [1, 5], shield: 'L1' },
-    { id: 'l2', code: 'L2_OS', ruleIds: new Set(['L2-FD-001', 'L1-SSH-001']), kcStages: [3, 5], shield: 'L2' },
-    { id: 'l3', code: 'L3_APP', ruleIds: new Set(['L7-SQLI-001', 'L7-DOS-001']), kcStages: [2], shield: 'L3' },
-  ];
-
-  let compromisedCount = 0;
-  let blockedCount = 0;
-
-  for (const cfg of layerConfigs) {
-    const stageEl = document.getElementById(`kc-stage-${cfg.id}`);
-    const pillEl = document.getElementById(`kc-pill-${cfg.id}`);
-    if (!stageEl || !pillEl) continue;
-
-    // Ưu tiên lấy Rule Hit gần nhất thuộc lớp này (chính xác theo 6 kịch bản chốt)
-    let latestHit = null;
-    for (let i = visibleHits.length - 1; i >= 0; i--) {
-      if (cfg.ruleIds.has(visibleHits[i].rule_id)) {
-        latestHit = visibleHits[i];
-        break;
-      }
-    }
-
-    let derivedState = 'IDLE';
-    let blockedBy = cfg.shield;
-    if (latestHit) {
-      if (latestHit.mitigation_applied && latestHit.mitigation_applied !== 'NONE') {
-        derivedState = 'BLOCKED';
-        blockedBy = latestHit.mitigation_applied === 'AUTO_BLOCKED' ? 'AUTO' : cfg.shield;
-      } else {
-        derivedState = 'COMPROMISED';
-      }
-    } else if (Array.isArray(state.killChain.stages)) {
-      // Fallback theo killChain backend nếu chưa có rule hit trực tiếp
-      const matchedKc = state.killChain.stages.find((s) => {
-        if (!cfg.kcStages.includes(s.stage) || s.state === 'IDLE') return false;
-        // Không để stage 5 bị nhầm giữa L1 (SYN) và L2 (FD_EXHAUSTION), kể cả khi chưa bật khiên (blocked_by = null)
-        if (s.stage === 5) {
-          if (cfg.id === 'l2' && (s.blocked_by === 'L1_NETWORK_SHIELD' || s.last_tag === 'SYN_FLOOD')) {
-            return false;
-          }
-          if (cfg.id === 'l1' && (s.blocked_by === 'L2_OS_KERNEL_SHIELD' || s.last_tag === 'FD_EXHAUSTION')) {
-            return false;
-          }
-        }
-        return true;
-      });
-      if (matchedKc) {
-        derivedState = matchedKc.state;
-        if (matchedKc.blocked_by) blockedBy = matchedKc.blocked_by.split('_')[0];
-      }
-    }
-
-    stageEl.classList.remove('kc-running', 'kc-compromised', 'kc-blocked');
-    if (derivedState === 'COMPROMISED') {
-      compromisedCount += 1;
-      stageEl.classList.add('kc-compromised');
-      pillEl.innerHTML = uiIcon('shield-alert', 11);
-      pillEl.title = 'Layer exploited — active attack detected';
-    } else if (derivedState === 'BLOCKED') {
-      blockedCount += 1;
-      stageEl.classList.add('kc-blocked');
-      pillEl.innerHTML = `${uiIcon('shield-check', 11)}<span>${escapeHtml(blockedBy || 'OK')}</span>`;
-      pillEl.title = `Blocked by ${blockedBy || 'shield'}`;
-    } else {
-      pillEl.innerHTML = uiIcon('circle-dot', 11);
-      pillEl.title = 'Layer idle — no active exploit';
-    }
-  }
-
-  if (badge) {
-    if (compromisedCount > 0 && blockedCount === 0) {
-      badge.className = 'badge badge-attack pe-pill-icon';
-      badge.innerHTML = `${uiIcon('flame', 11)}<span>${compromisedCount}/3 EXPLOITED</span>`;
-      badge.title = `${compromisedCount} of 3 defense layers currently exploited`;
-    } else if (blockedCount > 0 && compromisedCount === 0) {
-      badge.className = 'badge badge-shield pe-pill-icon';
-      badge.innerHTML = `${uiIcon('shield-check', 11)}<span>${blockedCount}/3 DEFENDED</span>`;
-      badge.title = `${blockedCount} of 3 defense layers actively defending`;
-    } else if (compromisedCount > 0 || blockedCount > 0) {
-      badge.className = 'badge badge-mitm pe-pill-icon';
-      badge.innerHTML = `${uiIcon('zap', 11)}<span>${blockedCount} BLK / ${compromisedCount} EXP</span>`;
-      badge.title = `${blockedCount} blocked, ${compromisedCount} exploited`;
-    } else {
-      badge.className = 'badge badge-normal pe-pill-icon';
-      badge.innerHTML = `${uiIcon('circle-dot', 11)}<span>STANDBY</span>`;
-      badge.title = '3-layer defense standby';
-    }
-  }
-}
-
 async function enableAllThreeShields() {
   const btn = document.getElementById('btn-enable-all-shields');
   if (btn) btn.disabled = true;
@@ -3971,30 +3409,16 @@ async function enableAllThreeShields() {
   }
 }
 
-/**
- * W6-T1: Nút bấm "Reset Lab 1-Chạm" (1-Touch Clean State Reset)
- */
 async function triggerOneTouchLabReset() {
   if (state.isResettingLab) return;
-  if (state.edgeCases.runningCaseIds.size > 0 || state.edgeCases.runningScenario) {
-    showEdgeCaseFeedback('Đang chạy Edge Case — vui lòng đợi hoàn tất trước khi Reset Lab.', true);
-    return;
-  }
 
   state.isResettingLab = true;
   const btn = document.getElementById('btn-reset-state');
-  const ecResetBtn = document.getElementById('btn-ec-reset-lab');
   if (btn) {
     btn.disabled = true;
     btn.innerHTML = `<span class="btn-glow"></span>${uiIcon('loader-2', 14, 'pe-spin')}`;
     btn.title = 'Resetting lab state...';
     btn.setAttribute('aria-label', 'Resetting lab');
-  }
-  if (ecResetBtn) {
-    ecResetBtn.disabled = true;
-    ecResetBtn.innerHTML = uiIcon('loader-2', 13, 'pe-spin');
-    ecResetBtn.title = 'Resetting lab state...';
-    ecResetBtn.setAttribute('aria-label', 'Resetting lab');
   }
   try {
     const res = await fetch('/api/lab/reset', {
@@ -4010,19 +3434,11 @@ async function triggerOneTouchLabReset() {
     fetch('/api/telemetry/clear', { method: 'DELETE' }).catch(() => {});
   } finally {
     state.isResettingLab = false;
-    const anyCaseRunning =
-      state.edgeCases.runningCaseIds.size > 0 || Boolean(state.edgeCases.runningScenario);
     if (btn) {
       btn.disabled = false;
       btn.innerHTML = `<span class="btn-glow"></span>${uiIcon('rotate-ccw', 14)}`;
       btn.title = 'Reset lab state, counters, and active shields';
       btn.setAttribute('aria-label', 'Reset lab');
-    }
-    if (ecResetBtn) {
-      ecResetBtn.disabled = anyCaseRunning;
-      ecResetBtn.innerHTML = uiIcon('rotate-ccw', 13);
-      ecResetBtn.title = 'Reset lab and clear edge-case results';
-      ecResetBtn.setAttribute('aria-label', 'Reset lab');
     }
   }
 }
@@ -4201,7 +3617,7 @@ function updateLanHeartbeatUI(snapshot) {
   }
   const hackerStatus = document.getElementById('hacker-status');
   const attackerMachine = snapshot.machines.attacker;
-  // Không ghi đè trạng thái MITM INTERCEPTING khi S5 ARP Spoofing đang kích hoạt
+  // Không ghi đè trạng thái MITM INTERCEPTING khi S2 ARP Spoofing đang kích hoạt
   if (hackerStatus && attackerMachine && !state.networkState.mitm_active) {
     hackerStatus.textContent = formatAttackerStatusLabel();
   }
@@ -4434,7 +3850,6 @@ function applyDetectionSnapshot(snapshot) {
   renderRuleAlertsFeed();
   renderRulesCatalogTable();
   renderAnalyticsDashboard();
-  updateKillChainUI(state.killChain);
 }
 
 function handlePacketCaptureUpdate(payload) {
@@ -4487,9 +3902,9 @@ function computeDemoLayerAnalytics() {
   const visibleHits = (state.ruleHits || []).filter((h) => isVisibleRuleId(h.rule_id));
 
   // Nhóm tổng số hit theo 3 lớp Demo chốt (S1 L1-SSH-001 quy về nhóm L2 OS theo bảng 1.1)
-  const l1Total = (byRule['L1-SYN-001'] || 0) + (byRule['L1-ARP-001'] || 0);
-  const l2Total = (byRule['L2-FD-001'] || 0) + (byRule['L1-SSH-001'] || 0);
-  const l3Total = (byRule['L7-SQLI-001'] || 0) + (byRule['L7-DOS-001'] || 0);
+  const l1Total = byRule['L1-ARP-001'] || 0;
+  const l2Total = byRule['L1-SSH-001'] || 0;
+  const l3Total = byRule['L7-DOS-001'] || 0;
 
   // Tính tỷ lệ mitigated/unmitigated từ backend ruleStats nếu có, đối chiếu thêm từ visibleHits
   let l1Blocked = 0;
@@ -4774,10 +4189,8 @@ function renderRulesCatalogTable() {
     const layerInfo = formatDefenseLayerLabel(demoLayer);
     const osiLabel = rule.osi_layer === 'OS' ? 'OS' : `L${rule.osi_layer}`;
     const hitCount = hitsByRule[rule.rule_id] || 0;
-    const isPrimary = PRIMARY_RULE_IDS.has(rule.rule_id);
-    const tierBadge = isPrimary
-      ? '<span class="demo-tier-badge primary">CHÍNH</span>'
-      : '<span class="demo-tier-badge backup">[BACKUP]</span>';
+    const scenarioTag = rule.rule_id === 'L1-SSH-001' ? 'S1' : rule.rule_id === 'L1-ARP-001' ? 'S2' : 'S3';
+    const tierBadge = `<span class="demo-tier-badge primary">${scenarioTag}</span>`;
 
     tr.innerHTML = `
       <td><span class="pr-rule-id-chip">${escapeHtml(rule.rule_id)}</span></td>
@@ -5089,9 +4502,9 @@ function drawAnalyticsLayerChart(analytics) {
   if (!svg) return;
 
   const rows = [
-    { label: 'L1 · NET (S2/S5)', exploited: analytics.l1.exploited, blocked: analytics.l1.blocked },
-    { label: 'L2 · OS (S3/S1)', exploited: analytics.l2.exploited, blocked: analytics.l2.blocked },
-    { label: 'L3 · APP (SQLi/DoS)', exploited: analytics.l3.exploited, blocked: analytics.l3.blocked },
+    { label: 'L1 · NET (S2 ARP)', exploited: analytics.l1.exploited, blocked: analytics.l1.blocked },
+    { label: 'L2 · OS (S1 SSH)', exploited: analytics.l2.exploited, blocked: analytics.l2.blocked },
+    { label: 'L3 · APP (S3 DDoS)', exploited: analytics.l3.exploited, blocked: analytics.l3.blocked },
   ];
   const maxVal = Math.max(4, ...rows.map((r) => Math.max(r.exploited, r.blocked)));
   const chartX = 128;
@@ -5543,372 +4956,5 @@ function renderCorrelationIncidents() {
       });
     }
     listEl.appendChild(item);
-  }
-}
-
-// ==========================================
-// 14. EC-UI-02: EDGE CASE LAB (2-LIST UI)
-// ==========================================
-function applyEdgeCasesCatalog(catalog) {
-  if (!catalog || !Array.isArray(catalog.scenarios)) return;
-  const filteredScenarios = catalog.scenarios.filter((sc) =>
-    sc && ALLOWED_SCENARIO_IDS.has(String(sc.scenario).toUpperCase()),
-  );
-  state.edgeCases.scenarios = filteredScenarios;
-  state.edgeCases.totalScenarios = filteredScenarios.length;
-  state.edgeCases.totalCases = filteredScenarios.reduce(
-    (sum, sc) => sum + (Array.isArray(sc.cases) ? sc.cases.length : sc.total_cases || 0),
-    0,
-  );
-  state.edgeCases.loaded = true;
-
-  if (!filteredScenarios.some((sc) => sc.scenario === state.edgeCases.selectedScenario)) {
-    state.edgeCases.selectedScenario = filteredScenarios[0] ? filteredScenarios[0].scenario : null;
-  }
-
-  const totalPassed = filteredScenarios.reduce((sum, sc) => sum + (sc.passed_cases || 0), 0);
-  const tabBadge = document.getElementById('pe-edgecases-count-badge');
-  if (tabBadge) {
-    tabBadge.textContent = `${state.edgeCases.totalCases} CASES`;
-  }
-  const summaryBadge = document.getElementById('ec-summary-badge');
-  if (summaryBadge) {
-    summaryBadge.textContent = `${totalPassed} / ${state.edgeCases.totalCases} PASS`;
-    const totalFailed = filteredScenarios.reduce((sum, sc) => sum + (sc.failed_cases || 0), 0);
-    summaryBadge.className =
-      totalFailed > 0
-        ? 'badge badge-attack'
-        : totalPassed > 0 && totalPassed === state.edgeCases.totalCases
-          ? 'badge badge-normal'
-          : 'badge badge-shield';
-  }
-
-  renderEdgeCaseScenarioList();
-  renderEdgeCaseItemsList();
-}
-
-function showEdgeCaseFeedback(message, isError = false) {
-  const el = document.getElementById('ec-feedback-banner');
-  if (!el) return;
-  el.textContent = message;
-  el.className = `ec-feedback ${isError ? 'is-err' : 'is-ok'}`;
-  if (state.edgeCases.feedbackTimer) clearTimeout(state.edgeCases.feedbackTimer);
-  state.edgeCases.feedbackTimer = setTimeout(() => {
-    el.classList.add('hidden');
-    state.edgeCases.feedbackTimer = null;
-  }, 5500);
-}
-
-async function loadEdgeCasesCatalog(force = false) {
-  if (state.edgeCases.loading) return;
-  if (state.edgeCases.loaded && !force) return;
-  state.edgeCases.loading = true;
-
-  const refreshBtn = document.getElementById('btn-ec-refresh');
-  if (refreshBtn) refreshBtn.disabled = true;
-
-  try {
-    const res = await fetch('/api/edge-cases');
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Không thể tải danh mục Edge Case từ Backend.');
-    }
-    applyEdgeCasesCatalog(data);
-  } catch (err) {
-    const listEl = document.getElementById('ec-scenario-list');
-    if (listEl && !state.edgeCases.loaded) {
-      listEl.innerHTML = `<div class="sniffer-empty">Lỗi tải Edge Case Lab: ${escapeHtml(err.message)}</div>`;
-    }
-  } finally {
-    state.edgeCases.loading = false;
-    if (refreshBtn) refreshBtn.disabled = false;
-  }
-}
-
-function renderEdgeCaseScenarioList() {
-  const container = document.getElementById('ec-scenario-list');
-  if (!container) return;
-
-  const scenariosByCode = new Map(
-    (state.edgeCases.scenarios || []).map((sc) => [String(sc.scenario).toUpperCase(), sc]),
-  );
-
-  if (scenariosByCode.size === 0) {
-    container.innerHTML = '<div class="sniffer-empty">Chưa có kịch bản Edge Case nào được nạp.</div>';
-    return;
-  }
-
-  container.replaceChildren();
-  for (const group of EDGE_CASE_LAYER_GROUPS) {
-    const groupItems = group.scenarios.map((code) => scenariosByCode.get(code)).filter(Boolean);
-    if (groupItems.length === 0) continue;
-
-    const groupEl = document.createElement('div');
-    groupEl.className = 'ec-layer-group';
-    groupEl.innerHTML = `
-      <div class="ec-layer-group-head">
-        <span class="pr-layer-chip ${group.chipCls}">${escapeHtml(group.title)}</span>
-        <span>${groupItems.length} KỊCH BẢN</span>
-      </div>
-    `;
-
-    for (const sc of groupItems) {
-      const total = Array.isArray(sc.cases) ? sc.cases.length : sc.total_cases || 0;
-      const passed = sc.passed_cases || 0;
-      const failed = sc.failed_cases || 0;
-      const isSelected = sc.scenario === state.edgeCases.selectedScenario;
-      const progressCls =
-        failed > 0 ? 'has-fail' : total > 0 && passed === total ? 'all-pass' : '';
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `ec-scenario-item ${isSelected ? 'is-selected' : ''}`;
-      btn.innerHTML = `
-        <div class="ec-scenario-top">
-          <span class="ec-scenario-name">${escapeHtml(sc.title || sc.scenario)}</span>
-          <span class="ec-progress-badge ${progressCls}">${passed}/${total}</span>
-        </div>
-        <div class="ec-scenario-desc" title="${escapeHtml(sc.description || '')}">${escapeHtml(sc.description || '')}</div>
-      `;
-      btn.addEventListener('click', () => {
-        state.edgeCases.selectedScenario = sc.scenario;
-        renderEdgeCaseScenarioList();
-        renderEdgeCaseItemsList();
-      });
-      groupEl.appendChild(btn);
-    }
-
-    container.appendChild(groupEl);
-  }
-}
-
-function renderEdgeCaseItemsList() {
-  const titleEl = document.getElementById('ec-selected-scenario-title');
-  const layerBadgeEl = document.getElementById('ec-selected-layer-badge');
-  const descEl = document.getElementById('ec-selected-scenario-desc');
-  const runAllBtn = document.getElementById('btn-ec-run-scenario');
-  const ecResetBtn = document.getElementById('btn-ec-reset-lab');
-  const listEl = document.getElementById('ec-case-list');
-  if (!listEl) return;
-
-  const anyCaseRunning =
-    state.edgeCases.runningCaseIds.size > 0 || Boolean(state.edgeCases.runningScenario);
-  if (ecResetBtn) {
-    ecResetBtn.disabled = anyCaseRunning || Boolean(state.isResettingLab);
-  }
-
-  const selected = (state.edgeCases.scenarios || []).find(
-    (sc) => sc.scenario === state.edgeCases.selectedScenario,
-  );
-
-  if (!selected) {
-    if (titleEl) titleEl.textContent = 'CHỌN KỊCH BẢN Ở DANH SÁCH BÊN TRÁI';
-    if (descEl) descEl.textContent = 'Chọn 1 trong 6 kịch bản chính để xem danh sách Edge Case.';
-    if (runAllBtn) runAllBtn.disabled = true;
-    listEl.innerHTML = '<div class="sniffer-empty">Chưa chọn kịch bản nào.</div>';
-    return;
-  }
-
-  const isRunningScenario = state.edgeCases.runningScenario === selected.scenario;
-
-  if (titleEl) {
-    titleEl.textContent = `${selected.title || selected.scenario} (${selected.passed_cases || 0}/${selected.total_cases || 0} PASS)`;
-  }
-  if (layerBadgeEl) {
-    const layerInfo = formatDefenseLayerLabel(selected.layer);
-    layerBadgeEl.textContent = selected.layer_label || layerInfo.label;
-    layerBadgeEl.className = `pr-layer-chip ${layerInfo.cls}`;
-  }
-  if (descEl) {
-    descEl.textContent = selected.description || '';
-  }
-  if (runAllBtn) {
-    runAllBtn.disabled = anyCaseRunning;
-    runAllBtn.innerHTML = isRunningScenario
-      ? `${uiIcon('loader-2', 12, 'pe-spin')}<span>RUNNING...</span>`
-      : `${uiIcon('list-video', 12)}<span>RUN ALL</span>`;
-    runAllBtn.title = isRunningScenario
-      ? 'Running all edge cases in the selected scenario'
-      : 'Run all edge cases in the selected scenario';
-  }
-
-  const cases = Array.isArray(selected.cases) ? selected.cases : [];
-  if (cases.length === 0) {
-    listEl.innerHTML = '<div class="sniffer-empty">Kịch bản này chưa có Edge Case nào.</div>';
-    return;
-  }
-
-  listEl.replaceChildren();
-  for (const item of cases) {
-    const isRunning = state.edgeCases.runningCaseIds.has(item.case_id);
-    const res = item.last_result || null;
-    const status = isRunning ? 'RUNNING' : res ? res.status : 'IDLE';
-    const cardCls =
-      status === 'PASS'
-        ? 'status-pass'
-        : status === 'FAIL'
-          ? 'status-fail'
-          : status === 'RUNNING'
-            ? 'status-running'
-            : '';
-    const pillCls =
-      status === 'PASS'
-        ? 'is-pass'
-        : status === 'FAIL'
-          ? 'is-fail'
-          : status === 'RUNNING'
-            ? 'is-running'
-            : '';
-
-    let resultPanelHtml = '';
-    if (res) {
-      const execTime = res.executed_at ? new Date(res.executed_at).toLocaleTimeString() : '--';
-      const steps = Array.isArray(res.steps) ? res.steps : [];
-      const stepsHtml = steps
-        .map(
-          (st) => `
-          <div class="ec-step-row">
-            <span class="ec-step-icon ${st.ok ? 'ok' : 'fail'}">${uiIcon(st.ok ? 'check' : 'x', 11)}</span>
-            <div>
-              <span class="ec-step-name">${escapeHtml(st.step)}</span>
-              <span class="ec-step-detail">${escapeHtml(st.detail)}</span>
-            </div>
-          </div>
-        `,
-        )
-        .join('');
-
-      resultPanelHtml = `
-        <div class="ec-result-panel">
-          <div class="ec-result-head">
-            <span><strong>KẾT QUẢ THỰC THI:</strong> ${escapeHtml(res.status)}</span>
-            <span>Thời gian: <strong>${escapeHtml(String(res.duration_ms ?? 0))} ms</strong> · Lúc ${escapeHtml(execTime)}</span>
-          </div>
-          <div class="ec-result-compare">
-            <div class="ec-compare-box">
-              <span class="ec-meta-label">KỲ VỌNG (EXPECTED)</span>
-              ${escapeHtml(res.expected || item.expected_behavior)}
-            </div>
-            <div class="ec-compare-box ${res.status === 'PASS' ? 'is-observed-pass' : 'is-observed-fail'}">
-              <span class="ec-meta-label">QUAN SÁT THỰC TẾ (OBSERVED)</span>
-              ${escapeHtml(res.observed || res.error || '--')}
-            </div>
-          </div>
-          ${stepsHtml ? `<div class="ec-steps-list">${stepsHtml}</div>` : ''}
-        </div>
-      `;
-    }
-
-    const card = document.createElement('article');
-    card.className = `ec-case-card ${cardCls}`;
-    card.innerHTML = `
-      <div class="ec-case-top">
-        <div class="ec-case-title-wrap">
-          <span class="pr-rule-id-chip">${escapeHtml(item.case_id)}</span>
-          <span class="ec-case-title">${escapeHtml(item.title)}</span>
-        </div>
-        <div class="ec-case-actions">
-          <span class="ec-status-pill pe-pill-icon ${pillCls}" title="Status: ${escapeHtml(status)}">${uiIcon(
-            status === 'PASS'
-              ? 'check-circle-2'
-              : status === 'FAIL'
-                ? 'x-circle'
-                : status === 'RUNNING'
-                  ? 'loader-2'
-                  : 'circle-dashed',
-            11,
-            status === 'RUNNING' ? 'pe-spin' : '',
-          )}<span>${escapeHtml(status)}</span></span>
-          <button type="button" class="cyber-btn btn-sm btn-ec-run-case pe-icon-btn" title="${isRunning ? 'Test case is running' : 'Run this edge-case test'}" aria-label="Run ${escapeHtml(item.case_id)}" ${anyCaseRunning ? 'disabled' : ''}>
-            ${uiIcon(isRunning ? 'loader-2' : 'play', 12, isRunning ? 'pe-spin' : '')}
-          </button>
-        </div>
-      </div>
-      <div class="ec-case-meta-grid">
-        <div class="ec-meta-box">
-          <span class="ec-meta-label">LUỒNG KIỂM THỬ (FLOW)</span>
-          ${escapeHtml(item.flow_description)}
-        </div>
-        <div class="ec-meta-box">
-          <span class="ec-meta-label">HÀNH VI KỲ VỌNG</span>
-          ${escapeHtml(item.expected_behavior)}
-        </div>
-      </div>
-      ${resultPanelHtml}
-    `;
-
-    const runBtn = card.querySelector('.btn-ec-run-case');
-    if (runBtn) {
-      runBtn.addEventListener('click', () => runEdgeCase(selected.scenario, item.case_id));
-    }
-    listEl.appendChild(card);
-  }
-}
-
-async function runEdgeCase(scenario, caseId) {
-  if (!scenario) return;
-  if (state.edgeCases.runningCaseIds.size > 0 || state.edgeCases.runningScenario) return;
-  const selectedObj = (state.edgeCases.scenarios || []).find((sc) => sc.scenario === scenario);
-  const targetCaseIds = caseId
-    ? [caseId]
-    : selectedObj && Array.isArray(selectedObj.cases)
-      ? selectedObj.cases.map((c) => c.case_id)
-      : [];
-
-  if (!caseId) {
-    state.edgeCases.runningScenario = scenario;
-  }
-  for (const cid of targetCaseIds) {
-    state.edgeCases.runningCaseIds.add(cid);
-  }
-  renderEdgeCaseItemsList();
-
-  try {
-    const body = caseId ? { scenario, case_id: caseId } : { scenario };
-    const res = await fetch('/api/edge-cases/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Chạy Edge Case thất bại.');
-    }
-
-    if (data.catalog) {
-      applyEdgeCasesCatalog(data.catalog);
-    } else if (Array.isArray(data.results)) {
-      // Fallback nếu server không trả kèm catalog đầy đủ
-      for (const r of data.results) {
-        const scObj = (state.edgeCases.scenarios || []).find((s) => s.scenario === r.scenario);
-        if (scObj && Array.isArray(scObj.cases)) {
-          const cObj = scObj.cases.find((c) => c.case_id === r.case_id);
-          if (cObj) cObj.last_result = r;
-          scObj.passed_cases = scObj.cases.filter((c) => c.last_result?.status === 'PASS').length;
-          scObj.failed_cases = scObj.cases.filter((c) => c.last_result?.status === 'FAIL').length;
-        }
-      }
-      renderEdgeCaseScenarioList();
-      renderEdgeCaseItemsList();
-    }
-
-    const passed = typeof data.passed === 'number' ? data.passed : 0;
-    const failed = typeof data.failed === 'number' ? data.failed : 0;
-    const scopeLabel = caseId ? `Test Case ${caseId}` : `toàn bộ Edge Case của ${scenario}`;
-    showEdgeCaseFeedback(
-      `Hoàn tất ${scopeLabel}: ${passed} PASS · ${failed} FAIL.`,
-      failed > 0,
-    );
-  } catch (err) {
-    showEdgeCaseFeedback(`Lỗi khi chạy Edge Case: ${err.message}`, true);
-  } finally {
-    if (!caseId && state.edgeCases.runningScenario === scenario) {
-      state.edgeCases.runningScenario = null;
-    }
-    for (const cid of targetCaseIds) {
-      state.edgeCases.runningCaseIds.delete(cid);
-    }
-    renderEdgeCaseScenarioList();
-    renderEdgeCaseItemsList();
   }
 }

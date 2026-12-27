@@ -40,12 +40,10 @@ export const envConfig = {
   dbBusyTimeoutMs: parseInt(process.env.DB_BUSY_TIMEOUT_MS || '5000', 10),
   publicFilesDir: process.env.PUBLIC_FILES_DIR || './data/public',
 
-  // 4. Khiên L3 (Trạng thái khởi tạo)
+  // 4. Khiên L3 (Trạng thái khởi tạo — Rate Limit & Auto-Block cho S3 App DDoS)
   initialDefense: {
     l3Master: process.env.DEFENSE_L3_ENABLED === 'true',
-    antiSqli: process.env.DEFENSE_ANTI_SQLI === 'true',
     rateLimit: process.env.DEFENSE_RATE_LIMIT === 'true',
-    inputSanitization: process.env.DEFENSE_INPUT_SANITIZATION === 'true',
     autoBlock: process.env.DEFENSE_AUTO_BLOCK === 'true',
   },
 

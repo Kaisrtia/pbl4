@@ -39,35 +39,27 @@ export class FilesService {
     fullPath: string;
     isTraversalDetected: boolean;
   } {
-    const isProtected = this.defenseService.isSanitizationEnabled();
     const hasTraversalPattern =
       filename.includes('..') ||
       filename.includes('/') ||
       filename.includes('\\');
 
-    if (isProtected && hasTraversalPattern) {
-      this.logger.warn(
-        `[FILES] Path Traversal attack BLOCKED by L3 Shield for payload: [${filename}]`,
-      );
+    if (hasTraversalPattern) {
       throw new BadRequestException({
         statusCode: 400,
         error: 'Bad Request',
-        message:
-          'L3 Sanitization Shield: Tên file chứa ký tự điều hướng thư mục bất hợp pháp!',
-        shield: 'L3_INPUT_SANITIZATION_ACTIVE',
+        message: 'Tên file không hợp lệ!',
       });
     }
 
-    // Nếu khiên tắt, cho phép ghép chuỗi tự do (VULNERABLE)
     const targetPath = path.resolve(this.publicDir, filename);
-
     if (!fs.existsSync(targetPath)) {
       throw new NotFoundException(`Không tìm thấy file: ${filename}`);
     }
 
     return {
       fullPath: targetPath,
-      isTraversalDetected: hasTraversalPattern,
+      isTraversalDetected: false,
     };
   }
 }

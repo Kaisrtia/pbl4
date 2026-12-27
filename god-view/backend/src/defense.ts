@@ -12,19 +12,13 @@ import { isValidIpv4OrHost } from '../../../shared/schemas/lan-v2';
 
 export interface DefenseStateFlags {
   l3_master: boolean;
-  anti_sqli: boolean;
   rate_limit: boolean;
-  input_sanitization: boolean;
   auto_block?: boolean;
 }
 
-export type DefenseSubFlag = 'anti_sqli' | 'rate_limit' | 'input_sanitization';
+export type DefenseSubFlag = 'rate_limit';
 
-const VALID_SUB_FLAGS: ReadonlySet<string> = new Set([
-  'anti_sqli',
-  'rate_limit',
-  'input_sanitization',
-]);
+const VALID_SUB_FLAGS: ReadonlySet<string> = new Set(['rate_limit']);
 
 const VALID_LAYERS: ReadonlySet<string> = new Set(['l1', 'l2', 'l3']);
 
@@ -69,7 +63,6 @@ export interface ThreeMachineResetResult {
   target_blocklist_cleared: boolean;
   target_agent_reset: boolean;
   attacker_reset: boolean;
-  attacker_mix_stopped?: boolean;
   attacker_runs_stopped?: boolean;
 }
 
@@ -677,33 +670,11 @@ export class TargetDefense {
     const shieldsEnabled: DefenseLayerId[] = [];
     let blockedIp: string | null = null;
     let entry: IpBlockEntry | null = null;
-    const isDistributedSpoofedSyn =
-      hit.rule_id === 'L1-SYN-001' && Boolean(hit.metadata?.distributed_spoofed_syn);
-    const isWhitelistSpoofSyn =
-      hit.rule_id === 'L1-SYN-001' &&
-      !isDistributedSpoofedSyn &&
-      (Boolean(hit.metadata?.whitelist_spoof_suspected) || this.isWhitelisted(hit.src_ip));
     const isArpMacMismatch = Boolean(hit.metadata?.arp_mac_mismatch);
-    const requiresProtocolSynShields = isDistributedSpoofedSyn || isWhitelistSpoofSyn;
 
     // 1) Tự động bật lớp khiên tương ứng nếu Auto-Enable Shield đang bật (đồng bộ thật tới Máy 1)
     if (this.autoEnableShieldEnabled) {
-      if (requiresProtocolSynShields) {
-        // EC-S2-01 & EC-S2-02: SYN Flood giả mạo IP ngẫu nhiên hoặc giả mạo IP Whitelist
-        // -> bật đồng thời Khiên giao thức L1 (SYN rate-limit) + L2 (tcp_syncookies)
-        const syncTasks: Promise<void>[] = [];
-        if (!this.l1Network) {
-          shieldsEnabled.push('l1');
-          syncTasks.push(this.setLayerAndSync('l1', true).then(() => undefined));
-        }
-        if (!this.l2Os) {
-          shieldsEnabled.push('l2');
-          syncTasks.push(this.setLayerAndSync('l2', true).then(() => undefined));
-        }
-        if (syncTasks.length > 0) {
-          await Promise.all(syncTasks);
-        }
-      } else if ((isArpMacMismatch || hit.defense_layer === 'L1_NETWORK') && !this.l1Network) {
+      if ((isArpMacMismatch || hit.defense_layer === 'L1_NETWORK') && !this.l1Network) {
         await this.setLayerAndSync('l1', true);
         shieldsEnabled.push('l1');
       } else if (hit.defense_layer === 'L2_OS' && !this.l2Os) {
@@ -721,31 +692,10 @@ export class TargetDefense {
 
     const shieldEnabled: DefenseLayerId | null = shieldsEnabled[0] ?? null;
 
-    // 2) Tự động chặn IP nguồn khi Auto-Block IP đang bật
-    // EC-S2-01 & EC-S2-02: Không chặn IP rác (random spoof) và tuyệt đối không khóa IP Whitelist (SIEM Monitor)
-    // EC-S5-01: Không chặn nhầm IP nạn nhân (Target/Client) khi ARP Reply giả mạo MAC lệch
-    const shouldBlock = this.autoBlockIpEnabled && !requiresProtocolSynShields && !isArpMacMismatch;
+    // 2) Tự động chặn IP nguồn khi Auto-Block IP đang bật (không chặn nhầm IP nạn nhân khi ARP spoof)
+    const shouldBlock = this.autoBlockIpEnabled && !isArpMacMismatch;
 
-    if (isDistributedSpoofedSyn) {
-      hit.metadata = {
-        ...(hit.metadata || {}),
-        mitigation_strategy: 'PROTOCOL_SHIELD_L1_L2',
-        ip_block_skipped_reason: 'distributed_spoofed_syn',
-      };
-      if (shieldsEnabled.length > 0 && hit.mitigation_applied === 'NONE') {
-        hit.mitigation_applied = 'SHIELD_BLOCKED';
-      }
-    } else if (isWhitelistSpoofSyn) {
-      hit.metadata = {
-        ...(hit.metadata || {}),
-        whitelist_spoof_suspected: true,
-        mitigation_strategy: 'PROTOCOL_SHIELD_L1_L2',
-        ip_block_skipped_reason: 'whitelist_protected',
-      };
-      if (shieldsEnabled.length > 0 && hit.mitigation_applied === 'NONE') {
-        hit.mitigation_applied = 'SHIELD_BLOCKED';
-      }
-    } else if (isArpMacMismatch) {
+    if (isArpMacMismatch) {
       hit.metadata = {
         ...(hit.metadata || {}),
         mitigation_strategy: 'STATIC_ARP_SHIELD_L1',
@@ -799,13 +749,7 @@ export class TargetDefense {
       l1_network: this.l1Network,
       l2_os: this.l2Os,
       l3_app: this.state,
-      l3_subflags: this.currentState
-        ? {
-            anti_sqli: this.currentState.anti_sqli,
-            rate_limit: this.currentState.rate_limit,
-            input_sanitization: this.currentState.input_sanitization,
-          }
-        : null,
+      l3_subflags: this.currentState ? { rate_limit: this.currentState.rate_limit } : null,
       updated_at: new Date().toISOString(),
     };
   }
@@ -878,7 +822,6 @@ export class TargetDefense {
     let targetBlocklistCleared = false;
     let targetAgentReset = false;
     let attackerReset = false;
-    let attackerMixStopped = false;
     let attackerRunsStopped = false;
 
     const resetTargetPromise = (async () => {
@@ -906,28 +849,19 @@ export class TargetDefense {
             this.state = flagsReset.l3_master;
             this.currentState = {
               l3_master: flagsReset.l3_master,
-              anti_sqli:
-                typeof flagsReset.anti_sqli === 'boolean' ? flagsReset.anti_sqli : flagsReset.l3_master,
               rate_limit:
                 typeof flagsReset.rate_limit === 'boolean' ? flagsReset.rate_limit : flagsReset.l3_master,
-              input_sanitization:
-                typeof flagsReset.input_sanitization === 'boolean'
-                  ? flagsReset.input_sanitization
-                  : flagsReset.l3_master,
             };
             targetReset = true;
             targetDetails = resetSummary;
             targetBlocklistCleared = true;
             return;
           }
-          // Server phản hồi HTTP 200 nhưng không có reset_summary chuẩn -> fallback gọi change(false)
           shouldFallbackToggle = true;
         } else {
-          // Server đang online nhưng endpoint /api/system/reset trả 404/500 -> fallback gọi change(false)
           shouldFallbackToggle = true;
         }
       } catch {
-        // Mạng timeout / Target offline -> không đợi thêm timeout thứ 2 để đảm bảo SLA Reset < 3s
         this.state = null;
         this.currentState = null;
         return;
@@ -968,19 +902,6 @@ export class TargetDefense {
 
     const attackerHeaders = this.getAttackerHeaders();
 
-    const stopAttackerMixPromise = this.attackerUrl
-      ? fetch(`${this.attackerUrl}/api/v1/mix/stop`, {
-          method: 'POST',
-          headers: attackerHeaders,
-          body: JSON.stringify({ source: 'god-view-1-touch-reset' }),
-          signal: AbortSignal.timeout(1200),
-        })
-          .then((res) => {
-            if (res.ok) attackerMixStopped = true;
-          })
-          .catch(() => undefined)
-      : Promise.resolve();
-
     const resetAttackerPromise = this.attackerUrl
       ? fetch(`${this.attackerUrl}/api/runs/stop-all`, {
           method: 'POST',
@@ -998,13 +919,11 @@ export class TargetDefense {
       resetTargetPromise,
       clearTargetBlocklistPromise,
       resetAgentPromise,
-      stopAttackerMixPromise,
       resetAttackerPromise,
     ]);
 
-    attackerReset = attackerMixStopped || attackerRunsStopped;
+    attackerReset = attackerRunsStopped;
 
-    // Nếu công tắc Auto-Mitigation vẫn đang bật trên Monitor sau Reset Lab, đồng bộ lại cờ auto_block xuống Target
     if (this.autoMitigationEnabled && this.autoBlockIpEnabled && targetReset) {
       try {
         await fetch(`${this.targetUrl}/api/defense/set`, {
@@ -1024,7 +943,6 @@ export class TargetDefense {
       target_blocklist_cleared: targetBlocklistCleared,
       target_agent_reset: targetAgentReset,
       attacker_reset: attackerReset,
-      attacker_mix_stopped: attackerMixStopped,
       attacker_runs_stopped: attackerRunsStopped,
     };
   }
@@ -1056,10 +974,7 @@ export class TargetDefense {
       this.state = value;
       this.currentState = {
         l3_master: value,
-        anti_sqli: typeof rawState?.anti_sqli === 'boolean' ? rawState.anti_sqli : value,
         rate_limit: typeof rawState?.rate_limit === 'boolean' ? rawState.rate_limit : value,
-        input_sanitization:
-          typeof rawState?.input_sanitization === 'boolean' ? rawState.input_sanitization : value,
         auto_block: typeof rawState?.auto_block === 'boolean' ? rawState.auto_block : undefined,
       };
       return value;
@@ -1076,20 +991,10 @@ export class TargetDefense {
 
   change(options?: boolean | { enabled?: boolean; flag?: DefenseSubFlag }) {
     if (typeof options === 'boolean') {
-      return this.enqueue('set', {
-        l3_master: options,
-        anti_sqli: options,
-        rate_limit: options,
-        input_sanitization: options,
-      });
+      return this.enqueue('set', { l3_master: options, rate_limit: options });
     }
     if (options && options.enabled !== undefined) {
-      return this.enqueue('set', {
-        l3_master: options.enabled,
-        anti_sqli: options.enabled,
-        rate_limit: options.enabled,
-        input_sanitization: options.enabled,
-      });
+      return this.enqueue('set', { l3_master: options.enabled, rate_limit: options.enabled });
     }
     if (options && options.flag !== undefined) {
       return this.enqueue('toggle', { flag: options.flag });

@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { attackerRoot, InputError, type Config } from './config.js';
-import { mixCatalog } from './attacks/catalog.js';
+import { scenarioCatalog } from './attacks/catalog.js';
 import { ConflictError, Runs, type Launch } from './services/runs.js';
-import { MixOrchestrator, type L7Runner } from './services/mix.js';
+import type { L7Runner } from './services/l7.js';
 import { Telemetry } from './services/telemetry.js';
 
 async function jsonBody(req: IncomingMessage) {
@@ -18,34 +18,39 @@ async function jsonBody(req: IncomingMessage) {
   }
   try { return JSON.parse(body || '{}') as unknown; } catch { throw new InputError('Invalid JSON'); }
 }
+
 async function reachable(host: string, port: number) {
   return new Promise<boolean>(resolve => {
     const socket = createConnection({ host, port });
     const finish = (result: boolean) => { socket.destroy(); resolve(result); };
     socket.setTimeout(1500, () => finish(false));
-    socket.once('connect', () => finish(true)); socket.once('error', () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
   });
 }
+
 function normalizeRemoteIp(ip: string | undefined): string {
   if (!ip) return '';
   return ip.startsWith('::ffff:') ? ip.slice(7) : ip;
 }
+
 function extractBearerToken(header: string | undefined): string {
   if (!header || !header.startsWith('Bearer ')) return '';
   return header.slice('Bearer '.length).trim();
 }
+
 export interface ServerOptions {
   launch?: Launch;
   l7Runner?: L7Runner;
   graceMs?: number;
   watchdogMs?: number;
 }
+
 export async function startServer(config: Config, options: ServerOptions = {}) {
   if (!['127.0.0.1', '::1', 'localhost'].includes(config.host) && config.apiToken.length < 16)
     throw new Error('A non-loopback controller requires ATTACKER_API_TOKEN (at least 16 characters)');
   const telemetry = new Telemetry(config);
   const runs = new Runs(config, telemetry, options.launch, options.graceMs, options.watchdogMs, options.l7Runner);
-  const mix = new MixOrchestrator(config, runs, telemetry, { l7Runner: options.l7Runner, graceMs: options.graceMs });
   const monitorHost = new URL(config.telemetryUrl).hostname;
 
   const server = createServer(async (req, res) => {
@@ -60,15 +65,20 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
         res.end(readFileSync(join(attackerRoot, 'public/index.html'))); return;
       }
       if (url.pathname === '/app.js' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(readFileSync(join(attackerRoot, 'public/app.js'))); return;
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(readFileSync(join(attackerRoot, 'public/app.js'))); return;
       }
       if (url.pathname === '/style.css' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(readFileSync(join(attackerRoot, 'public/style.css'))); return;
+        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(readFileSync(join(attackerRoot, 'public/style.css'))); return;
       }
       if (url.pathname === '/vendor/agentation-toolbar.js' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); res.end(readFileSync(join(attackerRoot, 'public/vendor/agentation-toolbar.js'))); return;
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+        res.end(readFileSync(join(attackerRoot, 'public/vendor/agentation-toolbar.js'))); return;
       }
-      if (url.pathname === '/health' && req.method === 'GET') { send(200, { status: 'ok', service: 'attacker', mix_active: mix.isActive() }); return; }
+      if (url.pathname === '/health' && req.method === 'GET') {
+        send(200, { status: 'ok', service: 'attacker' }); return;
+      }
 
       const supplied = extractBearerToken(typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined);
       const tokenValid = !config.apiToken || (
@@ -87,46 +97,30 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
       }
 
       if (url.pathname === '/api/runs/stop-all' && req.method === 'POST') {
-        const stoppedSingle = runs.activeSingleRunId();
-        const stoppedCampaign = mix.activeCampaignId();
-        if (stoppedCampaign) mix.stop();
+        const stoppedRunId = runs.activeRunId();
         const stoppedRunIds = runs.stopAll();
-        send(200, {
-          success: true,
-          stopped_run_id: stoppedSingle,
-          stopped_campaign_id: stoppedCampaign,
-          stopped_run_ids: stoppedRunIds,
-          mix_status: mix.status(),
-        });
+        send(200, { success: true, stopped_run_id: stoppedRunId, stopped_run_ids: stoppedRunIds });
         return;
       }
 
-      if (url.pathname === '/api/v1/scenarios' && req.method === 'GET') { send(200, mixCatalog()); return; }
-      if (url.pathname === '/api/v1/mix/scenarios' && req.method === 'GET') { send(200, mixCatalog()); return; }
-      if (url.pathname === '/api/v1/mix/status' && req.method === 'GET') { send(200, mix.status()); return; }
-      if (url.pathname === '/api/v1/mix/campaigns' && req.method === 'GET') { send(200, mix.listCampaigns()); return; }
-      if (url.pathname === '/api/v1/mix/start' && req.method === 'POST') { send(202, mix.start(await jsonBody(req))); return; }
-      if (url.pathname === '/api/v1/mix/stop' && req.method === 'POST') {
-        const wasActive = mix.isActive();
-        const snapshot = mix.stop();
-        send(wasActive ? 202 : 200, snapshot);
-        return;
-      }
+      if (url.pathname === '/api/v1/scenarios' && req.method === 'GET') { send(200, scenarioCatalog()); return; }
 
       if (url.pathname === '/api/v1/config' && req.method === 'GET') {
-        send(200, { target_ip: config.targetIp, ssh_port: config.sshPort, http_port: config.httpPort,
-          target_app_url: config.targetAppUrl,
-          attacker_ip: config.attackerIp, limits: config.limits,
+        send(200, {
+          target_ip: config.targetIp, ssh_port: config.sshPort, http_port: config.httpPort,
+          target_app_url: config.targetAppUrl, attacker_ip: config.attackerIp, limits: config.limits,
           telemetry: telemetry.status(), journal_error: runs.journalError, corrupted_run_files: runs.corruptedFiles,
-          arp: config.arp,
-          execution_mode: 'real', execution_modes: ['real'] }); return;
+          arp: config.arp, execution_mode: 'real', execution_modes: ['real'],
+        }); return;
       }
       if (url.pathname === '/api/v1/preflight' && req.method === 'GET') {
         const [ssh, http] = await Promise.all([reachable(config.targetIp, config.sshPort), reachable(config.targetIp, config.httpPort)]);
-        send(200, { target_ssh_reachable: ssh, target_http_reachable: http,
+        send(200, {
+          target_ssh_reachable: ssh, target_http_reachable: http,
           known_hosts_present: existsSync(config.ssh.known_hosts),
           credential_present: existsSync(config.ssh.password_file || config.ssh.key_file),
-          note: 'TCP reachability does not prove SSH authentication or OS-level permissions.' }); return;
+          note: 'TCP reachability does not prove SSH authentication or OS-level permissions.',
+        }); return;
       }
       if (url.pathname === '/api/v1/events' && req.method === 'GET') { send(200, telemetry.events(url.searchParams.get('run_id') || undefined)); return; }
       if (url.pathname === '/api/v1/runs' && req.method === 'GET') { send(200, runs.list()); return; }
@@ -146,7 +140,7 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
   try {
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
   } catch (e) { telemetry.close(); throw e; }
-  return { server, runs, mix, telemetry, async close() {
-    server.close(); await mix.close(); await runs.close(); telemetry.close(); server.closeAllConnections();
+  return { server, runs, telemetry, async close() {
+    server.close(); await runs.close(); telemetry.close(); server.closeAllConnections();
   } };
 }
