@@ -1,15 +1,6 @@
 const $ = id => document.getElementById(id);
-let selected = null, selectedScenario = 'S2', definitions = [], mixDefinitions = [], edgeCatalog = [], connected = false, busy = false, active = null, mixStatus = null, requested = null, lastViewMode = 'run';
+let selected = null, definitions = [], mixDefinitions = [], connected = false, busy = false, active = null, mixStatus = null, requested = null;
 let logAutoScroll = true;
-
-const SCENARIO_TO_EDGE_KEY = {
-  S1: 'S1',
-  S2: 'S2',
-  S3: 'S3',
-  S5: 'S5',
-  L7_SQLI: 'SQLI',
-  L7_DOS: 'HEAVY_DOS',
-};
 
 const UI_ICON_PATHS = {
   'wifi': '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
@@ -153,80 +144,12 @@ function renderMixScenarioCards(items, checkedSet) {
   }
 }
 
-function getEdgeCasesForScenario(scenarioId) {
-  const key = SCENARIO_TO_EDGE_KEY[scenarioId] || scenarioId;
-  const group = edgeCatalog.find(sc => sc.scenario === key);
-  return Array.isArray(group?.cases) ? group.cases : [];
-}
-
-function getMainDefinition(scenarioId) {
-  return definitions.find(s => s.id === scenarioId)
-    || mixDefinitions.find(s => s.id === scenarioId)
-    || DEFAULT_MIX_SCENARIOS.find(s => s.id === scenarioId)
-    || null;
-}
-
-function populateCaseOptions(preferredValue = 'MAIN') {
-  const select = $('scenario');
-  if (!select) return;
-  const def = getMainDefinition(selectedScenario);
-  const mainLabel = def
-    ? `[MAIN] ${selectedScenario} · ${def.name}`
-    : `[MAIN] ${selectedScenario}`;
-  const options = [new Option(mainLabel, 'MAIN')];
-  const cases = getEdgeCasesForScenario(selectedScenario);
-  for (const c of cases) {
-    const mark = c.last_result
-      ? (c.last_result.status === 'PASS' ? ' ✓' : ' ✗')
-      : '';
-    options.push(new Option(`[EDGE] ${c.case_id} · ${c.title}${mark}`, c.case_id));
-  }
-  if (cases.length === 0 && !connected) {
-    const hintOpt = new Option('— Bấm Connect để tải [EDGE] cases —', '__hint__');
-    hintOpt.disabled = true;
-    options.push(hintOpt);
-  }
-  select.replaceChildren(...options);
-  if ([...select.options].some(opt => opt.value === preferredValue)) {
-    select.value = preferredValue;
-  } else {
-    select.value = 'MAIN';
-  }
-}
-
 function renderParameters() {
-  const caseVal = $('scenario').value || 'MAIN';
-  const paramsEl = $('parameters');
-  paramsEl.replaceChildren();
-
-  if (caseVal !== 'MAIN') {
-    const edgeCase = getEdgeCasesForScenario(selectedScenario).find(c => c.case_id === caseVal);
-    $('description').textContent = edgeCase?.flow_description || 'Edge case kiểm thử qua God-View.';
-    if (edgeCase) {
-      const meta = document.createElement('div');
-      meta.className = 'hint-line';
-      meta.style.margin = '4px 0 0';
-      const lastText = edgeCase.last_result
-        ? `${edgeCase.last_result.status} (${edgeCase.last_result.summary || ''})`
-        : 'Chưa chạy';
-      meta.textContent = `Expected: ${edgeCase.expected || 'PASS'} · Last: ${lastText}`;
-      paramsEl.append(meta);
-    }
-    if (selectedScenario) syncSidebarScenario(selectedScenario);
-    return;
-  }
-
-  const definition = definitions.find(s => s.id === selectedScenario);
-  if (!definition) {
-    const mixDef = mixDefinitions.find(s => s.id === selectedScenario);
-    $('description').textContent = mixDef
-      ? `${mixDef.description} (Chạy main case L7 ở tab Mix; ở đây bạn có thể chọn [EDGE] phía trên để test trực tiếp.)`
-      : 'Select a scenario from the left sidebar after connecting to edit its parameters.';
-    if (selectedScenario) syncSidebarScenario(selectedScenario);
-    return;
-  }
-  $('description').textContent = definition.description || '';
-  for (const [name, value] of Object.entries(definition.defaults || {})) {
+  const val = $('scenario').value;
+  const definition = definitions.find(s => s.id === val);
+  $('description').textContent = definition?.description || 'Select a scenario after connecting to edit its parameters.';
+  $('parameters').replaceChildren();
+  for (const [name, value] of Object.entries(definition?.defaults || {})) {
     const label = document.createElement('label');
     label.textContent = name;
     const input = document.createElement('input');
@@ -236,9 +159,9 @@ function renderParameters() {
     input.value = value;
     input.dataset.parameter = name;
     label.append(input);
-    paramsEl.append(label);
+    $('parameters').append(label);
   }
-  if (selectedScenario) syncSidebarScenario(selectedScenario);
+  if (val) syncSidebarScenario(val);
 }
 
 function applyBadgeClass(el, state) {
@@ -397,14 +320,6 @@ function buttons() {
 async function refresh() {
   const [runs, config, currentMix] = await Promise.all([api('runs'), api('config'), api('mix/status')]);
   connected = true;
-  if (edgeCatalog.length === 0) {
-    const edgeData = await api('edge-cases').catch(() => null);
-    if (Array.isArray(edgeData?.scenarios) && edgeData.scenarios.length > 0) {
-      edgeCatalog = edgeData.scenarios;
-      populateCaseOptions($('scenario').value || 'MAIN');
-      renderParameters();
-    }
-  }
   setConnectionBadge(true);
   mixStatus = currentMix;
   active = runs.find(r => !r.campaign_id && ['STARTING', 'RUNNING', 'STOPPING'].includes(r.state));
@@ -442,13 +357,13 @@ async function refresh() {
         }
         tr.append(td);
       });
-      tr.onclick = () => { lastViewMode = 'run'; selected = run.run_id; void update(); };
+      tr.onclick = () => { selected = run.run_id; void update(); };
       tbody.append(tr);
     }
   }
 
   const run = runs.find(r => r.run_id === selected);
-  if (run && lastViewMode === 'run') {
+  if (run) {
     if (run.run_id === requested && ['COMPLETED', 'FAILED', 'STOPPED'].includes(run.state)) {
       notice(`Lần chạy ${run.scenario}: ${run.state}.${run.cleanup_pending ? ' Cần kiểm tra dọn dẹp phía Target.' : ''}`);
       requested = null;
@@ -490,7 +405,7 @@ document.querySelectorAll('[data-editor-tab]').forEach(btn => {
       document.querySelectorAll('[data-nav-scenario]').forEach(b => b.classList.remove('is-active'));
       if ($('nav-mix')) $('nav-mix').classList.add('is-active');
     } else {
-      syncSidebarScenario(selectedScenario);
+      syncSidebarScenario($('scenario').value);
     }
   });
 });
@@ -502,13 +417,13 @@ document.querySelectorAll('[data-console-tab]').forEach(btn => {
 document.querySelectorAll('[data-nav-scenario]').forEach(btn => {
   btn.addEventListener('click', () => {
     const id = btn.dataset.navScenario;
-    selectedScenario = id;
     switchTab('data-editor-tab', 'data-editor-pane', 'single');
     syncSidebarScenario(id);
-    populateCaseOptions('MAIN');
-    renderParameters();
-    if (!connected) {
-      notice(`Connect first to load parameters and edge cases for ${id}.`);
+    if ([...$('scenario').options].some(opt => opt.value === id)) {
+      $('scenario').value = id;
+      renderParameters();
+    } else {
+      notice(`Connect first to load parameters for ${id}.`);
     }
   });
 });
@@ -662,22 +577,13 @@ document.querySelectorAll('[data-preset]').forEach(btn => {
 
 $('connect').onclick = async () => {
   try {
-    const [scData, mixData, edgeData] = await Promise.all([
-      api('scenarios'),
-      api('mix/scenarios'),
-      api('edge-cases').catch(() => null),
-    ]);
-    definitions = scData;
-    mixDefinitions = mixData;
-    edgeCatalog = Array.isArray(edgeData?.scenarios) ? edgeData.scenarios : [];
-    const previousCase = $('scenario').value || 'MAIN';
-    if (!selectedScenario || !getMainDefinition(selectedScenario)) {
-      selectedScenario = definitions[0]?.id || 'S2';
-    }
-    populateCaseOptions(previousCase);
+    [definitions, mixDefinitions] = await Promise.all([api('scenarios'), api('mix/scenarios')]);
+    const previous = $('scenario').value;
+    $('scenario').replaceChildren(...definitions.map(s => new Option(s.id + ' · ' + s.name, s.id)));
+    if (definitions.some(s => s.id === previous)) $('scenario').value = previous;
     renderMixScenarioCards(mixDefinitions);
     renderParameters();
-    notice(edgeData ? '' : 'Connected (không tải được edge cases từ God-View).');
+    notice('');
     await update();
   } catch (error) {
     setConnectionBadge(false);
@@ -699,42 +605,9 @@ $('preflight').onclick = async () => {
 $('start').onclick = async () => {
   busy = true; buttons();
   try {
-    const caseVal = $('scenario').value || 'MAIN';
-    if (caseVal !== 'MAIN') {
-      lastViewMode = 'edge';
-      notice(`Đang chạy Edge Case ${caseVal} qua God-View…`);
-      const res = await api('edge-cases/run', 'POST', { case_id: caseVal }, 25000);
-      if (Array.isArray(res?.catalog?.scenarios)) {
-        edgeCatalog = res.catalog.scenarios;
-      }
-      const item = Array.isArray(res?.results) ? res.results[0] : null;
-      $('run-id').textContent = caseVal;
-      $('run-id').title = `Edge Case ${caseVal}`;
-      const statusText = item?.status === 'PASS' ? 'COMPLETED' : 'FAILED';
-      $('state').textContent = item?.status || statusText;
-      applyBadgeClass($('state'), statusText);
-      $('result').textContent = JSON.stringify(item || res, null, 2);
-      const stepEvents = (item?.steps || []).map(step => ({
-        timestamp: step.timestamp || new Date().toISOString(),
-        payload: { case_id: caseVal, step: step.step || step.label, status: step.status, detail: step.detail },
-      }));
-      renderEvents(stepEvents);
-      populateCaseOptions(caseVal);
-      renderParameters();
-      switchTab('data-console-tab', 'data-console-pane', 'events');
-      notice(`Edge Case ${caseVal}: ${item?.status || 'DONE'}${item?.summary ? ' · ' + item.summary : ''}`);
-      return;
-    }
-
-    if (!definitions.some(s => s.id === selectedScenario)) {
-      notice(`${selectedScenario} là kịch bản L7 — hãy chạy main case ở tab Mix hoặc chọn [EDGE] phía trên.`);
-      return;
-    }
-
-    lastViewMode = 'run';
     const parameters = {};
     document.querySelectorAll('[data-parameter]').forEach(input => { parameters[input.dataset.parameter] = Number(input.value); });
-    const run = await api('runs', 'POST', { scenario: selectedScenario, parameters });
+    const run = await api('runs', 'POST', { scenario: $('scenario').value, parameters });
     selected = run.run_id; requested = run.run_id;
     notice('Đã nhận yêu cầu; đang chờ worker.');
     switchTab('data-console-tab', 'data-console-pane', 'events');
