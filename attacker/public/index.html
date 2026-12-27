@@ -217,15 +217,15 @@
               <div class="editor-view is-active" data-editor-pane="single">
                 <div class="field-row">
                   <label class="field-label">
-                    Scenario
-                    <select id="scenario">
-                      <option value="">Connect to load scenarios</option>
+                    Case (Main / Edge)
+                    <select id="scenario" aria-label="Select Main or Edge case">
+                      <option value="MAIN">[MAIN] Connect to load cases</option>
                     </select>
                   </label>
                 </div>
                 <p id="description" class="scenario-desc">Select a scenario from the left sidebar or dropdown after connecting.</p>
                 <div id="parameters"></div>
-                <p class="hint-line">Scope: S1, S2, S3, S5, L7_SQLI, L7_DOS (S4 &amp; S6 excluded). Target defenses managed by God-View.</p>
+                <p class="hint-line">Chọn scenario ở cột trái · ô trên chuyển giữa <strong>[MAIN]</strong> và <strong>[EDGE]</strong> (chạy qua God-View).</p>
               </div>
 
               <!-- MIX CAMPAIGN CONTROLLER -->
