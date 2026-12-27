@@ -1,7 +1,8 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { envConfig } from '../../config/env.config';
 import { DEFENSE_SERVICE_TOKEN, IDefenseService } from './defense.constants';
 import { normalizeClientIp } from '../../common/utils/client-ip.util';
+import { ReportsService } from '../reports/reports.service';
 
 export type IpBlockMode = 'AUTO' | 'MANUAL';
 
@@ -56,6 +57,8 @@ export class IpBlocklistService {
   constructor(
     @Inject(DEFENSE_SERVICE_TOKEN)
     private readonly defenseService: IDefenseService,
+    @Optional()
+    private readonly reportsService?: ReportsService,
   ) {}
 
   getRuleWeight(ruleId: string): number {
@@ -184,6 +187,7 @@ export class IpBlocklistService {
     };
 
     this.blockedIps.set(normIp, entry);
+    this.reportsService?.relieveOverloadOnMitigation();
     this.logger.warn(
       `[L7 IP BAN - ${entry.mode}] Blocked IP ${normIp} (rule=${entry.rule_id || 'MANUAL'}, score=${entry.risk_score ?? 'N/A'}, expires=${entry.expires_at || 'never'}): ${entry.reason}`,
     );

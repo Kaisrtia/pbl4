@@ -5,6 +5,7 @@ import {
   Delete,
   Body,
   Inject,
+  Optional,
   HttpCode,
   HttpStatus,
   BadRequestException,
@@ -17,6 +18,7 @@ import {
 } from './defense.constants';
 import { getL7RuleCatalog } from '../../common/rules/l7-rule-matcher';
 import { IpBlocklistService } from './ip-blocklist.service';
+import { ReportsService } from '../reports/reports.service';
 
 @ApiTags('Defense')
 @Controller('defense')
@@ -25,6 +27,8 @@ export class DefenseController {
     @Inject(DEFENSE_SERVICE_TOKEN)
     private readonly defenseService: IDefenseService,
     private readonly ipBlocklistService: IpBlocklistService,
+    @Optional()
+    private readonly reportsService?: ReportsService,
   ) {}
 
   @Get('status')
@@ -88,6 +92,9 @@ export class DefenseController {
   toggle(@Body() body: { flag?: keyof Omit<DefenseFlags, 'l3_master'> }) {
     if (body && body.flag) {
       const newState = this.defenseService.toggleFlag(body.flag);
+      if (newState && body.flag === 'rate_limit') {
+        this.reportsService?.relieveOverloadOnMitigation();
+      }
       return {
         status: 'success',
         message: `Đã đảo trạng thái khiên [${body.flag}] thành ${newState}`,
@@ -97,6 +104,9 @@ export class DefenseController {
 
     // Mặc định toggle toàn bộ L3 master
     const masterState = this.defenseService.toggleMaster();
+    if (masterState) {
+      this.reportsService?.relieveOverloadOnMitigation();
+    }
     return {
       status: 'success',
       message: `Đã đảo trạng thái Khiên L3 (Master) thành ${masterState ? 'BẬT (SECURED)' : 'TẮT (VULNERABLE)'}`,
@@ -110,6 +120,9 @@ export class DefenseController {
   @ApiResponse({ status: 200, description: 'Cập nhật cờ thành công' })
   setFlags(@Body() flags: Partial<DefenseFlags>) {
     const updated = this.defenseService.setFlags(flags);
+    if (updated.l3_master || updated.rate_limit) {
+      this.reportsService?.relieveOverloadOnMitigation();
+    }
     return {
       status: 'success',
       current_state: updated,

@@ -70,4 +70,29 @@ describe('ReportsService & heavy-params (EC-01 & EC-02)', () => {
     expect(r2.status).toBe('aborted_by_reset');
     expect(service.getActiveJobCount()).toBe(0);
   });
+
+  it('tracks Data-Plane overload under concurrent heavy jobs and wakes waiters immediately on mitigation', async () => {
+    const service = new ReportsService();
+    expect(service.getOverloadSnapshot().overloaded).toBe(false);
+
+    const job1 = service.generateHeavyAnalytics(30_000, 300);
+    const job2 = service.generateHeavyAnalytics(30_000, 300);
+
+    expect(service.getOverloadSnapshot().overloaded).toBe(true);
+
+    // Timeout while still overloaded -> false
+    const timedOut = await service.waitForRecovery(40);
+    expect(timedOut).toBe(false);
+
+    // Immediate recovery when L3 mitigation activates
+    const waitPromise = service.waitForRecovery(2000);
+    setTimeout(() => {
+      service.relieveOverloadOnMitigation();
+    }, 30);
+
+    const recovered = await waitPromise;
+    expect(recovered).toBe(true);
+    expect(service.getOverloadSnapshot().overloaded).toBe(false);
+    await Promise.all([job1, job2]);
+  });
 });

@@ -702,10 +702,11 @@ body.is-resizing-split {
   background: var(--warn-soft);
 }
 
-/* ── BOTTOM SPLIT VIEW (50% | 50%) ───────────────────────────────────────── */
+/* ── BOTTOM SPLIT VIEW (Resizable Left | Right) ──────────────────────────── */
 .pane-split {
+  --split-left-w: 50%;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(220px, var(--split-left-w)) 5px minmax(220px, 1fr);
   min-height: 0;
   overflow: hidden;
   background: var(--bg-main);
@@ -716,9 +717,53 @@ body.is-resizing-split {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--border);
   background: var(--bg-panel);
   overflow: hidden;
+}
+
+.split-resizer {
+  position: relative;
+  width: 5px;
+  background: var(--bg-shell);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  cursor: col-resize;
+  touch-action: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.split-resizer::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 36px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  opacity: 0.45;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.split-resizer:hover,
+.split-resizer.is-dragging,
+.split-resizer:focus-visible {
+  background: rgba(217, 155, 38, 0.18);
+  border-color: var(--amber);
+  outline: none;
+}
+
+.split-resizer:hover::after,
+.split-resizer.is-dragging::after,
+.split-resizer:focus-visible::after {
+  background: var(--amber);
+  opacity: 1;
+}
+
+body.is-resizing-col {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 .split-right {
@@ -1041,6 +1086,9 @@ body.is-resizing-split {
   .pane-split {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr 1fr;
+  }
+  .split-resizer {
+    display: none;
   }
   .split-left {
     border-right: 0;

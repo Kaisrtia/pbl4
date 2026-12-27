@@ -140,4 +140,48 @@ describe('Target System E2E: ElectroShop Storefront & S3 App-layer DDoS Defense'
     expect(res.body.status).toBe('success');
     expect(res.body.reset_summary.rate_limit_cleared).toBe(true);
   });
+
+  it('8. Storefront Data-Plane degrades to 503 under unmitigated S3 load while Control-Plane stays 200, then recovers instantly when L3 Shield turns ON', async () => {
+    defenseService.setFlags({ l3_master: false, rate_limit: false, auto_block: false });
+
+    // Saturate server with 2 concurrent heavy jobs (delay_ms=600) — call .then() so Supertest dispatches immediately
+    const heavy1 = request(app.getHttpServer())
+      .get('/api/reports/analytics?iterations=25000&delay_ms=600')
+      .set('X-Forwarded-For', '192.168.50.77')
+      .then((res) => res);
+    const heavy2 = request(app.getHttpServer())
+      .get('/api/reports/analytics?iterations=25000&delay_ms=600')
+      .set('X-Forwarded-For', '192.168.50.77')
+      .then((res) => res);
+
+    // Give requests 40ms to enter ReportsService
+    await new Promise((r) => setTimeout(r, 40));
+
+    // Control-Plane (/api/system/health) MUST remain 200 OK without delay
+    await request(app.getHttpServer()).get('/api/system/health').expect(200);
+
+    // Customer Storefront Data-Plane (/api/products) returns 503 DATA_PLANE_OVERLOADED after queue wait
+    const degradedRes = await request(app.getHttpServer())
+      .get('/api/products')
+      .set('X-Forwarded-For', '192.168.50.10')
+      .set('x-overload-wait-ms', '80')
+      .expect(503);
+    expect(degradedRes.body.code).toBe('DATA_PLANE_OVERLOADED');
+
+    // Turn ON L3 Shield -> relieves Data-Plane overload immediately
+    await request(app.getHttpServer())
+      .post('/api/defense/toggle')
+      .send({})
+      .expect(200);
+
+    // Customer Storefront (/api/products) immediately recovers to 200 OK!
+    const recoveredRes = await request(app.getHttpServer())
+      .get('/api/products')
+      .set('X-Forwarded-For', '192.168.50.10')
+      .expect(200);
+    expect(Array.isArray(recoveredRes.body.data)).toBe(true);
+
+    await Promise.all([heavy1, heavy2]);
+    await request(app.getHttpServer()).post('/api/system/reset').expect(200);
+  });
 });

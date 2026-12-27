@@ -10,6 +10,7 @@ import { ProductsModule } from './modules/products/products.module';
 import { CartModule } from './modules/cart/cart.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { TelemetryInterceptor } from './common/interceptors/telemetry.interceptor';
+import { DataPlaneOverloadInterceptor } from './common/interceptors/data-plane-overload.interceptor';
 import { L7IpBlockGuard } from './modules/defense/guards/l7-ip-block.guard';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -36,6 +37,10 @@ import { AppService } from './app.service';
     {
       provide: APP_INTERCEPTOR,
       useClass: TelemetryInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: DataPlaneOverloadInterceptor,
     },
   ],
 })

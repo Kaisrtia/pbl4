@@ -457,7 +457,19 @@ async function refresh() {
     $('run-id').title = run.run_id;
     $('state').textContent = run.state;
     applyBadgeClass($('state'), run.state);
-    $('result').textContent = JSON.stringify({ state: run.state, error: run.error, cleanup_pending: run.cleanup_pending, result: run.result || null }, null, 2);
+    $('sent').textContent = JSON.stringify({
+      scenario: run.scenario,
+      parameters: run.parameters || {},
+      execution_mode: run.execution_mode,
+      started_at: run.started_at,
+    }, null, 2);
+    $('result').textContent = JSON.stringify({
+      state: run.state,
+      error: run.error,
+      cleanup_pending: run.cleanup_pending,
+      ended_at: run.ended_at,
+      result: run.result || null,
+    }, null, 2);
     renderCapturedFile(run);
     if (justFinishedRequested && run.result?.measurements?.captured_file) {
       switchTab('data-console-tab', 'data-console-pane', 'file');
@@ -485,7 +497,17 @@ definitions = [...DEFAULT_SCENARIOS];
 selectScenario(currentScenarioId);
 
 document.querySelectorAll('[data-console-tab]').forEach(btn => {
-  btn.addEventListener('click', () => switchTab('data-console-tab', 'data-console-pane', btn.dataset.consoleTab));
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.consoleTab;
+    switchTab('data-console-tab', 'data-console-pane', target);
+    const wrap = $('console-scroll');
+    if (!wrap) return;
+    if (target === 'events' && logAutoScroll) {
+      wrap.scrollTop = wrap.scrollHeight;
+    } else {
+      wrap.scrollTop = 0;
+    }
+  });
 });
 
 document.querySelectorAll('[data-nav-scenario]').forEach(btn => {
@@ -603,10 +625,11 @@ $('connect').onclick = async () => {
 
 $('preflight').onclick = async () => {
   try {
+    $('sent').textContent = JSON.stringify({ method: 'GET', path: '/api/preflight' }, null, 2);
     const data = await api('preflight');
     notice(JSON.stringify(data));
     $('result').textContent = JSON.stringify(data, null, 2);
-    switchTab('data-console-tab', 'data-console-pane', 'result');
+    switchTab('data-console-tab', 'data-console-pane', 'response');
   } catch (error) { notice(error); }
 };
 
@@ -619,6 +642,7 @@ $('start').onclick = async () => {
         ? input.value.trim()
         : Number(input.value);
     });
+    $('sent').textContent = JSON.stringify({ method: 'POST', path: '/api/runs', body: { scenario: currentScenarioId, parameters } }, null, 2);
     const run = await api('runs', 'POST', { scenario: currentScenarioId, parameters });
     selected = run.run_id; requested = run.run_id;
     notice('Đã nhận yêu cầu; đang chờ worker.');
@@ -633,6 +657,85 @@ $('stop').onclick = async () => {
   try { await api(`runs/${active.run_id}/stop`, 'POST', {}); notice('Đã gửi yêu cầu dừng; chờ xác nhận kết thúc và dọn dẹp.'); await update(); }
   catch (error) { notice(error); }
 };
+
+function initSplitResizer() {
+  const split = $('pane-split');
+  const resizer = $('split-resizer');
+  if (!split || !resizer) return;
+
+  const STORAGE_KEY = 'attacker_split_left_pct';
+  const MIN_PX = 220;
+
+  const applyPct = (pct) => {
+    const clamped = Math.max(18, Math.min(82, pct));
+    split.style.setProperty('--split-left-w', `${clamped.toFixed(2)}%`);
+    return clamped;
+  };
+
+  try {
+    const saved = Number(localStorage.getItem(STORAGE_KEY));
+    if (Number.isFinite(saved) && saved >= 18 && saved <= 82) {
+      applyPct(saved);
+    }
+  } catch {}
+
+  const updateFromClientX = (clientX) => {
+    const rect = split.getBoundingClientRect();
+    if (rect.width <= MIN_PX * 2) return;
+    const rawPx = clientX - rect.left;
+    const clampedPx = Math.max(MIN_PX, Math.min(rect.width - MIN_PX, rawPx));
+    const pct = applyPct((clampedPx / rect.width) * 100);
+    try { localStorage.setItem(STORAGE_KEY, String(pct.toFixed(2))); } catch {}
+  };
+
+  let dragging = false;
+  resizer.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    dragging = true;
+    resizer.classList.add('is-dragging');
+    document.body.classList.add('is-resizing-col');
+    resizer.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+
+  resizer.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    updateFromClientX(e.clientX);
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove('is-dragging');
+    document.body.classList.remove('is-resizing-col');
+  };
+  resizer.addEventListener('pointerup', endDrag);
+  resizer.addEventListener('pointercancel', endDrag);
+
+  resizer.addEventListener('dblclick', () => {
+    const pct = applyPct(50);
+    try { localStorage.setItem(STORAGE_KEY, String(pct)); } catch {}
+  });
+
+  resizer.addEventListener('keydown', (e) => {
+    const cur = parseFloat(getComputedStyle(split).getPropertyValue('--split-left-w')) || 50;
+    if (e.key === 'ArrowLeft') {
+      const pct = applyPct(cur - 2);
+      try { localStorage.setItem(STORAGE_KEY, String(pct.toFixed(2))); } catch {}
+      e.preventDefault();
+    } else if (e.key === 'ArrowRight') {
+      const pct = applyPct(cur + 2);
+      try { localStorage.setItem(STORAGE_KEY, String(pct.toFixed(2))); } catch {}
+      e.preventDefault();
+    } else if (e.key === 'Enter') {
+      const pct = applyPct(50);
+      try { localStorage.setItem(STORAGE_KEY, String(pct)); } catch {}
+      e.preventDefault();
+    }
+  });
+}
+
+initSplitResizer();
 
 async function poll() { if (connected) await update(); setTimeout(poll, 1000); }
 void poll();

@@ -139,20 +139,30 @@
             </button>
           </div>
 
-          <!-- 3 Trust Highlights (1 dòng) -->
-          <div class="hidden lg:flex items-center gap-5 text-[11.5px] font-semibold tracking-wide text-white/95 whitespace-nowrap shrink-0">
-            <span class="inline-flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-[16px]">local_shipping</span>
-              <span>GIAO NHANH 24H</span>
-            </span>
-            <span class="inline-flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-[16px]">verified</span>
-              <span>LINH KIỆN CHÍNH HÃNG</span>
-            </span>
-            <span class="inline-flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-[16px]">menu_book</span>
-              <span>DATASHEET R&amp;D MIỄN PHÍ</span>
-            </span>
+          <!-- 3 Trust Highlights + Live Server Health Pill -->
+          <div class="flex items-center gap-4 shrink-0">
+            <div class="hidden xl:flex items-center gap-5 text-[11.5px] font-semibold tracking-wide text-white/95 whitespace-nowrap">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px]">local_shipping</span>
+                <span>GIAO NHANH 24H</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px]">verified</span>
+                <span>LINH KIỆN CHÍNH HÃNG</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px]">menu_book</span>
+                <span>DATASHEET R&amp;D MIỄN PHÍ</span>
+              </span>
+            </div>
+
+            <div
+              id="server-health-pill"
+              title="Trạng thái phản hồi của máy chủ ElectroShop"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/25 border border-white/25 text-white text-[11px] font-mono font-semibold tabular-nums whitespace-nowrap transition-all">
+              <span id="server-health-dot" class="w-2 h-2 rounded-full bg-emerald-300 shrink-0"></span>
+              <span id="server-health-text">ONLINE</span>
+            </div>
           </div>
         </div>
       </div>
@@ -163,6 +173,40 @@
   <!-- 2. MAIN CONTENT — SWOO TECH MART BENTO & CATALOG -->
   <!-- ==================================================== -->
   <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-12 space-y-4">
+
+    <!-- 503 SERVER OVERLOAD BANNER (Shown automatically when Data-Plane is saturated) -->
+    <section
+      id="server-overload-banner"
+      role="alert"
+      class="hidden rounded-2xl border-2 border-rose-500/80 bg-gradient-to-r from-rose-950 via-rose-900 to-slate-900 text-white p-4 sm:p-5 shadow-lg">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-start gap-3.5 min-w-0">
+          <div class="w-11 h-11 rounded-xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center text-rose-300 shrink-0">
+            <span class="material-symbols-outlined text-[26px]">dns</span>
+          </div>
+          <div class="space-y-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md bg-rose-500 text-white font-mono text-[11px] font-bold tracking-wide">HTTP 503 · SERVICE UNAVAILABLE</span>
+              <span id="overload-latency-badge" class="px-2 py-0.5 rounded-md bg-white/10 border border-white/15 font-mono text-[11px] text-rose-200 tabular-nums">Độ trễ: — ms</span>
+            </div>
+            <h2 class="text-[15px] sm:text-[16px] font-bold text-white leading-snug">
+              Máy chủ ElectroShop tạm thời sập dịch vụ do quá tải tài nguyên CPU
+            </h2>
+            <p id="overload-detail-text" class="text-[12.5px] text-rose-100/90 leading-relaxed">
+              Hàng đợi xử lý của cửa hàng đang bị nghẽn nghiêm trọng. Các thao tác tải danh mục, tìm kiếm, giỏ hàng và đăng nhập tạm thời bị từ chối.
+            </p>
+          </div>
+        </div>
+        <button
+          id="btn-retry-storefront"
+          type="button"
+          onclick="retryStorefrontConnection()"
+          class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-emerald-400 text-slate-900 font-semibold text-[13px] shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer whitespace-nowrap">
+          <span class="material-symbols-outlined text-[18px]">refresh</span>
+          <span>Thử kết nối lại</span>
+        </button>
+      </div>
+    </section>
 
     <!-- 2A. BENTO HERO SECTION (12 cols: 2 | 7 | 3, height ~312px on desktop) -->
     <section class="grid grid-cols-12 gap-3.5 lg:h-[312px]">
