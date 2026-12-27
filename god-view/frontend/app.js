@@ -283,8 +283,6 @@ const state = {
     currentSecondAttack: 0,
     currentSecondBlocked: 0,
   },
-  // MIX-04: Mix Campaign Status Bar State
-  mixCampaign: null,
   // CORR-04: Coordinated Multi-Layer Incidents State
   correlation: {
     incidents: [],
@@ -425,20 +423,10 @@ function initSocket() {
     if (data.kill_chain) {
       updateKillChainUI(data.kill_chain);
     }
-    if (data.mix_campaign) {
-      updateMixCampaignUI(data.mix_campaign);
-    }
     if (Array.isArray(data.incidents) || data.correlation_summary) {
       updateCorrelationUI(data.incidents, data.correlation_summary);
     }
     renderAnalyticsDashboard();
-  });
-
-  // MIX-04: Nhận cập nhật trạng thái chiến dịch Mix (Concurrent / Rotation)
-  state.socket.on('MIX_CAMPAIGN_UPDATE', (payload) => {
-    if (payload && payload.mix_campaign) {
-      updateMixCampaignUI(payload.mix_campaign);
-    }
   });
 
   // CORR-04: Nhận cập nhật sự cố phối hợp đa lớp
@@ -604,7 +592,6 @@ function initSocket() {
     if (payload && payload.auto_mitigation) {
       updateAutoMitigationUI(payload.auto_mitigation);
     }
-    updateMixCampaignUI(payload && payload.mix_campaign ? payload.mix_campaign : { state: 'IDLE' });
     updateCorrelationUI(
       payload && Array.isArray(payload.incidents) ? payload.incidents : [],
       payload && payload.correlation_summary ? payload.correlation_summary : null,
@@ -616,6 +603,7 @@ function initSocket() {
     renderTable();
     updateBufferCount();
     clearParticles();
+    resetInspectorQueue();
     renderAnalyticsDashboard();
     if (state.edgeCases.loaded) {
       loadEdgeCasesCatalog(true);
@@ -808,7 +796,9 @@ function flushPerfFrame() {
       S3: 'FD_EXHAUSTION',
       S5: 'ARP_SPOOF',
       SQLI: 'SQL_INJECTION',
+      L7_SQLI: 'SQL_INJECTION',
       HEAVY_DOS: 'HEAVY_DOS',
+      L7_DOS: 'HEAVY_DOS',
     };
     const particleCandidates = [];
     let hasNewAttackEvents = false;
@@ -1657,10 +1647,26 @@ function renderL7AlertsTable(alerts, counters) {
     totalBadge.textContent = `${list.length} alerts`;
     totalBadge.className = list.length > 0 ? 'badge badge-attack' : 'badge badge-normal';
   }
+  const nowMs = Date.now();
+  const L7_ACTIVE_WINDOW_MS = 10000;
+  let latestAlertMs = 0;
+  const recentAlerts = list.filter((a) => {
+    const ts = a && a.timestamp ? Date.parse(a.timestamp) : NaN;
+    if (!Number.isFinite(ts)) return false;
+    if (ts > latestAlertMs) latestAlertMs = ts;
+    return nowMs - ts <= L7_ACTIVE_WINDOW_MS;
+  });
+
   if (card) {
-    card.classList.toggle('card-alert-red', list.some((a) => !a.blocked));
+    card.classList.toggle('card-alert-red', recentAlerts.some((a) => !a.blocked));
   }
-  setInspectorDot('l7-alerts-card', list.some((a) => !a.blocked) ? 'alert' : list.length > 0 ? 'warn' : '');
+  const l7Level = recentAlerts.some((a) => !a.blocked)
+    ? 'alert'
+    : recentAlerts.length > 0
+      ? 'warn'
+      : '';
+  setInspectorDot('l7-alerts-card', l7Level);
+  scheduleL7InspectorExpiry(latestAlertMs, L7_ACTIVE_WINDOW_MS);
 
   if (list.length === 0) {
     listEl.innerHTML = '<div class="sniffer-empty">Standby · Waiting for L7 SQLi / DoS</div>';
@@ -1673,8 +1679,8 @@ function renderL7AlertsTable(alerts, counters) {
     div.className = item.blocked ? 'l7-alert-item alert-blocked' : 'l7-alert-item';
     const timeStr = item.timestamp ? new Date(item.timestamp).toTimeString().split(' ')[0] : '--:--:--';
     const stateLabel = item.blocked
-      ? `<span class="badge badge-shield pe-pill-icon">${uiIcon('shield-check', 10)}<span>BLOCKED (${escapeHtml(item.status_code)})</span></span>`
-      : `<span class="badge badge-attack pe-pill-icon">${uiIcon('flame', 10)}<span>EXPLOITED (${escapeHtml(item.status_code)})</span></span>`;
+      ? `<span class="badge badge-shield pe-pill-icon" title="Blocked (${escapeHtml(item.status_code)})">${uiIcon('shield-check', 10)}<span>BLOCK ${escapeHtml(item.status_code)}</span></span>`
+      : `<span class="badge badge-attack pe-pill-icon" title="Exploited (${escapeHtml(item.status_code)})">${uiIcon('flame', 10)}<span>HIT ${escapeHtml(item.status_code)}</span></span>`;
 
     div.innerHTML = `
       <div class="l7-alert-top">
@@ -3303,11 +3309,135 @@ function initEventListeners() {
   initProtocolExplorerShellControls();
 }
 
+const inspectorAlertLevels = Object.create(null);
+const inspectorAlertQueue = [];
+let inspectorManualLock = false;
+let l7InspectorExpiryTimer = null;
+
+function inspectorSeverityRank(level) {
+  if (level === 'alert') return 2;
+  if (level === 'warn') return 1;
+  return 0;
+}
+
+function getInspectorQuickbarOrder() {
+  const buttons = document.querySelectorAll('.pe-insp-quickbar [data-inspect-target]');
+  return Array.from(buttons)
+    .map((btn) => btn.getAttribute('data-inspect-target'))
+    .filter(Boolean);
+}
+
+function removeFromInspectorQueue(cardId) {
+  const idx = inspectorAlertQueue.indexOf(cardId);
+  if (idx !== -1) inspectorAlertQueue.splice(idx, 1);
+}
+
+function enqueueInspectorCard(cardId) {
+  if (!cardId) return;
+  if (!inspectorAlertQueue.includes(cardId)) {
+    inspectorAlertQueue.push(cardId);
+  }
+}
+
+function pickNextQueuedInspectorCard(excludeId = null) {
+  // Ưu tiên đúng thứ tự FIFO trong queue (kịch bản gần nhất đang chờ);
+  // loại bỏ mọi mục đã hết bất thường phòng trường hợp trạng thái lệch.
+  for (let i = inspectorAlertQueue.length - 1; i >= 0; i--) {
+    const id = inspectorAlertQueue[i];
+    if (inspectorSeverityRank(inspectorAlertLevels[id] || '') === 0) {
+      inspectorAlertQueue.splice(i, 1);
+    }
+  }
+  for (const id of inspectorAlertQueue) {
+    if (id !== excludeId) return id;
+  }
+  return null;
+}
+
+function scheduleL7InspectorExpiry(latestAlertMs, windowMs = 10000) {
+  if (l7InspectorExpiryTimer) {
+    clearTimeout(l7InspectorExpiryTimer);
+    l7InspectorExpiryTimer = null;
+  }
+  if (!latestAlertMs) return;
+  const remainingMs = latestAlertMs + windowMs - Date.now();
+  if (remainingMs <= 0) return;
+  l7InspectorExpiryTimer = setTimeout(() => {
+    l7InspectorExpiryTimer = null;
+    const card = document.getElementById('l7-alerts-card');
+    if (card) card.classList.remove('card-alert-red');
+    setInspectorDot('l7-alerts-card', '');
+  }, remainingMs + 150);
+}
+
+function resetInspectorQueue() {
+  inspectorAlertQueue.length = 0;
+  inspectorManualLock = false;
+  if (l7InspectorExpiryTimer) {
+    clearTimeout(l7InspectorExpiryTimer);
+    l7InspectorExpiryTimer = null;
+  }
+  for (const id of Object.keys(inspectorAlertLevels)) {
+    inspectorAlertLevels[id] = '';
+    const dot = document.getElementById(`dot-${id}`);
+    if (dot) {
+      dot.classList.remove('is-alert', 'is-warn');
+    }
+  }
+}
+
 function setInspectorDot(cardId, level) {
+  const normalized = level === 'alert' || level === 'warn' ? level : '';
+  const prevLevel = inspectorAlertLevels[cardId] || '';
+  inspectorAlertLevels[cardId] = normalized;
+
   const dot = document.getElementById(`dot-${cardId}`);
-  if (!dot) return;
-  dot.classList.toggle('is-alert', level === 'alert');
-  dot.classList.toggle('is-warn', level === 'warn');
+  if (dot) {
+    dot.classList.toggle('is-alert', normalized === 'alert');
+    dot.classList.toggle('is-warn', normalized === 'warn');
+  }
+
+  // Duy trì hàng đợi FIFO: kịch bản mới phát sinh đẩy vào cuối queue, kịch bản hết thì gỡ khỏi queue.
+  if (normalized) {
+    enqueueInspectorCard(cardId);
+  } else {
+    removeFromInspectorQueue(cardId);
+  }
+
+  if (normalized === prevLevel) return;
+
+  const activeId = state.activeInspectorCard;
+  const activeRank = inspectorSeverityRank(inspectorAlertLevels[activeId] || '');
+  const nextRank = inspectorSeverityRank(normalized);
+
+  // Khi toàn bộ bất thường đã kết thúc -> mở khóa manual lock
+  if (inspectorAlertQueue.length === 0) {
+    inspectorManualLock = false;
+    return;
+  }
+
+  // Nếu tab người dùng đang xem (kể cả đã chọn tay) vừa kết thúc -> giải phóng lock và nhảy sang kịch bản kế tiếp trong queue
+  if (activeId === cardId && normalized === '') {
+    inspectorManualLock = false;
+    const nextInQueue = pickNextQueuedInspectorCard(cardId);
+    if (nextInQueue) {
+      selectActiveInspectorCard(nextInQueue, false, false);
+    }
+    return;
+  }
+
+  if (inspectorManualLock) return;
+
+  // Nếu tab hiện tại đang nhàn rỗi (không có bất thường) -> nhảy ngay tới đầu queue (kịch bản gần nhất)
+  if (activeRank === 0) {
+    const nextInQueue = pickNextQueuedInspectorCard();
+    if (nextInQueue) {
+      selectActiveInspectorCard(nextInQueue, false, false);
+    }
+  } else if (nextRank > activeRank && cardId !== activeId) {
+    // Nâng cấp từ warn -> alert nếu kịch bản hiện tại chỉ đang ở mức cảnh báo nhẹ
+    selectActiveInspectorCard(cardId, false, false);
+  }
 }
 
 function setRightPanelTab() {
@@ -3319,12 +3449,19 @@ function setRightPanelTab() {
   state.activeRightTab = 'inspector';
 }
 
-function selectActiveInspectorCard(cardId, openInspectorTab = true) {
+function selectActiveInspectorCard(cardId, openInspectorTab = true, isManual = false) {
   const cards = document.querySelectorAll('.pe-insp-card');
   if (!cards.length) return;
   const exists = Array.from(cards).some((c) => c.id === cardId);
   const nextId = exists ? cardId : 'syn-rst-card';
   state.activeInspectorCard = nextId;
+
+  if (isManual) {
+    const anyActiveAnomaly = getInspectorQuickbarOrder().some(
+      (id) => inspectorSeverityRank(inspectorAlertLevels[id] || '') > 0,
+    );
+    inspectorManualLock = anyActiveAnomaly;
+  }
 
   cards.forEach((c) => {
     c.classList.toggle('is-hidden', c.id !== nextId);
@@ -3400,7 +3537,7 @@ function initProtocolExplorerShellControls() {
   document.querySelectorAll('[data-inspect-target]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetId = btn.getAttribute('data-inspect-target');
-      if (targetId) selectActiveInspectorCard(targetId, true);
+      if (targetId) selectActiveInspectorCard(targetId, true, true);
     });
   });
 
@@ -3627,8 +3764,8 @@ function attackEventToTelemetryLog(event) {
     (event.scenario === 'S2' && Boolean(state.defenseL1Active || state.defenseL2Active)) ||
     (event.scenario === 'S3' && Boolean(state.defenseL2Active)) ||
     (event.scenario === 'S5' && Boolean(state.defenseL1Active)) ||
-    (event.scenario === 'SQLI' && Boolean(state.defenseL3Active || state.defenseL3Subflags.anti_sqli)) ||
-    (event.scenario === 'HEAVY_DOS' && Boolean(state.defenseL3Active || state.defenseL3Subflags.rate_limit));
+    ((event.scenario === 'SQLI' || event.scenario === 'L7_SQLI') && Boolean(state.defenseL3Active || state.defenseL3Subflags.anti_sqli)) ||
+    ((event.scenario === 'HEAVY_DOS' || event.scenario === 'L7_DOS') && Boolean(state.defenseL3Active || state.defenseL3Subflags.rate_limit));
   const isBlocked = Boolean(resultObj.outcome === 'BLOCKED' || isIpBlocked || shieldActive);
   const stageInfo = p.stage ? `${p.stage} (${step})` : step;
 
@@ -4563,6 +4700,7 @@ function renderRuleAlertsFeed() {
     .map((hit) => {
       const demoLayer = getDemoLayerForRule({ rule_id: hit.rule_id, defense_layer: hit.defense_layer });
       const layerInfo = formatDefenseLayerLabel(demoLayer);
+      const shortLayer = demoLayer === 'L1_NETWORK' ? 'L1' : demoLayer === 'L2_OS' ? 'L2' : 'L3';
       const mitigated = hit.mitigation_applied && hit.mitigation_applied !== 'NONE';
       const itemCls = mitigated
         ? 'is-mitigated'
@@ -4570,30 +4708,27 @@ function renderRuleAlertsFeed() {
           ? 'sev-critical'
           : '';
       const timeStr = hit.timestamp ? new Date(hit.timestamp).toLocaleTimeString() : '--';
-      const osiLabel = hit.osi_layer === 'OS' ? 'OS KERNEL' : `OSI L${hit.osi_layer}`;
+      const obs = hit.observed_value != null ? String(hit.observed_value) : '';
+      const thr = hit.threshold_value != null ? String(hit.threshold_value) : '';
+      const metricText = obs || thr ? `${escapeHtml(obs)}${thr ? ` / ${escapeHtml(thr)}` : ''}` : '';
+      const fullTooltip = `${hit.rule_id || ''} · ${hit.osi_layer === 'OS' ? 'OS KERNEL' : `OSI L${hit.osi_layer}`}`;
       return `
         <div class="pr-alert-item ${itemCls}">
           <div class="pr-alert-head">
-            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-              <span class="pr-rule-id-chip">${escapeHtml(hit.rule_id)}</span>
-              <span class="pr-layer-chip ${layerInfo.cls}">${layerInfo.label}</span>
-              <span class="pr-osi-badge">${escapeHtml(osiLabel)}</span>
+            <div class="pr-alert-head-left" title="${escapeHtml(fullTooltip)}">
+              <span class="pr-layer-chip ${layerInfo.cls}">${shortLayer}</span>
+              <span class="pr-alert-title">${escapeHtml(hit.rule_name)}</span>
             </div>
-            <span class="pr-verdict-pill ${mitigated ? 'observed' : 'dropped'}">${escapeHtml(hit.mitigation_applied || 'NONE')}</span>
+            ${mitigated ? `<span class="pr-verdict-pill observed">${escapeHtml(hit.mitigation_applied)}</span>` : ''}
           </div>
-          <div class="pr-alert-title">${escapeHtml(hit.rule_name)}</div>
-          <div class="pr-alert-threshold-box">
-            <span><strong>Observed:</strong> ${escapeHtml(String(hit.observed_value))}</span>
-            <span><strong>Threshold:</strong> ${escapeHtml(String(hit.threshold_value))}</span>
-          </div>
-          ${hit.payload_preview ? `<div class="pr-alert-payload">${escapeHtml(truncate(hit.payload_preview, 130))}</div>` : ''}
           <div class="pr-alert-meta">
-            <span>${escapeHtml(hit.src_ip)} → ${escapeHtml(hit.dst_ip)}</span>
-            <div style="display:flex;align-items:center;gap:6px;">
+            <span>${escapeHtml(hit.src_ip)} → ${escapeHtml(hit.dst_ip)}${metricText ? ` · <strong>${metricText}</strong>` : ''}</span>
+            <div class="pr-alert-meta-right">
               <button type="button" class="pr-quick-block-btn pe-icon-btn" data-block-ip="${escapeHtml(hit.src_ip)}" data-block-rule="${escapeHtml(hit.rule_id)}" title="Block source IP ${escapeHtml(hit.src_ip)}" aria-label="Block ${escapeHtml(hit.src_ip)}">${uiIcon('ban', 11)}</button>
               <span>${escapeHtml(timeStr)}</span>
             </div>
           </div>
+          ${hit.payload_preview ? `<div class="pr-alert-payload" title="${escapeHtml(hit.payload_preview)}">${escapeHtml(truncate(hit.payload_preview, 110))}</div>` : ''}
         </div>
       `;
     })
@@ -4802,7 +4937,7 @@ async function submitManualBlockIp(event) {
   const ipInput = document.getElementById('input-manual-block-ip');
   const enfSelect = document.getElementById('select-block-enforcement');
   const ip = ipInput ? ipInput.value.trim() : '';
-  const enforcement = enfSelect ? enfSelect.value : 'L1_IPTABLES';
+  const enforcement = enfSelect ? enfSelect.value : 'BOTH';
   if (!ip) return;
   const result = await manualBlockIpRequest(ip, enforcement, 'Manual IP block by Admin on God-View Monitor');
   if (result && result.ok && ipInput) ipInput.value = '';
@@ -5208,141 +5343,6 @@ function exportSessionCsv() {
 }
 
 // ==========================================
-// 12. MIX-04: MIX CAMPAIGN STATUS BAR UI
-// ==========================================
-function updateMixCampaignUI(mixCampaign) {
-  state.mixCampaign = mixCampaign || null;
-  const bar = document.getElementById('mix-campaign-bar');
-  const modeBadge = document.getElementById('mix-mode-badge');
-  const stateBadge = document.getElementById('mix-state-badge');
-  const idEl = document.getElementById('mix-campaign-id');
-  const detailsEl = document.getElementById('mix-bar-details');
-  const metaEl = document.getElementById('mix-bar-meta');
-  if (!bar) return;
-
-  if (!mixCampaign || !mixCampaign.state || mixCampaign.state === 'IDLE') {
-    bar.classList.add('hidden');
-    bar.classList.remove(
-      'is-concurrent',
-      'is-rotation',
-      'state-running',
-      'state-completed',
-      'state-stopped',
-      'state-failed',
-    );
-    return;
-  }
-
-  const mode = mixCampaign.mode === 'rotation' ? 'rotation' : 'concurrent';
-  const lifecycle = String(mixCampaign.state).toUpperCase();
-  const scenarios = (Array.isArray(mixCampaign.scenarios) ? mixCampaign.scenarios : []).filter((sc) =>
-    ALLOWED_SCENARIO_IDS.has(String(sc).toUpperCase()),
-  );
-  const activeSet = new Set(
-    (Array.isArray(mixCampaign.active_scenarios) ? mixCampaign.active_scenarios : [])
-      .map((sc) => String(sc).toUpperCase())
-      .filter((sc) => ALLOWED_SCENARIO_IDS.has(sc)),
-  );
-  const activeLayers = Array.isArray(mixCampaign.active_layers) ? mixCampaign.active_layers : [];
-  const childRuns = Array.isArray(mixCampaign.child_runs) ? mixCampaign.child_runs : [];
-
-  bar.classList.remove(
-    'hidden',
-    'is-concurrent',
-    'is-rotation',
-    'state-running',
-    'state-completed',
-    'state-stopped',
-    'state-failed',
-  );
-  bar.classList.add(mode === 'rotation' ? 'is-rotation' : 'is-concurrent');
-  bar.classList.add(`state-${lifecycle.toLowerCase()}`);
-
-  if (modeBadge) {
-    modeBadge.textContent = mode === 'rotation' ? 'RAPID ROTATION' : 'CONCURRENT MIX';
-  }
-  if (stateBadge) {
-    stateBadge.textContent = lifecycle;
-    if (lifecycle === 'RUNNING') {
-      stateBadge.className = 'badge badge-attack';
-    } else if (lifecycle === 'COMPLETED') {
-      stateBadge.className = 'badge badge-normal';
-    } else if (lifecycle === 'FAILED') {
-      stateBadge.className = 'badge badge-attack';
-    } else {
-      stateBadge.className = 'badge badge-shield inactive';
-    }
-  }
-  if (idEl) {
-    idEl.textContent = mixCampaign.campaign_id ? `ID: ${mixCampaign.campaign_id}` : 'LIVE CAMPAIGN';
-  }
-
-  if (detailsEl) {
-    const pieces = [];
-    if (mode === 'rotation') {
-      const roundNum = typeof mixCampaign.round === 'number' && mixCampaign.round > 0 ? mixCampaign.round : 1;
-      const totalRounds =
-        typeof mixCampaign.total_rounds === 'number' && mixCampaign.total_rounds > 0
-          ? mixCampaign.total_rounds
-          : '?';
-      const phaseIdx = typeof mixCampaign.phase_index === 'number' && mixCampaign.phase_index >= 0
-        ? mixCampaign.phase_index
-        : 0;
-      const normalizedPhaseIdx = scenarios.length > 0 ? phaseIdx % scenarios.length : phaseIdx;
-      const phaseLetter = String.fromCharCode(65 + (normalizedPhaseIdx % 26));
-      const phaseCount = Math.max(scenarios.length, 2);
-      const phaseSuffix = phaseCount === 2 ? 'A/B' : `/${phaseCount}`;
-      const phaseText =
-        phaseCount === 2
-          ? `ROUND ${roundNum}/${totalRounds} · PHASE ${phaseLetter} (${phaseSuffix})`
-          : `ROUND ${roundNum}/${totalRounds} · PHASE ${phaseLetter} (${normalizedPhaseIdx + 1}${phaseSuffix})`;
-      pieces.push(`<span class="mix-round-badge">${escapeHtml(phaseText)}</span>`);
-
-      const currentPhaseScenarios =
-        lifecycle === 'RUNNING'
-          ? activeSet.size > 0
-            ? [...activeSet]
-            : scenarios[normalizedPhaseIdx]
-              ? [String(scenarios[normalizedPhaseIdx]).toUpperCase()]
-              : []
-          : [];
-      for (const sc of scenarios) {
-        const up = String(sc).toUpperCase();
-        const isCurrent = currentPhaseScenarios.includes(up);
-        pieces.push(
-          `<span class="mix-scenario-chip ${isCurrent ? 'is-phase-active' : ''}">${isCurrent ? '▶ ' : ''}${escapeHtml(up)}</span>`,
-        );
-      }
-    } else {
-      const list = scenarios.length > 0 ? scenarios : [...activeSet];
-      for (const sc of list) {
-        const up = String(sc).toUpperCase();
-        const isRunning = activeSet.has(up) && lifecycle === 'RUNNING';
-        pieces.push(
-          `<span class="mix-scenario-chip ${isRunning ? 'is-active' : ''}">${isRunning ? '● ' : ''}${escapeHtml(up)}</span>`,
-        );
-      }
-      if (pieces.length === 0) {
-        pieces.push('<span class="mix-meta-text">Đang đồng bộ danh sách kịch bản song song...</span>');
-      }
-    }
-    detailsEl.innerHTML = pieces.join('');
-  }
-
-  if (metaEl) {
-    const layerChips = activeLayers.map((layer) => {
-      const info = formatDefenseLayerLabel(layer);
-      return `<span class="pr-layer-chip ${info.cls}">${escapeHtml(info.label)}</span>`;
-    });
-    const runInfo = childRuns.length > 0 ? `<span class="mix-meta-text">${childRuns.length} child runs</span>` : '';
-    const updatedStr = mixCampaign.updated_at
-      ? `<span class="mix-meta-text">${escapeHtml(new Date(mixCampaign.updated_at).toLocaleTimeString())}</span>`
-      : '';
-    metaEl.innerHTML = `${layerChips.join('')}${runInfo}${updatedStr}`;
-  }
-}
-
-// ==========================================
 // 13. CORR-04: COORDINATED MULTI-LAYER INCIDENTS UI
 // ==========================================
 function showCorrelationFeedback(message, isError = false) {
@@ -5354,7 +5354,7 @@ function showCorrelationFeedback(message, isError = false) {
   state.correlation.feedbackTimer = setTimeout(() => {
     el.classList.add('hidden');
     state.correlation.feedbackTimer = null;
-  }, 4000);
+  }, 2500);
 }
 
 function updateCorrelationUI(incidents, summary) {
@@ -5408,7 +5408,7 @@ function renderCorrelationIncidents() {
   );
 
   if (countBadge) {
-    countBadge.textContent = `${summary.total_incidents} INCIDENT${summary.total_incidents === 1 ? '' : 'S'}`;
+    countBadge.textContent = `${summary.total_incidents}`;
     countBadge.className = incidents.length > 0 ? 'badge badge-attack' : 'badge badge-normal';
   }
   if (escalatedBadge) {
@@ -5416,7 +5416,7 @@ function renderCorrelationIncidents() {
     escalatedBadge.className = summary.escalated_count > 0 ? 'badge badge-shield' : 'badge badge-shield inactive';
   }
   if (maxRiskBadge) {
-    maxRiskBadge.textContent = `MAX RISK: ${summary.max_risk_score}/100`;
+    maxRiskBadge.textContent = `${summary.max_risk_score}/100`;
     maxRiskBadge.className =
       summary.max_risk_score >= 80
         ? 'badge badge-attack'
@@ -5430,7 +5430,7 @@ function renderCorrelationIncidents() {
   }
 
   if (incidents.length === 0) {
-    listEl.innerHTML = '<div class="corr-empty">No multi-layer incidents detected.</div>';
+    listEl.innerHTML = '<div class="corr-empty">None</div>';
     return;
   }
 
@@ -5461,7 +5461,7 @@ function renderCorrelationIncidents() {
       status === 'ESCALATED'
         ? '<span class="badge badge-shield">ESCALATED &rarr; L1 BLOCK</span>'
         : isAlreadyBlocked
-          ? '<span class="badge badge-shield">BLOCKED (ACTIVE BLOCKLIST)</span>'
+          ? '<span class="badge badge-shield" title="Blocked (Active Blocklist)">✓ BLOCKED</span>'
           : status === 'WHITELIST_PROTECTED'
             ? '<span class="badge badge-mitm">WHITELIST PROTECTED</span>'
             : '<span class="badge badge-attack">DETECTED</span>';
@@ -5477,11 +5477,6 @@ function renderCorrelationIncidents() {
         const info = shortLayerLabel(l);
         return `<span class="pr-layer-chip ${info.cls}">${info.text}</span>`;
       })
-      .join('');
-
-    const rulesHtml = (Array.isArray(inc.rules) ? inc.rules : [])
-      .filter((r) => isVisibleRuleId(r))
-      .map((r) => `<span class="pr-rule-id-chip">${escapeHtml(r)}</span>`)
       .join('');
 
     const riskCls = risk >= 80 ? 'risk-high' : risk >= 50 ? 'risk-med' : '';
@@ -5506,14 +5501,11 @@ function renderCorrelationIncidents() {
           <span class="corr-source-ip">${escapeHtml(inc.source_ip)}</span>
           <span class="corr-incident-id">${escapeHtml(inc.incident_id)}</span>
           <span class="pr-osi-badge">${escapeHtml(String(inc.hit_count || 0))} HITS</span>
+          ${layerChipsHtml}
         </div>
         ${statusBadgeHtml}
       </div>
       <div class="corr-item-mid">
-        <div class="corr-chips-group">
-          ${layerChipsHtml}
-          ${rulesHtml}
-        </div>
         <div class="corr-risk-wrap">
           <span class="corr-risk-label">RISK ${risk}/100</span>
           <div class="corr-risk-bar">
@@ -5523,7 +5515,7 @@ function renderCorrelationIncidents() {
       </div>
       <div class="corr-item-bottom">
         <span>${escalationMeta} · Cập nhật: ${escapeHtml(lastSeenStr)}</span>
-        ${showQuickBlock ? `<button type="button" class="btn-corr-quick-block" data-corr-block-ip="${escapeHtml(inc.source_ip)}" data-corr-inc-id="${escapeHtml(inc.incident_id)}">CHẶN NHANH (BOTH)</button>` : ''}
+        ${showQuickBlock ? `<button type="button" class="btn-corr-quick-block" data-corr-block-ip="${escapeHtml(inc.source_ip)}" data-corr-inc-id="${escapeHtml(inc.incident_id)}" title="Chặn nhanh ${escapeHtml(inc.source_ip)} (BOTH)" aria-label="Chặn nhanh ${escapeHtml(inc.source_ip)} (BOTH)">${uiIcon('ban', 12)}</button>` : ''}
       </div>
     `;
 
@@ -5533,9 +5525,7 @@ function renderCorrelationIncidents() {
         const ip = quickBtn.getAttribute('data-corr-block-ip');
         const incId = quickBtn.getAttribute('data-corr-inc-id');
         if (!ip || quickBtn.disabled) return;
-        const prevText = quickBtn.textContent;
         quickBtn.disabled = true;
-        quickBtn.textContent = 'ĐANG CHẶN...';
         const result = await manualBlockIpRequest(
           ip,
           'BOTH',
@@ -5547,9 +5537,8 @@ function renderCorrelationIncidents() {
             true,
           );
           quickBtn.disabled = false;
-          quickBtn.textContent = prevText;
         } else {
-          showCorrelationFeedback(result.message || `Đã chặn nhanh IP ${ip} (BOTH).`, false);
+          showCorrelationFeedback('✓', false);
         }
       });
     }

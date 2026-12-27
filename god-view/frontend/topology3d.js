@@ -1772,9 +1772,9 @@ class CyberTopology3DEngine {
 
     // 1. Anchor existing DOM node pill cards (#node-client, #node-server, #node-hacker) under 3D rigs
     const anchors = [
-      { id: 'node-client', pos: new THREE.Vector3(NODE_POS.client.x, -0.15, NODE_POS.client.z + 1.55) },
-      { id: 'node-server', pos: new THREE.Vector3(NODE_POS.server.x, -0.15, NODE_POS.server.z + 1.85) },
-      { id: 'node-hacker', pos: new THREE.Vector3(NODE_POS.hacker.x, -0.15, NODE_POS.hacker.z + 1.45) },
+      { id: 'node-client', pos: new THREE.Vector3(NODE_POS.client.x, -0.2, NODE_POS.client.z + 1.9) },
+      { id: 'node-server', pos: new THREE.Vector3(NODE_POS.server.x, -0.2, NODE_POS.server.z + 2.2) },
+      { id: 'node-hacker', pos: new THREE.Vector3(NODE_POS.hacker.x, -0.2, NODE_POS.hacker.z + 1.8) },
     ];
     for (const a of anchors) {
       const el = document.getElementById(a.id);
@@ -1784,7 +1784,7 @@ class CyberTopology3DEngine {
       el.style.top = `${pt.y.toFixed(1)}px`;
       el.style.right = 'auto';
       el.style.bottom = 'auto';
-      el.style.transform = 'translate(-50%, -10%)';
+      el.style.transform = 'translate(-50%, 6%)';
     }
 
     // 2. Shield L1 / L2 / L3 capsule tags along active dome rims
