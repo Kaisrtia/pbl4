@@ -31,64 +31,18 @@ let appState = {
   inFlightRequests: 0,
 };
 
-function updateServerHealthUI(mode, durationMs, detailMessage) {
-  const pill = document.getElementById('server-health-pill');
-  const dot = document.getElementById('server-health-dot');
-  const text = document.getElementById('server-health-text');
-  const banner = document.getElementById('server-overload-banner');
-  const latencyBadge = document.getElementById('overload-latency-badge');
-  const detailEl = document.getElementById('overload-detail-text');
-
-  if (pill && dot && text) {
-    if (mode === 'overloaded') {
-      pill.className =
-        'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600 border border-rose-300 text-white text-[11px] font-mono font-bold tabular-nums whitespace-nowrap shadow-sm animate-pulse';
-      dot.className = 'w-2 h-2 rounded-full bg-white shrink-0';
-      text.textContent = `503 QUÁ TẢI · ${durationMs}ms`;
-    } else if (mode === 'slow') {
-      pill.className =
-        'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500 border border-amber-200 text-slate-950 text-[11px] font-mono font-bold tabular-nums whitespace-nowrap shadow-sm animate-pulse';
-      dot.className = 'w-2 h-2 rounded-full bg-slate-950 shrink-0';
-      text.textContent = durationMs ? `CHẬM · ${durationMs}ms` : 'PHẢN HỒI CHẬM...';
-    } else {
-      pill.className =
-        'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/25 border border-white/25 text-white text-[11px] font-mono font-semibold tabular-nums whitespace-nowrap transition-all';
-      dot.className = 'w-2 h-2 rounded-full bg-emerald-300 shrink-0';
-      text.textContent = durationMs ? `ONLINE · ${durationMs}ms` : 'ONLINE';
-    }
-  }
-
-  if (mode === 'overloaded') {
-    appState.serverOverloaded = true;
-    if (banner) banner.classList.remove('hidden');
-    if (latencyBadge) latencyBadge.textContent = `Độ trễ: ${durationMs} ms (Timeout / Queue Full)`;
-    if (detailEl && detailMessage) {
-      detailEl.textContent = detailMessage;
-    }
-  } else if (mode === 'healthy') {
-    const wasOverloaded = appState.serverOverloaded;
-    appState.serverOverloaded = false;
-    if (banner) banner.classList.add('hidden');
-    if (wasOverloaded) {
-      showToast('Máy chủ đã phục hồi', `Phản hồi ổn định trở lại (${durationMs}ms)`);
-    }
-  }
-}
-
-async function retryStorefrontConnection() {
-  const btn = document.getElementById('btn-retry-storefront');
-  if (btn) {
-    btn.disabled = true;
-    btn.classList.add('opacity-75');
-  }
-  try {
-    await Promise.all([fetchCategories(), fetchProducts(), fetchCart()]);
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.classList.remove('opacity-75');
-    }
-  }
+function renderDefault503Page() {
+  if (appState.serverOverloaded) return;
+  appState.serverOverloaded = true;
+  document.title = '503 Service Unavailable';
+  document.body.removeAttribute('class');
+  document.body.style.cssText =
+    'margin:0;padding:8px;background:#fff;color:#000;font-family:Times New Roman,Times,serif;font-size:16px;line-height:1.4;';
+  document.body.innerHTML =
+    '<h1 style="font-size:2em;font-weight:bold;margin:0.67em 0;">Service Unavailable</h1>' +
+    '<p style="margin:1em 0;">The server is temporarily unable to service your request due to maintenance downtime or capacity problems. Please try again later.</p>' +
+    '<hr style="border:0;border-top:1px solid #808080;margin:1em 0;">' +
+    '<address style="font-style:italic;font-size:0.95em;">HTTP/1.1 503 Service Unavailable</address>';
 }
 
 // ------------------------------------------------------------------------------
@@ -140,11 +94,6 @@ async function apiFetch(endpoint, options = {}) {
   let status = 0;
   let responseData = null;
   appState.inFlightRequests += 1;
-  const slowTimer = setTimeout(() => {
-    if (!appState.serverOverloaded) {
-      updateServerHealthUI('slow');
-    }
-  }, 420);
 
   try {
     const res = await fetch(url, {
@@ -152,7 +101,6 @@ async function apiFetch(endpoint, options = {}) {
       ...fetchOptions,
       headers,
     });
-    clearTimeout(slowTimer);
     status = res.status;
     const durationMs = Math.round(performance.now() - startTime);
 
@@ -169,9 +117,7 @@ async function apiFetch(endpoint, options = {}) {
         (responseData && responseData.error) ||
         `HTTP ${status}`;
       if (status === 503) {
-        updateServerHealthUI('overloaded', durationMs, errorMsg);
-      } else if (!appState.serverOverloaded) {
-        updateServerHealthUI(durationMs > 800 ? 'slow' : 'healthy', durationMs);
+        renderDefault503Page();
       }
       return {
         ok: false,
@@ -182,7 +128,6 @@ async function apiFetch(endpoint, options = {}) {
       };
     }
 
-    updateServerHealthUI(durationMs > 800 ? 'slow' : 'healthy', durationMs);
     return {
       ok: true,
       status,
@@ -190,13 +135,8 @@ async function apiFetch(endpoint, options = {}) {
       durationMs,
     };
   } catch (err) {
-    clearTimeout(slowTimer);
     const durationMs = Math.round(performance.now() - startTime);
-    updateServerHealthUI(
-      'overloaded',
-      durationMs,
-      'Máy chủ không phản hồi hoặc kết nối đã hết thời gian chờ (Timeout).',
-    );
+    renderDefault503Page();
     return {
       ok: false,
       status: 0,
@@ -329,31 +269,7 @@ async function fetchProducts(options = {}) {
 
   if (!res.ok || !res.data) {
     if (res.status === 503 || res.status === 0) {
-      grid.innerHTML = `
-        <div class="col-span-full py-12 px-6 text-center rounded-2xl border-2 border-rose-300 bg-rose-50/90 text-rose-950 shadow-sm space-y-3">
-          <div class="w-14 h-14 mx-auto rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-sm">
-            <span class="material-symbols-outlined text-3xl">cloud_off</span>
-          </div>
-          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-200/80 text-rose-900 font-mono text-[11.5px] font-bold tabular-nums">
-            <span>${res.status === 503 ? 'HTTP 503 · SERVICE UNAVAILABLE' : 'CONNECTION TIMEOUT'}</span>
-            <span>•</span>
-            <span>${res.durationMs} ms</span>
-          </div>
-          <h3 class="text-[17px] font-bold text-rose-950">Máy chủ cửa hàng tạm thời ngưng phản hồi</h3>
-          <p class="text-[13px] text-rose-800 max-w-xl mx-auto leading-relaxed">
-            ${escapeText(res.error || 'Tài nguyên xử lý của máy chủ đang bị quá tải nghiêm trọng. Không thể truy xuất danh mục linh kiện lúc này.')}
-          </p>
-          <div class="pt-1">
-            <button
-              type="button"
-              onclick="retryStorefrontConnection()"
-              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-[13px] font-semibold shadow-sm transition-all cursor-pointer">
-              <span class="material-symbols-outlined text-[17px]">refresh</span>
-              <span>Thử tải lại cửa hàng</span>
-            </button>
-          </div>
-        </div>
-      `;
+      renderDefault503Page();
       return;
     }
     if (res.status === 403) {
