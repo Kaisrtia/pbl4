@@ -1,206 +1,28 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import type { Config } from '../config.js';
 import {
   ALLOWED_MIX_SCENARIOS,
   executionMode,
   isL7Scenario,
-  l7MixScenarios,
   scenarioLayer,
   validateMixStart,
   type ValidatedMixStart,
 } from '../attacks/catalog.js';
 import type {
-  L7Scenario,
   MixCampaignStatus,
   MixChildRun,
   MixMode,
   MixScenario,
   MixTelemetryContext,
-  Outcome,
   Run,
   Scenario,
   State,
 } from '../types.js';
+import { createDefaultL7Runner, type L7ExecutionRequest, type L7ExecutionResult, type L7Runner } from './l7.js';
 import { ConflictError, Runs } from './runs.js';
 import { Telemetry } from './telemetry.js';
 
-export interface L7ExecutionRequest {
-  scenario: L7Scenario;
-  targetAppUrl: string;
-  durationMs: number;
-  parameters: Record<string, number>;
-  campaignId: string;
-  mixMode: MixMode;
-  signal: AbortSignal;
-}
-
-export interface L7ExecutionResult {
-  outcome: Outcome;
-  summary: string;
-  measurements: Record<string, unknown>;
-  error?: string;
-}
-
-export type L7Runner = (request: L7ExecutionRequest) => Promise<L7ExecutionResult>;
-
-function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals) {
-  if (!child.pid) return;
-  try {
-    if (process.platform === 'win32') child.kill(signal);
-    else process.kill(-child.pid, signal);
-  } catch {
-    /* Already exited. */
-  }
-}
-
-function stripAnsi(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/\x1b\[[0-9;]*m/g, '');
-}
-
-function parseL7CliOutput(stdout: string, scenario: L7Scenario): Record<string, unknown> {
-  const clean = stripAnsi(stdout);
-  // Forward-compatible: if TV3's CLI emits a trailing JSON summary line, prefer it.
-  for (const line of clean.split(/\r?\n/).reverse()) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-      try {
-        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-        if (typeof parsed === 'object' && parsed !== null) return parsed;
-      } catch {
-        // Ignore non-JSON lines.
-      }
-    }
-  }
-  const matchNumber = (pattern: RegExp) => {
-    const m = clean.match(pattern);
-    return m ? Number(m[1]) : 0;
-  };
-  const sent = matchNumber(/Tổng đòn tấn công L7:\s*(\d+)/);
-  const allowed = matchNumber(/Khai thác lọt qua:\s*(\d+)/);
-  const blockedShield = matchNumber(/Bị chặn bởi Khiên L3:\s*(\d+)/);
-  const ipBanned = matchNumber(/Bị chặn bởi L7 IP Ban:\s*(\d+)/);
-  return {
-    scenario,
-    sent,
-    allowed,
-    blocked_401_400: scenario === 'L7_SQLI' ? blockedShield : 0,
-    rate_limited_429: scenario === 'L7_DOS' ? blockedShield : 0,
-    ip_banned_403: ipBanned,
-  };
-}
-
-export function createDefaultL7Runner(config: Config, graceMs = 3000): L7Runner {
-  return async (req: L7ExecutionRequest): Promise<L7ExecutionResult> => {
-    const def = l7MixScenarios.find(item => item.id === req.scenario)!;
-    if (!existsSync(config.l7RunnerScript)) {
-      return {
-        outcome: 'INCONCLUSIVE',
-        summary: 'L7 runner script not found',
-        measurements: { script: config.l7RunnerScript },
-        error: `Missing L7 runner script at ${config.l7RunnerScript}`,
-      };
-    }
-    const intervalMs = req.parameters.interval_ms ?? 500;
-    const args = [
-      config.l7RunnerScript,
-      '--target', req.targetAppUrl,
-      '--continuous',
-      '--no-client-bot',
-      '--scenarios', def.cliScenario,
-      '--interval', String(intervalMs),
-      '--rounds', '0',
-    ];
-    return await new Promise<L7ExecutionResult>(resolve => {
-      let stdout = '';
-      let stderr = '';
-      let settled = false;
-      let killer: NodeJS.Timeout | undefined;
-      let stopSent = false;
-
-      const child = spawn(process.execPath, args, {
-        detached: process.platform !== 'win32',
-        shell: false,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          PBL4_CAMPAIGN_ID: req.campaignId,
-          PBL4_MIX_MODE: req.mixMode,
-          PBL4_SCENARIO: req.scenario,
-        },
-      });
-
-      const stopChild = () => {
-        if (stopSent) return;
-        stopSent = true;
-        killProcessGroup(child, 'SIGTERM');
-        killer = setTimeout(() => killProcessGroup(child, 'SIGKILL'), graceMs);
-        killer.unref();
-      };
-
-      const durationTimer = setTimeout(stopChild, req.durationMs);
-      durationTimer.unref();
-      const onAbort = () => stopChild();
-      if (req.signal.aborted) stopChild();
-      else req.signal.addEventListener('abort', onAbort, { once: true });
-
-      child.stdout?.setEncoding('utf8');
-      child.stdout?.on('data', (chunk: string) => {
-        if (stdout.length < 65536) stdout += chunk;
-      });
-      child.stderr?.setEncoding('utf8');
-      child.stderr?.on('data', (chunk: string) => {
-        if (stderr.length < 16384) stderr += chunk;
-      });
-
-      const finish = (code: number | null, signalName: NodeJS.Signals | null, spawnErr?: Error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(durationTimer);
-        if (killer) clearTimeout(killer);
-        req.signal.removeEventListener('abort', onAbort);
-        const measurements = parseL7CliOutput(stdout, req.scenario);
-        if (spawnErr) {
-          resolve({
-            outcome: 'INCONCLUSIVE',
-            summary: 'L7 runner failed to start',
-            measurements,
-            error: spawnErr.message,
-          });
-          return;
-        }
-        const blocked = Number(measurements.blocked_401_400 || 0)
-          + Number(measurements.rate_limited_429 || 0)
-          + Number(measurements.ip_banned_403 || 0);
-        const allowed = Number(measurements.allowed || 0);
-        if (!stopSent && code !== 0 && code !== null) {
-          resolve({
-            outcome: 'INCONCLUSIVE',
-            summary: `L7 runner exited with code ${code}`,
-            measurements,
-            error: stderr.trim().slice(0, 200) || `L7 runner exited (${code ?? signalName})`,
-          });
-          return;
-        }
-        const outcome: Outcome = blocked > 0 && allowed === 0
-          ? 'BLOCKED'
-          : req.signal.aborted && Number(measurements.sent || 0) === 0
-            ? 'INCONCLUSIVE'
-            : 'OBSERVED';
-        resolve({
-          outcome,
-          summary: `${req.scenario} runner completed (${Number(measurements.sent || 0)} requests, blocked=${blocked})`,
-          measurements,
-        });
-      };
-
-      child.on('error', err => finish(null, null, err));
-      child.on('close', (code, signalName) => finish(code, signalName));
-    });
-  };
-}
+export { createDefaultL7Runner, type L7ExecutionRequest, type L7ExecutionResult, type L7Runner };
 
 function clampParametersForWindow(scenario: MixScenario, params: Record<string, number>, maxSec: number): Record<string, number> {
   const copy = { ...params };

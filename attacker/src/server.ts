@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { attackerRoot, InputError, type Config } from './config.js';
-import { executionMode, mixCatalog, scenarios } from './attacks/catalog.js';
+import { mixCatalog } from './attacks/catalog.js';
 import { ConflictError, Runs, type Launch } from './services/runs.js';
 import { MixOrchestrator, type L7Runner } from './services/mix.js';
 import { Telemetry } from './services/telemetry.js';
@@ -44,7 +44,7 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
   if (!['127.0.0.1', '::1', 'localhost'].includes(config.host) && config.apiToken.length < 16)
     throw new Error('A non-loopback controller requires ATTACKER_API_TOKEN (at least 16 characters)');
   const telemetry = new Telemetry(config);
-  const runs = new Runs(config, telemetry, options.launch, options.graceMs, options.watchdogMs);
+  const runs = new Runs(config, telemetry, options.launch, options.graceMs, options.watchdogMs, options.l7Runner);
   const mix = new MixOrchestrator(config, runs, telemetry, { l7Runner: options.l7Runner, graceMs: options.graceMs });
   const monitorHost = new URL(config.telemetryUrl).hostname;
 
@@ -101,7 +101,7 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
         return;
       }
 
-      if (url.pathname === '/api/v1/scenarios' && req.method === 'GET') { send(200, scenarios.map(({ script: _, ...s }) => ({ ...s, execution_mode: executionMode(s.id) }))); return; }
+      if (url.pathname === '/api/v1/scenarios' && req.method === 'GET') { send(200, mixCatalog()); return; }
       if (url.pathname === '/api/v1/mix/scenarios' && req.method === 'GET') { send(200, mixCatalog()); return; }
       if (url.pathname === '/api/v1/mix/status' && req.method === 'GET') { send(200, mix.status()); return; }
       if (url.pathname === '/api/v1/mix/campaigns' && req.method === 'GET') { send(200, mix.listCampaigns()); return; }
