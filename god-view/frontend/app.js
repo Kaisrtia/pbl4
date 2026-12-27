@@ -4679,7 +4679,7 @@ async function submitManualBlockIp(event) {
   const ipInput = document.getElementById('input-manual-block-ip');
   const enfSelect = document.getElementById('select-block-enforcement');
   const ip = ipInput ? ipInput.value.trim() : '';
-  const enforcement = enfSelect ? enfSelect.value : 'BOTH';
+  const enforcement = enfSelect ? enfSelect.value : 'L1_IPTABLES';
   if (!ip) return;
   const result = await manualBlockIpRequest(ip, enforcement, 'Manual IP block by Admin on God-View Monitor');
   if (result && result.ok && ipInput) ipInput.value = '';
