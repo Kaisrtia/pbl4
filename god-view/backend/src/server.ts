@@ -734,7 +734,7 @@ function updateKillChainStageFromTag(tag: string, blocked: boolean, blockedByLab
   if (tag === 'ARP_SPOOF') stageNum = 1;
   else if (tag === 'SQL_INJECTION' || tag === 'BRUTE_FORCE') stageNum = 2;
   else if (tag === 'COMMAND_INJECTION' || tag === 'REVERSE_SHELL') stageNum = 3;
-  else if (tag === 'PATH_TRAVERSAL') stageNum = 4;
+  else if (tag === 'PATH_TRAVERSAL' || tag === 'DATA_EXFILTRATION') stageNum = 4;
   else if (tag === 'SYN_FLOOD' || tag === 'FD_EXHAUSTION' || tag === 'HEAVY_DOS') stageNum = 5;
 
   if (!stageNum) return;
@@ -931,6 +931,8 @@ function appendL7Alert(alert: Omit<L7SecurityAlert, 'id' | 'timestamp'> & { id?:
     blocked: alert.blocked,
     attempts_count: alert.attempts_count,
     rate_rps: alert.rate_rps,
+    ...(alert.post_exploit ? { post_exploit: true } : {}),
+    ...(alert.proof_stage ? { proof_stage: alert.proof_stage } : {}),
   };
   osL7State.l7_alerts.push(entry);
   if (osL7State.l7_alerts.length > 50) {
@@ -968,22 +970,58 @@ function updateOsAndL7FromLog(log: TelemetryLog, options?: { autoMitigatedL3?: b
 
   if (tag === 'SQL_INJECTION') {
     osL7State.l7_counters.sqli_count += 1;
-    const rawUser =
-      typeof body.username === 'string'
-        ? body.username
-        : typeof query.q === 'string'
-          ? query.q
-          : offendingPayload;
-    appendL7Alert({
-      timestamp: ts,
-      category: 'SQL_INJECTION',
-      severity: 'CRITICAL',
-      client_ip: log.client_ip,
-      endpoint: log.endpoint,
-      payload_preview: rawUser ? `payload="${rawUser}" (SQL Injection)` : `endpoint="${log.endpoint}" (SQL Injection)`,
-      status_code: log.status_code,
-      blocked: isBlocked && log.status_code !== 200,
-    });
+    const meta =
+      log.metadata && typeof log.metadata === 'object'
+        ? (log.metadata as Record<string, unknown>)
+        : {};
+    const isPostExploit = meta.post_exploit === true;
+    const proofStage = typeof meta.proof_stage === 'string' ? meta.proof_stage : undefined;
+    const compromisedUser =
+      typeof meta.compromised_user === 'string' && meta.compromised_user.trim()
+        ? meta.compromised_user.trim()
+        : '';
+    const compromisedRole =
+      typeof meta.compromised_role === 'string' && meta.compromised_role.trim()
+        ? meta.compromised_role.trim()
+        : '';
+
+    if (isPostExploit) {
+      const proofPreview =
+        proofStage === 'ADMIN_VAULT_FILE_DOWNLOADED'
+          ? `POST-EXPLOIT · ENV FILE (lab-db-mock.env) downloaded as ${compromisedUser || 'admin'} (${compromisedRole || 'admin'})`
+          : proofStage === 'ADMIN_VAULT_EXFILTRATED'
+            ? `POST-EXPLOIT · ADMIN VAULT exfiltrated as ${compromisedUser || 'admin'} (${compromisedRole || 'admin'})`
+            : `POST-EXPLOIT · ADMIN PROFILE verified as ${compromisedUser || 'admin'} (${compromisedRole || 'admin'})`;
+      appendL7Alert({
+        timestamp: ts,
+        category: 'SQL_INJECTION',
+        severity: 'CRITICAL',
+        client_ip: log.client_ip,
+        endpoint: log.endpoint,
+        payload_preview: proofPreview,
+        status_code: log.status_code,
+        blocked: false,
+        post_exploit: true,
+        proof_stage: proofStage,
+      });
+    } else {
+      const rawUser =
+        typeof body.username === 'string'
+          ? body.username
+          : typeof query.q === 'string'
+            ? query.q
+            : offendingPayload;
+      appendL7Alert({
+        timestamp: ts,
+        category: 'SQL_INJECTION',
+        severity: 'CRITICAL',
+        client_ip: log.client_ip,
+        endpoint: log.endpoint,
+        payload_preview: rawUser ? `payload="${rawUser}" (SQL Injection)` : `endpoint="${log.endpoint}" (SQL Injection)`,
+        status_code: log.status_code,
+        blocked: isBlocked && log.status_code !== 200,
+      });
+    }
   } else if (
     tag === 'BRUTE_FORCE' ||
     (log.endpoint.includes('login') && (log.status_code === 401 || log.status_code === 429) && tag !== 'SQL_INJECTION')
@@ -1365,37 +1403,62 @@ app.post('/api/telemetry', async (req: Request, res: Response) => {
   updateOsAndL7FromLog(log, { autoMitigatedL3 });
 
   // 2c. W6-ALL: Tự động cập nhật thanh tiến trình Kill Chain dựa trên bản tin Telemetry
-  const tag = log.attack_tag || 'NORMAL';
-  if (tag !== 'NORMAL') {
-    const blockedByL1 = defense.l1Network && (tag === 'ARP_SPOOF' || tag === 'SYN_FLOOD');
-    const blockedByL2 =
-      defense.l2Os &&
-      ((tag === 'SYN_FLOOD' && !defense.l1Network) ||
-        tag === 'FD_EXHAUSTION' ||
-        tag === 'FORK_BOMB' ||
-        ((tag === 'COMMAND_INJECTION' || tag === 'REVERSE_SHELL') && log.status_code < 400));
-    const blockedByL3 =
-      autoMitigatedL3 ||
-      log.defense_action === 'blocked' ||
-      log.defense_action === 'sanitized' ||
-      log.defense_action === 'rate_limited' ||
-      (log.status_code >= 400 && log.status_code < 500);
-    const isBlocked = Boolean(blockedByL1 || blockedByL2 || blockedByL3);
-    const shieldLabel = blockedByL1
-      ? 'L1_NETWORK_SHIELD'
-      : blockedByL2
-        ? 'L2_OS_KERNEL_SHIELD'
-        : blockedByL3
-          ? 'L3_APP_SHIELD'
-          : null;
-    updateKillChainStageFromTag(tag, isBlocked, shieldLabel);
-  }
-
-  // 2d. Đồng bộ ngược nếu Target App tự động chặn IP (L7 Auto-Block / L7 IP Ban)
   const logMeta =
     log.metadata && typeof log.metadata === 'object'
       ? (log.metadata as Record<string, unknown>)
       : null;
+  const isPostExploitAllowed =
+    logMeta?.post_exploit === true &&
+    log.status_code === 200 &&
+    log.defense_action === 'allowed';
+  const postExploitStage = typeof logMeta?.proof_stage === 'string' ? logMeta.proof_stage : null;
+  const tag = log.attack_tag || 'NORMAL';
+  if (tag !== 'NORMAL') {
+    if (
+      isPostExploitAllowed &&
+      (postExploitStage === 'ADMIN_VAULT_EXFILTRATED' ||
+        postExploitStage === 'ADMIN_VAULT_FILE_DOWNLOADED')
+    ) {
+      updateKillChainStageFromTag(
+        'DATA_EXFILTRATION',
+        false,
+        null,
+        `Post-Exploit SQLi: Admin Vault & Synthetic Lab DB Config Accessed (${log.endpoint})`,
+      );
+    } else if (isPostExploitAllowed && postExploitStage === 'ADMIN_PROFILE_VERIFIED') {
+      updateKillChainStageFromTag(
+        'SQL_INJECTION',
+        false,
+        null,
+        `Post-Exploit SQLi: Admin Identity Verified via JWT (${log.endpoint})`,
+      );
+    } else {
+      const blockedByL1 = defense.l1Network && (tag === 'ARP_SPOOF' || tag === 'SYN_FLOOD');
+      const blockedByL2 =
+        defense.l2Os &&
+        ((tag === 'SYN_FLOOD' && !defense.l1Network) ||
+          tag === 'FD_EXHAUSTION' ||
+          tag === 'FORK_BOMB' ||
+          ((tag === 'COMMAND_INJECTION' || tag === 'REVERSE_SHELL') && log.status_code < 400));
+      const blockedByL3 =
+        autoMitigatedL3 ||
+        log.defense_action === 'blocked' ||
+        log.defense_action === 'sanitized' ||
+        log.defense_action === 'rate_limited' ||
+        (log.status_code >= 400 && log.status_code < 500);
+      const isBlocked = Boolean(blockedByL1 || blockedByL2 || blockedByL3);
+      const shieldLabel = blockedByL1
+        ? 'L1_NETWORK_SHIELD'
+        : blockedByL2
+          ? 'L2_OS_KERNEL_SHIELD'
+          : blockedByL3
+            ? 'L3_APP_SHIELD'
+            : null;
+      updateKillChainStageFromTag(tag, isBlocked, shieldLabel);
+    }
+  }
+
+  // 2d. Đồng bộ ngược nếu Target App tự động chặn IP (L7 Auto-Block / L7 IP Ban)
   const targetAutoBlocked = Boolean(logMeta?.l7_auto_blocked || logMeta?.l7_ip_ban);
   if (targetAutoBlocked && log.client_ip) {
     const rawEntry =

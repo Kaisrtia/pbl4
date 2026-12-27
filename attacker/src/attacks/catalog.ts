@@ -9,7 +9,7 @@ export const scenarios = [
 ] as const;
 
 export const l7MixScenarios = [
-  { id: 'L7_SQLI' as L7Scenario, layer: 'L3' as DefenseLayer, name: 'SQL Injection (L3)', cliScenario: 'sqli', description: 'Tấn công SQL Injection (POST /api/auth/login · admin\' --) kiểm chứng Khiên L3 Anti-SQLi & Auto-Block.', defaults: { duration_sec: 8, interval_ms: 500 } },
+  { id: 'L7_SQLI' as L7Scenario, layer: 'L3' as DefenseLayer, name: 'SQL Injection (L3)', cliScenario: 'sqli', description: 'Chuỗi xác minh SQLi 7 bước: Step 0 khóa 401 → 5 probe cú pháp → Admin Profile & Vault (duration_sec=0 chạy 1 chuỗi xác minh).', defaults: { duration_sec: 0, interval_ms: 400 } },
   { id: 'L7_DOS' as L7Scenario, layer: 'L3' as DefenseLayer, name: 'Heavy CPU DoS (L3)', cliScenario: 'dos', description: 'Tấn công lặp GET /api/reports/analytics?iterations=80000 kiểm chứng Rate Limiter L3 & Auto-Block.', defaults: { duration_sec: 8, interval_ms: 500 } },
 ] as const;
 
@@ -46,6 +46,12 @@ export function validateScenarioParameters(scenario: MixScenario, raw: unknown):
     const allowedKeys = new Set(['duration_sec', 'interval_ms']);
     if (Object.keys(p).some(k => !allowedKeys.has(k))) {
       throw new InputError(`Unknown parameter for ${scenario}`);
+    }
+    if (scenario === 'L7_SQLI') {
+      return {
+        duration_sec: integer(p.duration_sec ?? 0, 'duration_sec', 0, 30),
+        interval_ms: integer(p.interval_ms ?? 400, 'interval_ms', 100, 5000),
+      };
     }
     return {
       duration_sec: integer(p.duration_sec ?? 8, 'duration_sec', 1, 30),

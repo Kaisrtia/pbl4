@@ -1676,8 +1676,19 @@ function renderL7AlertsTable(alerts, counters) {
   listEl.innerHTML = '';
   for (const item of list.slice(-15).reverse()) {
     const div = document.createElement('div');
+    const isPostExploit = Boolean(item.post_exploit);
     div.className = item.blocked ? 'l7-alert-item alert-blocked' : 'l7-alert-item';
+    if (isPostExploit) div.classList.add('alert-post-exploit');
     const timeStr = item.timestamp ? new Date(item.timestamp).toTimeString().split(' ')[0] : '--:--:--';
+    const postExploitBadge = isPostExploit
+      ? `<span class="badge badge-post-exploit">${escapeHtml(
+          item.proof_stage === 'ADMIN_VAULT_FILE_DOWNLOADED'
+            ? 'POST-EXPLOIT · ENV FILE'
+            : item.proof_stage === 'ADMIN_VAULT_EXFILTRATED'
+              ? 'POST-EXPLOIT · ADMIN VAULT'
+              : 'POST-EXPLOIT · ADMIN PROFILE',
+        )}</span>`
+      : '';
     const stateLabel = item.blocked
       ? `<span class="badge badge-shield pe-pill-icon" title="Blocked (${escapeHtml(item.status_code)})">${uiIcon('shield-check', 10)}<span>BLOCK ${escapeHtml(item.status_code)}</span></span>`
       : `<span class="badge badge-attack pe-pill-icon" title="Exploited (${escapeHtml(item.status_code)})">${uiIcon('flame', 10)}<span>HIT ${escapeHtml(item.status_code)}</span></span>`;
@@ -1685,6 +1696,7 @@ function renderL7AlertsTable(alerts, counters) {
     div.innerHTML = `
       <div class="l7-alert-top">
         <span class="l7-alert-cat">[${escapeHtml(timeStr)}] ${escapeHtml(item.category)}</span>
+        ${postExploitBadge}
         ${stateLabel}
       </div>
       <div class="l7-alert-top">
@@ -3001,8 +3013,12 @@ function appendTableRowBatch(logs) {
 function createTableRow(log) {
   const tr = document.createElement('tr');
   const isAttack = Boolean(log.is_suspicious || (log.attack_tag && log.attack_tag !== 'NORMAL'));
+  const isPostExploit = Boolean(log.metadata && log.metadata.post_exploit);
   if (isAttack) {
     tr.className = 'attack-row';
+  }
+  if (isPostExploit) {
+    tr.classList.add('post-exploit-row');
   }
 
   // Định dạng thời gian
@@ -3027,6 +3043,15 @@ function createTableRow(log) {
   }
 
   const tag = log.attack_tag || (isAttack ? 'ATTACK' : 'NORMAL');
+  const postExploitBadge = isPostExploit
+    ? ` <span class="badge badge-post-exploit">${escapeHtml(
+        log.metadata.proof_stage === 'ADMIN_VAULT_FILE_DOWNLOADED'
+          ? 'POST-EXPLOIT · ENV FILE'
+          : log.metadata.proof_stage === 'ADMIN_VAULT_EXFILTRATED'
+            ? 'POST-EXPLOIT · ADMIN VAULT'
+            : 'POST-EXPLOIT · ADMIN PROFILE',
+      )}</span>`
+    : '';
 
   tr.innerHTML = `
     <td>${timeStr}</td>
@@ -3037,7 +3062,7 @@ function createTableRow(log) {
     <td><code>${escapeHtml(log.client_ip)}</code></td>
     <td><span class="tag-badge tag-${escapeHtml(tag)}">${escapeHtml(tag)}</span></td>
     <td>${escapeHtml(log.defense_action || 'unknown')}</td>
-    <td title="${escapeHtml(payloadStr)}">${escapeHtml(truncate(payloadStr, 36))}</td>
+    <td title="${escapeHtml(payloadStr)}">${postExploitBadge}${escapeHtml(truncate(payloadStr, 36))}</td>
   `;
 
   // Nhấp vào hàng để xem JSON đầy đủ

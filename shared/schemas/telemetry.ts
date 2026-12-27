@@ -286,6 +286,8 @@ export interface L7SecurityAlert {
   rule_name?: string;
   matched_patterns?: string[];
   threshold?: string;
+  post_exploit?: boolean;
+  proof_stage?: string;
 }
 
 /**

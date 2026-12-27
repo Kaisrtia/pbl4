@@ -119,8 +119,9 @@ export class Runs {
     this.records.set(run.run_id, run);
 
     const abort = new AbortController();
-    const durationSec = Number(parameters.duration_sec ?? 8);
-    const effectiveWatchdogMs = Math.max(this.watchdogMs, (durationSec + 10) * 1000);
+    const durationSec = Number(parameters.duration_sec ?? (scenario === 'L7_SQLI' ? 0 : 8));
+    const minChainSec = scenario === 'L7_SQLI' ? 15 : 10;
+    const effectiveWatchdogMs = Math.max(this.watchdogMs, (durationSec + minChainSec) * 1000);
     const watchdog = setTimeout(() => this.stop(run.run_id, 'Run deadline exceeded'), effectiveWatchdogMs);
 
     let resolveClosed!: (r: Run) => void;
@@ -336,8 +337,7 @@ export class Runs {
     const target = { ip: this.config.targetIp, ssh_port: this.config.sshPort, http_port: this.config.httpPort };
     child.stdin!.end(JSON.stringify(run.execution_mode === 'simulated'
       ? request
-      : { ...request, target, ssh: this.config.ssh,
-          ...(scenario === 'S5' ? { arp: this.config.arp, attacker_ip: this.config.attackerIp } : {}) }));
+      : { ...request, target, ssh: this.config.ssh }));
     return { run, closed };
   }
 

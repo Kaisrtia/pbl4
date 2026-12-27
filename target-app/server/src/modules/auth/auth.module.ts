@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
+import { AdminVaultController } from './admin-vault.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { AdminRoleGuard } from './guards/admin-role.guard';
 import { envConfig } from '../../config/env.config';
 
 @Module({
@@ -14,8 +16,8 @@ import { envConfig } from '../../config/env.config';
       },
     }),
   ],
-  controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard],
-  exports: [AuthService, JwtModule, JwtAuthGuard],
+  controllers: [AuthController, AdminVaultController],
+  providers: [AuthService, JwtAuthGuard, AdminRoleGuard],
+  exports: [AuthService, JwtModule, JwtAuthGuard, AdminRoleGuard],
 })
 export class AuthModule {}

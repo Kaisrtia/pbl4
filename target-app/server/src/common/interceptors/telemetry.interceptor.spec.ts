@@ -262,4 +262,328 @@ describe('TelemetryInterceptor (F1-T3 LAN Delivery)', () => {
       await new Promise<void>((resolve) => mockHub.close(() => resolve()));
     }
   });
+
+  it('flags SQLI_BYPASS access to /api/admin/vault as ADMIN_VAULT_EXFILTRATED', async () => {
+    const received: any[] = [];
+    const mockHub = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => mockHub.listen(0, '127.0.0.1', resolve));
+    const address = mockHub.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    const prevUrl = process.env.GODVIEW_TELEMETRY_URL;
+    process.env.GODVIEW_TELEMETRY_URL = `http://127.0.0.1:${port}/api/telemetry`;
+
+    try {
+      const interceptor = new TelemetryInterceptor();
+      const mockContext: any = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'GET',
+            originalUrl: '/api/admin/vault?view=full',
+            headers: { 'user-agent': 'PBL4-L7-Attack-CLI/1.0' },
+            socket: { remoteAddress: '::ffff:192.168.1.66' },
+            query: { view: 'full' },
+            body: {},
+            user: {
+              sub: 1,
+              username: 'admin',
+              role: 'admin',
+              auth_method: 'SQLI_BYPASS',
+            },
+          }),
+          getResponse: () => ({
+            statusCode: 200,
+            headersSent: false,
+            setHeader: vi.fn(),
+            getHeaders: () => ({}),
+          }),
+        }),
+      };
+
+      const mockVaultResponse = {
+        status: 'success',
+        verified_session: { username: 'admin', auth_method: 'SQLI_BYPASS' },
+        database: { engine: 'SQLite3 (WAL)', tables: [] },
+        mock_db_env: { source: 'sqlite:lab_db_env', entries: [] },
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        interceptor
+          .intercept(mockContext, { handle: () => of(mockVaultResponse) })
+          .subscribe({ next: () => {}, error: reject, complete: resolve });
+      });
+
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(received).toHaveLength(1);
+      expect(received[0].is_suspicious).toBe(true);
+      expect(received[0].attack_tag).toBe('SQL_INJECTION');
+      expect(received[0].defense_action).toBe('allowed');
+      expect(received[0].payload_summary).toMatchObject({
+        post_exploit: true,
+        proof_stage: 'ADMIN_VAULT_EXFILTRATED',
+        compromised_user: 'admin',
+        compromised_role: 'admin',
+        response_preview: {
+          verified_session: mockVaultResponse.verified_session,
+          database: mockVaultResponse.database,
+          mock_db_env: mockVaultResponse.mock_db_env,
+        },
+      });
+      expect(received[0].metadata).toMatchObject({
+        post_exploit: true,
+        proof_stage: 'ADMIN_VAULT_EXFILTRATED',
+        compromised_user: 'admin',
+        compromised_role: 'admin',
+        response_preview: {
+          verified_session: mockVaultResponse.verified_session,
+          database: mockVaultResponse.database,
+          mock_db_env: mockVaultResponse.mock_db_env,
+        },
+      });
+    } finally {
+      if (prevUrl === undefined) delete process.env.GODVIEW_TELEMETRY_URL;
+      else process.env.GODVIEW_TELEMETRY_URL = prevUrl;
+      await new Promise<void>((resolve) => mockHub.close(() => resolve()));
+    }
+  });
+
+  it('flags SQLI_BYPASS access to /api/auth/profile as ADMIN_PROFILE_VERIFIED', async () => {
+    const received: any[] = [];
+    const mockHub = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => mockHub.listen(0, '127.0.0.1', resolve));
+    const address = mockHub.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    const prevUrl = process.env.GODVIEW_TELEMETRY_URL;
+    process.env.GODVIEW_TELEMETRY_URL = `http://127.0.0.1:${port}/api/telemetry`;
+
+    try {
+      const interceptor = new TelemetryInterceptor();
+      const mockContext: any = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'GET',
+            originalUrl: '/api/auth/profile',
+            headers: { 'user-agent': 'PBL4-L7-Attack-CLI/1.0' },
+            socket: { remoteAddress: '::ffff:192.168.1.66' },
+            query: {},
+            body: {},
+            user: {
+              sub: 1,
+              username: 'admin',
+              role: 'admin',
+              auth_method: 'SQLI_BYPASS',
+            },
+          }),
+          getResponse: () => ({
+            statusCode: 200,
+            headersSent: false,
+            setHeader: vi.fn(),
+            getHeaders: () => ({}),
+          }),
+        }),
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        interceptor
+          .intercept(mockContext, { handle: () => of({ status: 'success' }) })
+          .subscribe({ next: () => {}, error: reject, complete: resolve });
+      });
+
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(received).toHaveLength(1);
+      expect(received[0].is_suspicious).toBe(true);
+      expect(received[0].attack_tag).toBe('SQL_INJECTION');
+      expect(received[0].defense_action).toBe('allowed');
+      expect(received[0].metadata).toMatchObject({
+        post_exploit: true,
+        proof_stage: 'ADMIN_PROFILE_VERIFIED',
+        compromised_user: 'admin',
+        compromised_role: 'admin',
+      });
+    } finally {
+      if (prevUrl === undefined) delete process.env.GODVIEW_TELEMETRY_URL;
+      else process.env.GODVIEW_TELEMETRY_URL = prevUrl;
+      await new Promise<void>((resolve) => mockHub.close(() => resolve()));
+    }
+  });
+
+  it('does not flag normal PASSWORD auth_method access to /api/admin/vault as suspicious', async () => {
+    const received: any[] = [];
+    const mockHub = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => mockHub.listen(0, '127.0.0.1', resolve));
+    const address = mockHub.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    const prevUrl = process.env.GODVIEW_TELEMETRY_URL;
+    process.env.GODVIEW_TELEMETRY_URL = `http://127.0.0.1:${port}/api/telemetry`;
+
+    try {
+      const interceptor = new TelemetryInterceptor();
+      const mockContext: any = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'GET',
+            originalUrl: '/api/admin/vault',
+            headers: { 'user-agent': 'Vitest-Admin-Client/1.0' },
+            socket: { remoteAddress: '::ffff:192.168.1.10' },
+            query: {},
+            body: {},
+            user: {
+              sub: 1,
+              username: 'admin',
+              role: 'admin',
+              auth_method: 'PASSWORD',
+            },
+          }),
+          getResponse: () => ({
+            statusCode: 200,
+            headersSent: false,
+            setHeader: vi.fn(),
+            getHeaders: () => ({}),
+          }),
+        }),
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        interceptor
+          .intercept(mockContext, { handle: () => of({ status: 'success' }) })
+          .subscribe({ next: () => {}, error: reject, complete: resolve });
+      });
+
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(received).toHaveLength(1);
+      expect(received[0].is_suspicious).toBe(false);
+      expect(received[0].payload_summary.post_exploit).toBeUndefined();
+      expect(received[0].metadata).toBeUndefined();
+    } finally {
+      if (prevUrl === undefined) delete process.env.GODVIEW_TELEMETRY_URL;
+      else process.env.GODVIEW_TELEMETRY_URL = prevUrl;
+      await new Promise<void>((resolve) => mockHub.close(() => resolve()));
+    }
+  });
+
+  it('flags SQLI_BYPASS access to /api/admin/vault/env-file as ADMIN_VAULT_FILE_DOWNLOADED with response_preview', async () => {
+    const received: any[] = [];
+    const mockHub = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => mockHub.listen(0, '127.0.0.1', resolve));
+    const address = mockHub.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    const prevUrl = process.env.GODVIEW_TELEMETRY_URL;
+    process.env.GODVIEW_TELEMETRY_URL = `http://127.0.0.1:${port}/api/telemetry`;
+
+    const envFileContent =
+      '# SYNTHETIC LAB MOCK DB CONFIG (NO REAL SECRETS)\nLAB_VERIFICATION_TOKEN=PBL4-ADMIN-VAULT-VERIFIED-2026';
+
+    try {
+      const interceptor = new TelemetryInterceptor();
+      const mockContext: any = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'GET',
+            originalUrl: '/api/admin/vault/env-file',
+            headers: { 'user-agent': 'PBL4-L7-Attack-CLI/1.0' },
+            socket: { remoteAddress: '::ffff:192.168.1.66' },
+            query: {},
+            body: {},
+            user: {
+              sub: 1,
+              username: 'admin',
+              role: 'admin',
+              auth_method: 'SQLI_BYPASS',
+            },
+          }),
+          getResponse: () => ({
+            statusCode: 200,
+            headersSent: false,
+            setHeader: vi.fn(),
+            getHeaders: () => ({}),
+          }),
+        }),
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        interceptor
+          .intercept(mockContext, { handle: () => of(envFileContent) })
+          .subscribe({ next: () => {}, error: reject, complete: resolve });
+      });
+
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(received).toHaveLength(1);
+      expect(received[0].is_suspicious).toBe(true);
+      expect(received[0].attack_tag).toBe('SQL_INJECTION');
+      expect(received[0].defense_action).toBe('allowed');
+      expect(received[0].payload_summary).toMatchObject({
+        post_exploit: true,
+        proof_stage: 'ADMIN_VAULT_FILE_DOWNLOADED',
+        response_preview: {
+          filename: 'lab-db-mock.env',
+          bytes: Buffer.byteLength(envFileContent, 'utf8'),
+          content: envFileContent,
+        },
+      });
+      expect(received[0].metadata).toMatchObject({
+        post_exploit: true,
+        proof_stage: 'ADMIN_VAULT_FILE_DOWNLOADED',
+        response_preview: {
+          filename: 'lab-db-mock.env',
+          bytes: Buffer.byteLength(envFileContent, 'utf8'),
+          content: envFileContent,
+        },
+      });
+    } finally {
+      if (prevUrl === undefined) delete process.env.GODVIEW_TELEMETRY_URL;
+      else process.env.GODVIEW_TELEMETRY_URL = prevUrl;
+      await new Promise<void>((resolve) => mockHub.close(() => resolve()));
+    }
+  });
 });

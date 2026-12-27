@@ -744,4 +744,106 @@ describe('Target System E2E: Defense Engine & Lab Scenarios', () => {
     expect(sqliResults.every((r) => r.status === 401 || r.status === 429)).toBe(true);
     expect(dosResults.some((r) => r.status === 429)).toBe(true);
   });
+
+  it('31. GET /api/admin/vault - enforces RBAC (401 without token even L3 OFF, 403 for alice, 200 for admin) and survives /api/system/reset', async () => {
+    defenseService.setFlags({
+      l3_master: false,
+      anti_sqli: false,
+      rate_limit: false,
+      input_sanitization: false,
+      auto_block: false,
+    });
+
+    // 1. 401 when missing token even with L3 OFF
+    await request(app.getHttpServer()).get('/api/admin/vault').expect(401);
+
+    // 2. 403 when authenticated as non-admin user (alice)
+    const aliceLogin = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ username: 'alice', password: 'aliceSecretPassword' })
+      .expect(200);
+    const aliceRes = await request(app.getHttpServer())
+      .get('/api/admin/vault')
+      .set('Authorization', `Bearer ${aliceLogin.body.access_token}`)
+      .expect(403);
+    expect(aliceRes.body.required_role).toBe('admin');
+    expect(aliceRes.body.actual_role).toBe('user');
+
+    // 3. 200 when authenticated as admin via SQLi bypass
+    const sqliLogin = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ username: "admin' --", password: 'ignored' })
+      .expect(200);
+    const vaultRes = await request(app.getHttpServer())
+      .get('/api/admin/vault')
+      .set('Authorization', `Bearer ${sqliLogin.body.access_token}`)
+      .expect(200);
+
+    expect(vaultRes.headers['x-auth-method']).toBe('SQLI_BYPASS');
+    expect(vaultRes.headers['x-privileged-access']).toBe('ADMIN_VAULT');
+    expect(vaultRes.body.verified_session.auth_method).toBe('SQLI_BYPASS');
+    expect(vaultRes.body.mock_db_env.entries).toHaveLength(5);
+    expect(vaultRes.body.mock_db_env.raw_preview).toContain(
+      'LAB_VERIFICATION_TOKEN=PBL4-ADMIN-VAULT-VERIFIED-2026',
+    );
+    const adminUser = vaultRes.body.database.users_masked.find(
+      (u: any) => u.username === 'admin',
+    );
+    expect(adminUser.password_masked).toBe('adm***26!');
+
+    // 4. Reset preserves 5 lab_db_env rows
+    const resetRes = await request(app.getHttpServer())
+      .post('/api/system/reset')
+      .send({})
+      .expect(200);
+    expect(resetRes.body.reset_summary.database.lab_db_env).toBe(5);
+    expect(resetRes.body.reset_summary.database.clearedTables).toContain(
+      'lab_db_env',
+    );
+  });
+
+  it('32. GET /api/admin/vault/env-file - enforces RBAC and downloads lab-db-mock.env text/plain for admin JWT', async () => {
+    defenseService.setFlags({
+      l3_master: false,
+      anti_sqli: false,
+      rate_limit: false,
+      input_sanitization: false,
+      auto_block: false,
+    });
+
+    // 401 without token
+    await request(app.getHttpServer())
+      .get('/api/admin/vault/env-file')
+      .expect(401);
+
+    // 403 for alice
+    const aliceLogin = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ username: 'alice', password: 'aliceSecretPassword' })
+      .expect(200);
+    await request(app.getHttpServer())
+      .get('/api/admin/vault/env-file')
+      .set('Authorization', `Bearer ${aliceLogin.body.access_token}`)
+      .expect(403);
+
+    // 200 text/plain attachment for admin JWT
+    const sqliLogin = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ username: "admin' --", password: 'ignored' })
+      .expect(200);
+    const fileRes = await request(app.getHttpServer())
+      .get('/api/admin/vault/env-file')
+      .set('Authorization', `Bearer ${sqliLogin.body.access_token}`)
+      .expect(200);
+
+    expect(fileRes.headers['content-type']).toContain('text/plain');
+    expect(fileRes.headers['content-disposition']).toBe(
+      'attachment; filename="lab-db-mock.env"',
+    );
+    expect(fileRes.headers['x-auth-method']).toBe('SQLI_BYPASS');
+    expect(fileRes.headers['x-privileged-access']).toBe('ADMIN_VAULT_FILE');
+    expect(fileRes.text).toContain(
+      'LAB_VERIFICATION_TOKEN=PBL4-ADMIN-VAULT-VERIFIED-2026',
+    );
+  });
 });

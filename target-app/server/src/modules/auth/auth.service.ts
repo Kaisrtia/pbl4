@@ -88,6 +88,7 @@ export class AuthService {
       role: user.role,
       fullName: user.full_name,
       email: user.email,
+      auth_method: isSqliExploited ? 'SQLI_BYPASS' : 'PASSWORD',
     };
 
     const accessToken = this.jwtService.sign(jwtPayload);

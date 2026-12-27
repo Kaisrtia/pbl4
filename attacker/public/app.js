@@ -52,7 +52,7 @@ const DEFAULT_SCENARIOS = [
   { id: 'S2', layer: 'L1', name: 'SYN có giới hạn', description: 'Raw SYN qua Scapy; không tự chuyển sang TCP connect khi thiếu quyền.', defaults: { pps: 50, duration_sec: 5 } },
   { id: 'S3', layer: 'L2', name: 'Giới hạn file descriptor', description: 'Tiến trình Python riêng trên Target qua SSH; đọc giới hạn FD thật.', defaults: { max_fds: 128, hold_sec: 3 } },
   { id: 'S5', layer: 'L1', name: 'ARP Spoofing (L2 MitM)', description: 'Đầu độc bảng ARP và khôi phục hai endpoint sau khi hoàn tất.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
-  { id: 'L7_SQLI', layer: 'L3', name: 'SQL Injection (L3)', description: "Tấn công SQL Injection (POST /api/auth/login · admin' --) kiểm chứng Khiên L3 Anti-SQLi & Auto-Block.", defaults: { duration_sec: 8, interval_ms: 500 } },
+  { id: 'L7_SQLI', layer: 'L3', name: 'SQL Injection (L3)', description: 'Chuỗi xác minh SQLi 7 bước: Step 0 khóa 401 → 5 probe cú pháp → Admin Profile & Vault (duration_sec=0 chạy 1 chuỗi xác minh).', defaults: { duration_sec: 0, interval_ms: 400 } },
   { id: 'L7_DOS', layer: 'L3', name: 'Heavy CPU DoS (L3)', description: 'Tấn công lặp GET /api/reports/analytics?iterations=80000 kiểm chứng Rate Limiter L3 & Auto-Block.', defaults: { duration_sec: 8, interval_ms: 500 } },
 ];
 
@@ -178,7 +178,7 @@ function renderParameters() {
     input.step = name === 'interval_ms' ? '50' : '1';
     input.min = name === 'interval_ms'
       ? '100'
-      : (name === 'observe' || (val === 'S1' && name === 'hold_sec')) ? '0' : '1';
+      : (name === 'observe' || (val === 'S1' && name === 'hold_sec') || (val === 'L7_SQLI' && name === 'duration_sec')) ? '0' : '1';
     input.value = value;
     input.dataset.parameter = name;
     label.append(input);
@@ -239,6 +239,168 @@ function classifyLogLine(payload) {
   return ['is-sent', 'SENT'];
 }
 
+function renderSqliProofCard(run) {
+  const card = $('sqli-proof-card');
+  const resDot = $('res-tab-dot');
+  if (!card) return;
+  const proof = run?.result?.measurements?.sqli_proof;
+  if (!proof || typeof proof !== 'object') {
+    card.hidden = true;
+    card.replaceChildren();
+    if (resDot) resDot.hidden = true;
+    return;
+  }
+
+  card.hidden = false;
+  if (resDot) resDot.hidden = false;
+  card.replaceChildren();
+
+  const head = document.createElement('div');
+  head.className = 'sqli-proof-head';
+
+  const title = document.createElement('span');
+  title.className = 'sqli-proof-title';
+  title.textContent = 'SQLi Verification Proof';
+
+  const verdictBadge = document.createElement('span');
+  const verdict = String(proof.verdict || 'INCONCLUSIVE');
+  const verdictCls =
+    verdict === 'PROVEN_ADMIN_BYPASS'
+      ? 'is-bypassed'
+      : verdict === 'BLOCKED_BY_SHIELD'
+        ? 'is-blocked'
+        : verdict === 'IP_BANNED'
+          ? 'is-banned'
+          : 'is-miss';
+  verdictBadge.className = `sqli-probe-pill ${verdictCls}`;
+  verdictBadge.textContent = verdict;
+
+  const step0Badge = document.createElement('span');
+  const locked = Boolean(proof.baseline_locked_401);
+  step0Badge.className = `sqli-probe-pill ${locked ? 'is-blocked' : 'is-miss'}`;
+  step0Badge.textContent = locked
+    ? 'Step 0: 401 LOCKED'
+    : `Step 0: HTTP ${String(proof.baseline_status ?? '?')}`;
+
+  head.append(title, verdictBadge, step0Badge);
+
+  if (proof.vault_accessed) {
+    const actions = document.createElement('div');
+    actions.className = 'sqli-proof-actions';
+
+    const dlName = proof.downloaded_file?.filename || 'lab-db-mock.env';
+    const dlContent = proof.downloaded_file?.content || proof.mock_db_env?.raw_preview || '';
+    const dlBtn = document.createElement('button');
+    dlBtn.type = 'button';
+    dlBtn.className = 'btn btn-xs btn-amber';
+    dlBtn.textContent = `⬇ ${dlName}`;
+    dlBtn.title = `Download ${dlName}`;
+    dlBtn.onclick = () => {
+      const blob = new Blob([String(dlContent)], { type: proof.downloaded_file?.content_type || 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = dlName;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
+    actions.append(dlBtn);
+    head.append(actions);
+  }
+
+  card.append(head);
+
+  const probeRow = document.createElement('div');
+  probeRow.className = 'sqli-probe-row';
+  const probes = Array.isArray(proof.probes) ? proof.probes : [];
+  for (const p of probes) {
+    const pill = document.createElement('span');
+    const v = String(p.verdict || 'ERROR');
+    const cls =
+      v === 'BYPASSED'
+        ? 'is-bypassed'
+        : v === 'SQL_ERR'
+          ? 'is-sql-err'
+          : v === 'BLOCKED' || v === 'RATE_LIMITED'
+            ? 'is-blocked'
+            : v === 'IP_BANNED'
+              ? 'is-banned'
+              : 'is-miss';
+    pill.className = `sqli-probe-pill ${cls}`;
+    pill.textContent = `#${String(p.index)} ${v}`;
+    pill.title = `${String(p.label || '')}: ${String(p.username || '')} -> HTTP ${String(p.status ?? '')} (${String(p.message || '')})`;
+    probeRow.append(pill);
+  }
+  if (probes.length > 0) card.append(probeRow);
+
+  if (proof.vault_accessed) {
+    const meta = document.createElement('div');
+    meta.className = 'sqli-proof-meta';
+    const ident = proof.stolen_identity && typeof proof.stolen_identity === 'object' ? proof.stolen_identity : {};
+    const uname = ident.username || ident.user?.username || 'admin';
+    const role = ident.role || ident.user?.role || 'admin';
+    const fp = proof.token_fingerprint || ident.token_fingerprint || '—';
+    meta.textContent = `Verified: ${String(uname)} (${String(role)}) · profile=${proof.profile_verified ? 'OK' : 'NO'} · token_fp=${String(fp)}`;
+    card.append(meta);
+
+    if (proof.downloaded_file && typeof proof.downloaded_file === 'object') {
+      const fileMeta = document.createElement('div');
+      fileMeta.className = 'sqli-proof-meta sqli-proof-file';
+      const fn = String(proof.downloaded_file.filename || 'lab-db-mock.env');
+      const sz = Number(proof.downloaded_file.bytes ?? 0);
+      const ct = String(proof.downloaded_file.content_type || 'text/plain');
+      fileMeta.textContent = `File received: ${fn} (${sz} bytes · ${ct})`;
+      card.append(fileMeta);
+    }
+
+    const db = proof.database_summary && typeof proof.database_summary === 'object' ? proof.database_summary : null;
+    if (db) {
+      if (Array.isArray(db.tables) && db.tables.length > 0) {
+        const tblRow = document.createElement('div');
+        tblRow.className = 'sqli-probe-row';
+        for (const t of db.tables) {
+          const chip = document.createElement('span');
+          chip.className = 'sqli-table-chip';
+          chip.textContent = typeof t === 'string' ? t : String(t?.name || JSON.stringify(t));
+          tblRow.append(chip);
+        }
+        card.append(tblRow);
+      }
+
+      const usersList = Array.isArray(db.users_masked)
+        ? db.users_masked
+        : Array.isArray(db.users_preview)
+          ? db.users_preview
+          : Array.isArray(db.users)
+            ? db.users
+            : null;
+      if (usersList && usersList.length > 0) {
+        const usersMeta = document.createElement('div');
+        usersMeta.className = 'sqli-proof-meta';
+        usersMeta.textContent = `Users: ${usersList
+          .slice(0, 5)
+          .map(u => {
+            if (typeof u === 'string') return u;
+            return `${String(u?.username || '?')}:${String(u?.role || '?')}${u?.password_masked ? ` (${String(u.password_masked)})` : ''}`;
+          })
+          .join(' · ')}`;
+        card.append(usersMeta);
+      }
+    }
+
+    const rawPreview = proof.mock_db_env && typeof proof.mock_db_env === 'object' ? proof.mock_db_env.raw_preview : null;
+    if (typeof rawPreview === 'string' && rawPreview.length > 0) {
+      const pre = document.createElement('pre');
+      pre.className = 'sqli-proof-pre';
+      pre.textContent = rawPreview;
+      card.append(pre);
+    }
+  }
+}
+
 function renderEvents(events) {
   const el = $('events');
   if (!el) return;
@@ -267,7 +429,7 @@ function renderEvents(events) {
     line.append(ts, badge, body);
     el.append(line);
   }
-  if (logAutoScroll) {
+  if (logAutoScroll && el.classList.contains('is-active')) {
     const wrap = $('console-scroll');
     if (wrap) wrap.scrollTop = wrap.scrollHeight;
   }
@@ -395,9 +557,26 @@ async function refresh() {
     $('run-id').title = run.run_id;
     $('state').textContent = run.state;
     applyBadgeClass($('state'), run.state);
-    $('result').textContent = JSON.stringify({ state: run.state, error: run.error, cleanup_pending: run.cleanup_pending, result: run.result || null }, null, 2);
+    $('sent').textContent = JSON.stringify({
+      scenario: run.scenario,
+      parameters: run.parameters || {},
+      execution_mode: run.execution_mode,
+      campaign_id: run.campaign_id,
+      mix_mode: run.mix_mode,
+      started_at: run.started_at,
+    }, null, 2);
+    $('result').textContent = JSON.stringify({
+      state: run.state,
+      error: run.error,
+      cleanup_pending: run.cleanup_pending,
+      ended_at: run.ended_at,
+      result: run.result || null,
+    }, null, 2);
+    renderSqliProofCard(run);
     const events = await api('events?run_id=' + encodeURIComponent(run.run_id));
     renderEvents(events);
+  } else {
+    renderSqliProofCard(null);
   }
   renderMixStatus();
   buttons();
@@ -436,7 +615,17 @@ document.querySelectorAll('[data-editor-tab]').forEach(btn => {
 });
 
 document.querySelectorAll('[data-console-tab]').forEach(btn => {
-  btn.addEventListener('click', () => switchTab('data-console-tab', 'data-console-pane', btn.dataset.consoleTab));
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.consoleTab;
+    switchTab('data-console-tab', 'data-console-pane', target);
+    const wrap = $('console-scroll');
+    if (!wrap) return;
+    if (target === 'events' && logAutoScroll) {
+      wrap.scrollTop = wrap.scrollHeight;
+    } else {
+      wrap.scrollTop = 0;
+    }
+  });
 });
 
 document.querySelectorAll('[data-nav-scenario]').forEach(btn => {
@@ -610,10 +799,11 @@ $('connect').onclick = async () => {
 
 $('preflight').onclick = async () => {
   try {
+    $('sent').textContent = JSON.stringify({ method: 'GET', path: '/api/preflight' }, null, 2);
     const data = await api('preflight');
     notice(JSON.stringify(data));
     $('result').textContent = JSON.stringify(data, null, 2);
-    switchTab('data-console-tab', 'data-console-pane', 'result');
+    switchTab('data-console-tab', 'data-console-pane', 'response');
   } catch (error) { notice(error); }
 };
 
@@ -675,6 +865,85 @@ $('stop-all').onclick = async () => {
     await update();
   } catch (error) { notice(error); }
 };
+
+function initSplitResizer() {
+  const split = $('pane-split');
+  const resizer = $('split-resizer');
+  if (!split || !resizer) return;
+
+  const STORAGE_KEY = 'attacker_split_left_pct';
+  const MIN_PX = 220;
+
+  const applyPct = (pct) => {
+    const clamped = Math.max(18, Math.min(82, pct));
+    split.style.setProperty('--split-left-w', `${clamped.toFixed(2)}%`);
+    return clamped;
+  };
+
+  try {
+    const saved = Number(localStorage.getItem(STORAGE_KEY));
+    if (Number.isFinite(saved) && saved >= 18 && saved <= 82) {
+      applyPct(saved);
+    }
+  } catch {}
+
+  const updateFromClientX = (clientX) => {
+    const rect = split.getBoundingClientRect();
+    if (rect.width <= MIN_PX * 2) return;
+    const rawPx = clientX - rect.left;
+    const clampedPx = Math.max(MIN_PX, Math.min(rect.width - MIN_PX, rawPx));
+    const pct = applyPct((clampedPx / rect.width) * 100);
+    try { localStorage.setItem(STORAGE_KEY, String(pct.toFixed(2))); } catch {}
+  };
+
+  let dragging = false;
+  resizer.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    dragging = true;
+    resizer.classList.add('is-dragging');
+    document.body.classList.add('is-resizing-col');
+    resizer.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+
+  resizer.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    updateFromClientX(e.clientX);
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove('is-dragging');
+    document.body.classList.remove('is-resizing-col');
+  };
+  resizer.addEventListener('pointerup', endDrag);
+  resizer.addEventListener('pointercancel', endDrag);
+
+  resizer.addEventListener('dblclick', () => {
+    const pct = applyPct(50);
+    try { localStorage.setItem(STORAGE_KEY, String(pct)); } catch {}
+  });
+
+  resizer.addEventListener('keydown', (e) => {
+    const cur = parseFloat(getComputedStyle(split).getPropertyValue('--split-left-w')) || 50;
+    if (e.key === 'ArrowLeft') {
+      const pct = applyPct(cur - 2);
+      try { localStorage.setItem(STORAGE_KEY, String(pct.toFixed(2))); } catch {}
+      e.preventDefault();
+    } else if (e.key === 'ArrowRight') {
+      const pct = applyPct(cur + 2);
+      try { localStorage.setItem(STORAGE_KEY, String(pct.toFixed(2))); } catch {}
+      e.preventDefault();
+    } else if (e.key === 'Enter') {
+      const pct = applyPct(50);
+      try { localStorage.setItem(STORAGE_KEY, String(pct)); } catch {}
+      e.preventDefault();
+    }
+  });
+}
+
+initSplitResizer();
 
 async function poll() { if (connected) await update(); setTimeout(poll, 1000); }
 void poll();
