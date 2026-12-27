@@ -1,0 +1,1107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PBL4 · GOD-VIEW SIEM &amp; FIREWALL MONITOR (Protocol Explorer Blueprint)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230B3AA8'/%3E%3Cpath d='M16 6l8 3.2v6.6c0 4.8-3.3 8.8-8 10.2-4.7-1.4-8-5.4-8-10.2V9.2L16 6z' fill='none' stroke='%23FFFFFF' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M12.5 16l2.4 2.4 4.8-4.8' fill='none' stroke='%2310B981' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+
+  <!-- Google Fonts: JetBrains Mono & IBM Plex Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="cyber-theme protocol-explorer-theme" data-active-workspace="topology">
+  <div class="scanlines"></div>
+  <div class="grid-overlay"></div>
+
+  <!-- =========================================================================
+       TOPBAR (48px Fixed Protocol Explorer Header + Center Switcher + LAN Popover)
+       ========================================================================= -->
+  <header class="header-bar">
+    <div class="header-left">
+      <div class="pe-logo-frame" aria-hidden="true">
+        <span class="pe-corner tl"></span>
+        <span class="pe-corner tr"></span>
+        <span class="pe-corner bl"></span>
+        <span class="pe-corner br"></span>
+        <svg class="pe-logo-cube" viewBox="0 0 64 64">
+          <g fill="#0B3AA8" stroke="#FFFFFF" stroke-width="2.4" stroke-linejoin="round">
+            <path d="M32 3 L58 16.5 L32 30 L6 16.5 Z"></path>
+            <path d="M6 16.5 L32 30 L32 45.5 L6 32 Z"></path>
+            <path d="M58 16.5 L32 30 L32 45.5 L58 32 Z"></path>
+            <path d="M6 32 L32 45.5 L32 61 L6 47.5 Z"></path>
+            <path d="M58 32 L32 45.5 L32 61 L58 47.5 Z"></path>
+          </g>
+        </svg>
+      </div>
+      <div class="header-title-group">
+        <div class="header-title-row">
+          <h1 class="header-title">PROTOCOL <em>SIEM</em></h1>
+          <span class="cyber-badge">v1.0</span>
+        </div>
+        <div class="header-sub">NETWORK PROTOCOL ANALYZER &amp; TELEMETRY HUB</div>
+      </div>
+    </div>
+
+    <!-- CENTER STAGE SWITCHER (Swaps Center Column Only inside 100vh Shell) -->
+    <nav class="pe-workspace-tabs" role="tablist" aria-label="Chuyển đổi không gian làm việc trung tâm">
+      <button type="button" class="pe-ws-tab is-active" role="tab" aria-selected="true" data-ws-target="topology">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="8 2 14.5 5.5 8 9 1.5 5.5 8 2"/><polyline points="1.5 8.5 8 12 14.5 8.5"/><polyline points="1.5 11.5 8 15 14.5 11.5"/></svg>
+        <span>TOPOLOGY</span>
+      </button>
+      <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="packets">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 4h12M2 8h8M2 12h10"/><circle cx="13" cy="8" r="1.5"/></svg>
+        <span>RULES</span>
+        <span id="pe-rules-hit-badge" class="pe-ws-tab-count">0 HITS</span>
+      </button>
+      <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="edgecases">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 2h4M7 2v4l-3.8 6.3A1 1 0 0 0 4 13.8h8a1 1 0 0 0 .8-1.5L9 6V2"/><path d="M5.2 10h5.6"/></svg>
+        <span>EDGE CASES</span>
+        <span id="pe-edgecases-count-badge" class="pe-ws-tab-count">15 CASES</span>
+      </button>
+      <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="analytics">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 13V7M6 13V4M10 13V8M14 13V2"/></svg>
+        <span>ANALYTICS</span>
+      </button>
+    </nav>
+
+    <div class="header-right">
+      <!-- Compact M1 · M2 · M3 LAN Heartbeat Popover Trigger (Live LEDs inside button) -->
+      <div class="lan-popover-anchor">
+        <button type="button" id="btn-lan-popover-toggle" class="lan-popover-trigger" aria-expanded="false" aria-controls="lan-heartbeat-bar" title="Trạng thái kết nối 3 máy vật lý trên mạng LAN (Click để mở chi tiết & Probe)">
+          <span class="lan-dot-group">M1 <span class="lan-led unknown" id="lan-led-target"></span></span>
+          <span class="lan-dot-sep">·</span>
+          <span class="lan-dot-group">M2 <span class="lan-led unknown" id="lan-led-attacker"></span></span>
+          <span class="lan-dot-sep">·</span>
+          <span class="lan-dot-group">M3 <span class="lan-led online" id="lan-led-monitor"></span></span>
+          <span class="lan-caret" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+        </button>
+
+        <!-- Dropdown Popover preserving 100% of #lan-heartbeat-bar IDs -->
+        <section class="lan-heartbeat-bar lan-popover is-hidden" id="lan-heartbeat-bar" aria-label="Trạng thái kết nối 3 máy vật lý trên mạng LAN">
+          <div class="lan-hb-header">
+            <span class="lan-hb-title">3-MACHINE LAN HEARTBEAT</span>
+            <span id="lan-mode-badge" class="lan-mode-badge">LAN-3-MACHINES</span>
+          </div>
+          <div class="lan-hb-machines">
+            <button type="button" class="lan-machine-pill" id="lan-pill-target" title="Click để cấu hình Máy 1 (Target Server)">
+              <span class="lan-machine-meta">
+                <span class="lan-machine-name">M1 · TARGET</span>
+                <span class="lan-machine-ip" id="lan-ip-target">--.--.--.--</span>
+              </span>
+              <span class="lan-machine-stat">
+                <span class="lan-stat-badge unknown" id="lan-status-target">CHECKING</span>
+                <span class="lan-rtt-text" id="lan-rtt-target">-- ms</span>
+              </span>
+            </button>
+            <button type="button" class="lan-machine-pill" id="lan-pill-attacker" title="Click để cấu hình Máy 2 (Attacker)">
+              <span class="lan-machine-meta">
+                <span class="lan-machine-name">M2 · ATTACKER</span>
+                <span class="lan-machine-ip" id="lan-ip-attacker">--.--.--.--</span>
+              </span>
+              <span class="lan-machine-stat">
+                <span class="lan-stat-badge unknown" id="lan-status-attacker">CHECKING</span>
+                <span class="lan-rtt-text" id="lan-rtt-attacker">-- ms</span>
+              </span>
+            </button>
+            <button type="button" class="lan-machine-pill is-monitor" id="lan-pill-monitor" title="Máy 3 (Monitor God-View) — Whitelist">
+              <span class="lan-machine-meta">
+                <span class="lan-machine-name">M3 · MONITOR</span>
+                <span class="lan-machine-ip" id="lan-ip-monitor">--.--.--.--</span>
+              </span>
+              <span class="lan-machine-stat">
+                <span class="lan-stat-badge online" id="lan-status-monitor">ONLINE</span>
+                <span class="lan-rtt-text" id="lan-rtt-monitor">WHITELIST</span>
+              </span>
+            </button>
+          </div>
+          <div class="lan-hb-actions">
+            <button type="button" id="btn-lan-probe" class="cyber-btn btn-sm" title="Chủ động gửi HTTP probe kiểm tra kết nối Máy 1 & Máy 2">PROBE</button>
+            <button type="button" id="btn-open-lan-config" class="cyber-btn btn-sm btn-lan-cfg" title="Cấu hình động IP/Endpoint 3 máy LAN">LAN CONFIG</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="status-indicator">
+        <span id="socket-led" class="pulse-led disconnected"></span>
+        <span id="socket-status-text">DISCONNECTED</span>
+      </div>
+      <div class="metric-pill" title="WebSocket round-trip time (latency)">
+        <span class="pill-label" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
+        <span id="rtt-value" class="pill-value">-- ms</span>
+      </div>
+      <div class="metric-pill" title="Hiệu năng rAF Throttling &amp; Giới hạn hạt Canvas">
+        <span class="pill-label" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>
+        <span id="fps-throttle-badge" class="pill-value">60 FPS</span>
+      </div>
+      <div class="metric-pill" title="Event ring buffer usage (current / capacity)">
+        <span class="pill-label" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg></span>
+        <span id="buffer-count-badge" class="pill-value">0 / 300</span>
+      </div>
+      <button id="btn-reset-state" class="cyber-btn btn-danger pe-icon-btn" title="Reset lab state, counters, and active shields" aria-label="Reset lab">
+        <span class="btn-glow"></span>
+        <svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Floating Fixed Overlays (Zero impact on 100vh layout flow) -->
+  <div id="warning-banner" class="warning-banner hidden">
+    <div class="warning-siren">!</div>
+    <div class="warning-text">
+      <span class="warning-label">ALERT:</span>
+      <span id="warning-details">STANDBY</span>
+    </div>
+    <button id="btn-dismiss-warning" class="btn-icon" aria-label="Đóng cảnh báo" title="Dismiss alert"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+  </div>
+
+  <div id="reset-toast-banner" class="reset-toast-banner hidden" role="status" aria-live="polite">
+    <div class="reset-toast-icon" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+    <div class="reset-toast-body">
+      <strong id="reset-toast-title">1-TOUCH LAB RESET COMPLETED</strong>
+      <span id="reset-toast-details">Toàn bộ Mạng, HĐH, Target App &amp; 3 Lớp Khiên đã về trạng thái sạch.</span>
+    </div>
+    <button id="btn-dismiss-reset-toast" class="btn-icon" aria-label="Đóng thông báo" title="Dismiss notification"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+  </div>
+
+  <!-- =========================================================================
+       100vh 3-COLUMN APP SHELL (260px LEFT | 1fr CENTER | 280px RIGHT)
+       ========================================================================= -->
+  <main class="main-layout pe-app-shell">
+
+    <!-- COLUMN 1 (LEFT 260px): SHIELD & DEFENSE (Always Open) -->
+    <aside class="card side-panel-card pe-left-explorer pe-left-shield-panel" id="pe-left-shield-panel" aria-label="Bảng Điều Khiển Khiên & Auto-Mitigation">
+      <div class="card-header pe-side-header">
+        <div class="card-title pe-side-title">SHIELD &amp; DEFENSE</div>
+        <div class="card-badges">
+          <span id="funnel-active-count" class="badge badge-shield inactive">0 / 3</span>
+          <span id="defense-state-pill" class="pill-inactive">BYPASSED</span>
+          <button type="button" class="pe-collapse-btn" id="btn-toggle-left-panel" title="Thu gọn / mở rộng cột Shield" aria-label="Toggle Shield sidebar">
+            <svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="side-panel-content pe-right-pane pe-side-body" id="pe-right-pane-shield">
+        <div class="control-box shield-funnel-box" aria-label="Điều khiển 3 Lớp Khiên Chắn">
+          <button id="btn-enable-all-shields" class="cyber-btn btn-sm btn-all-shields pe-btn-with-icon" title="Enable all 3 defense layers (L1 + L2 + L3)">
+            <svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>ENABLE ALL</span>
+          </button>
+
+          <div class="shield-layer-row layer-l1" id="shield-row-l1">
+            <div class="shield-layer-info">
+              <div class="shield-layer-top">
+                <span class="shield-layer-name">L1 · NETWORK</span>
+                <span id="defense-l1-pill" class="pill-inactive pe-st-icon" title="Status: BYPASSED" aria-label="L1 bypassed"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg></span>
+              </div>
+            </div>
+            <button id="btn-toggle-defense-l1" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l1 pe-icon-btn" title="Enable L1 shield" aria-label="Toggle L1 shield">
+              <span id="defense-l1-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
+            </button>
+          </div>
+
+          <div class="shield-layer-row layer-l2" id="shield-row-l2">
+            <div class="shield-layer-info">
+              <div class="shield-layer-top">
+                <span class="shield-layer-name">L2 · OS KERNEL</span>
+                <span id="defense-l2-pill" class="pill-inactive pe-st-icon" title="Status: BYPASSED" aria-label="L2 bypassed"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/></svg></span>
+              </div>
+            </div>
+            <button id="btn-toggle-defense-l2" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l2 pe-icon-btn" title="Enable L2 shield" aria-label="Toggle L2 shield">
+              <span id="defense-l2-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
+            </button>
+          </div>
+
+          <div class="shield-layer-row layer-l3" id="shield-row-l3">
+            <div class="shield-layer-info">
+              <div class="shield-layer-top">
+                <span class="shield-layer-name">L3 · APP (L7)</span>
+                <span id="defense-l3-pill" class="pill-inactive pe-st-icon" title="Status: UNKNOWN" aria-label="L3 unknown"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg></span>
+              </div>
+            </div>
+            <button id="btn-toggle-defense" class="cyber-btn btn-sm btn-layer-toggle btn-layer-l3 pe-icon-btn" title="Check L3 shield state" aria-label="Toggle L3 shield">
+              <span id="defense-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
+            </button>
+          </div>
+
+          <div class="l3-subflags-row" aria-label="Cờ con Khiên L7">
+            <button id="btn-subflag-sqli" class="subflag-chip">SQLi: <strong id="subflag-sqli-val">OFF</strong></button>
+            <button id="btn-subflag-ratelimit" class="subflag-chip">RateLimit: <strong id="subflag-ratelimit-val">OFF</strong></button>
+          </div>
+        </div>
+
+        <p id="defense-error" role="status" aria-live="polite"></p>
+
+        <div class="auto-mit-box" id="auto-mitigation-panel">
+          <div class="auto-mit-head">
+            <div class="box-title">AUTO-MIT &amp; BLOCKLIST</div>
+            <span id="auto-mit-mode-badge" class="badge badge-normal">MANUAL</span>
+          </div>
+          <div class="auto-mit-controls">
+            <button type="button" id="btn-toggle-auto-mit" class="cyber-btn btn-sm btn-auto-mit">
+              <span id="auto-mit-btn-text">AUTO-MITIGATION: OFF</span>
+            </button>
+            <div class="auto-mit-subtoggles">
+              <label class="auto-mit-check"><input type="checkbox" id="chk-auto-block-ip" checked /><span>Auto-Block</span></label>
+              <label class="auto-mit-check"><input type="checkbox" id="chk-auto-enable-shield" checked /><span>Auto-Shield</span></label>
+            </div>
+          </div>
+          <form id="manual-block-form" class="blocklist-form">
+            <input type="text" id="input-manual-block-ip" class="pr-input blocklist-ip-input" placeholder="IP to block (e.g. 192.168.1.102)" required />
+            <select id="select-block-enforcement" class="pr-select" title="Lớp chặn IP">
+              <option value="BOTH">L1+L3</option>
+              <option value="L1_IPTABLES">L1 iptables</option>
+              <option value="L3_APP_BAN">L3 App</option>
+            </select>
+            <button type="submit" id="btn-manual-block-ip" class="cyber-btn btn-sm btn-danger pe-icon-btn" title="Block entered IP address on selected layers" aria-label="Block IP"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg></button>
+          </form>
+          <div id="blocklist-feedback" class="blocklist-feedback hidden"></div>
+          <div class="blocklist-header-row">
+            <span class="blocklist-sub-title">BLOCKLIST (<strong id="blocklist-count">0</strong>)</span>
+            <button type="button" id="btn-clear-blocklist" class="blocklist-clear-btn pe-icon-btn" title="Clear all blocked IPs from blocklist" aria-label="Clear blocklist"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></button>
+          </div>
+          <div id="active-ip-blocklist" class="blocklist-list" aria-live="polite">
+            <div class="blocklist-empty">No blocked IPs</div>
+          </div>
+        </div>
+
+        <div class="sockets-box" id="sockets-box" title="TCP socket telemetry">
+          <div class="box-title">TCP SOCKET TELEMETRY</div>
+          <div class="socket-grid">
+            <div class="socket-metric">
+              <div class="metric-top">
+                <span class="metric-label">ESTABLISHED</span>
+                <span id="metric-established" class="metric-num">0</span>
+              </div>
+              <div class="meter-bar"><div id="meter-established-fill" class="meter-fill fill-green" style="width: 0%;"></div></div>
+            </div>
+            <div class="socket-metric">
+              <div class="metric-top">
+                <span class="metric-label">SYN_RECV</span>
+                <span id="metric-syn-recv" class="metric-num">0</span>
+              </div>
+              <div class="meter-bar"><div id="meter-syn-recv-fill" class="meter-fill fill-red" style="width: 0%;"></div></div>
+            </div>
+            <div class="socket-metric">
+              <div class="metric-top">
+                <span class="metric-label">TIME_WAIT</span>
+                <span id="metric-time-wait" class="metric-num">0</span>
+              </div>
+              <div class="meter-bar"><div id="meter-time-wait-fill" class="meter-fill fill-yellow" style="width: 0%;"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- COLUMN 2 (CENTER 1fr): SWAPPABLE WORKSPACE STAGE (100% height, zero page scroll) -->
+    <section class="pe-center-stage" aria-label="Khu vực làm việc trung tâm">
+
+      <!-- CENTER VIEW 1: TOPOLOGY (~60% Canvas + 30px Correlation Pill + ~38% Packet Flow) -->
+      <div class="pe-center-view pe-topology-stack" id="ws-pane-topology">
+        <!-- Isometric 3D Canvas Card -->
+        <section class="card topology-card">
+          <div class="card-header">
+            <div class="card-title">NETWORK TOPOLOGY</div>
+            <div class="card-badges">
+              <span class="badge badge-normal">● NORMAL</span>
+              <span class="badge badge-attack">● ATTACK</span>
+              <span id="mitm-badge-indicator" class="badge badge-mitm hidden">MITM ACTIVE [S5]</span>
+              <span id="revshell-badge-indicator" class="badge badge-revshell hidden">SSH CHAIN [S1]</span>
+              <span id="shield-l1-badge" class="badge badge-shield inactive" title="Khiên Mạng L1">L1: OFF</span>
+              <span id="shield-l2-badge" class="badge badge-shield inactive" title="Khiên HĐH L2">L2: OFF</span>
+              <span id="shield-badge-indicator" class="badge badge-shield inactive" title="Khiên Ứng dụng L3">L3: OFF</span>
+            </div>
+          </div>
+
+          <div class="canvas-container" id="canvas-wrapper">
+            <div class="pe-view-switch pe-view-switch-interactive" role="group" aria-label="Chế độ hiển thị Topology 3D hoặc 2D">
+              <button type="button" id="btn-topo-mode-3d" class="pe-view-pill is-active" title="Chế độ 3D Isometric Digital Twin (kéo xoay, zoom)">
+                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="8 1.8 14.2 5.2 8 8.6 1.8 5.2 8 1.8"/><polyline points="1.8 5.2 1.8 11.2 8 14.6 14.2 11.2 14.2 5.2"/><line x1="8" y1="8.6" x2="8" y2="14.6"/></svg>
+                3D ISO
+              </button>
+              <button type="button" id="btn-topo-mode-2d" class="pe-view-pill" title="Chế độ 2D Blueprint cổ điển">
+                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="2" y1="8" x2="14" y2="8"/><line x1="8" y1="3" x2="8" y2="13"/></svg>
+                2D FLAT
+              </button>
+            </div>
+
+            <div class="pe-osi-strip" aria-hidden="true">
+              <span class="pe-osi-title">OSI</span>
+              <span class="pe-osi-chip">2</span>
+              <span class="pe-osi-chip">3</span>
+              <span class="pe-osi-chip">4</span>
+              <span class="pe-osi-chip is-active">7</span>
+            </div>
+
+            <!-- WareTrack-inspired floating 3D camera control stack -->
+            <div class="topo-3d-toolbar" id="topo-3d-toolbar" role="toolbar" aria-label="Điều khiển camera 3D">
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-zoom-in" title="Phóng to (+)" aria-label="Zoom In">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="8" y1="3.5" x2="8" y2="12.5"/><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-zoom-out" title="Thu nhỏ (-)" aria-label="Zoom Out">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+              <div class="topo-3d-tool-sep"></div>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text is-active" id="btn-3d-preset-iso" title="Góc nhìn Isometric chuẩn">ISO</button>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text" id="btn-3d-preset-top" title="Góc nhìn từ trên xuống">TOP</button>
+              <button type="button" class="topo-3d-tool-btn topo-3d-tool-text" id="btn-3d-preset-target" title="Cận cảnh Target Server & 3 lớp khiên">TGT</button>
+              <div class="topo-3d-tool-sep"></div>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-orbit" title="Bật/tắt tự động xoay quanh sân khấu" aria-label="Auto Orbit">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 8A5.2 5.2 0 1 1 11.4 4.1"/><polyline points="11.6 1.8 11.8 4.4 9.2 4.6"/></svg>
+              </button>
+              <button type="button" class="topo-3d-tool-btn" id="btn-3d-reset" title="Đặt lại góc nhìn mặc định (Home)" aria-label="Reset Camera">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5 8 2.8l5.5 4.7"/><path d="M4.2 6.8V13h7.6V6.8"/></svg>
+              </button>
+            </div>
+
+            <div class="topo-3d-hint" id="topo-3d-hint" aria-hidden="true">
+              Drag to orbit · Scroll to zoom · Right-drag to pan
+            </div>
+
+            <div id="topology-3d-host" class="topology-3d-host"></div>
+            <div id="topology-3d-overlay" class="topology-3d-overlay" aria-hidden="true"></div>
+
+            <canvas id="topology-canvas"></canvas>
+
+            <div class="topology-nodes">
+              <!-- Node 1: Client / Monitor (Ice-Slate Tactile Rounded Plinth + Isometric Laptop) -->
+              <div class="topo-node client-node" id="node-client">
+                <div class="node-icon pe-iso-device" aria-hidden="true">
+                  <svg class="node-svg-icon" viewBox="0 0 112 94" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <!-- Soft Layered Contact Shadow -->
+                    <ellipse cx="56" cy="76" rx="44" ry="14" fill="rgba(15, 23, 42, 0.06)"/>
+                    <ellipse cx="56" cy="75" rx="35" ry="10.5" fill="rgba(15, 23, 42, 0.08)"/>
+                    <!-- Rounded Ice-Slate Plinth: Left & Right Side Walls -->
+                    <path d="M16 58 L16 66 Q16 70 20 72 L52 87 Q56 89 60 87 L60 77 L16 58 Z" fill="#E2E8F0" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <path d="M96 58 L96 66 Q96 70 92 72 L60 87 Q56 89 52 87 L56 77 L96 58 Z" fill="#CBD5E1" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <!-- Rounded Ice-Slate Plinth: Top Face -->
+                    <path d="M52 40 Q56 38 60 40 L92 55 Q96 57 92 59 L60 75 Q56 77 52 75 L20 59 Q16 57 20 55 Z" fill="#F1F5F9" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <!-- Top-Face Inner Highlight Bevel -->
+                    <path d="M53.5 42.3 Q56 41 58.5 42.3 L88 56.2 Q89.5 57 88 57.8 L58.5 72.5 Q56 73.8 53.5 72.5 L24 57.8 Q22.5 57 24 56.2 Z" stroke="#FFFFFF" stroke-opacity="0.78" stroke-width="1.2" fill="none"/>
+                    <!-- Isometric Laptop Screen Lid -->
+                    <path d="M31 24 Q31 21 34 20 L65 8 Q68 7 68 10 L68 41 Q68 43 65 44 L34 56 Q31 57 31 54 Z" fill="#F8FAFC" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <path d="M35 24 L64 13 L64 39 L35 50 Z" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.2" stroke-linejoin="round"/>
+                    <!-- Screen Glint & Telemetry Bars -->
+                    <path d="M37 26 L46 22.5 L37 35 Z" fill="#FFFFFF" fill-opacity="0.55"/>
+                    <line x1="40" y1="32" x2="55" y2="26.5" stroke="#0B3AA8" stroke-width="1.8" stroke-linecap="round"/>
+                    <line x1="40" y1="38" x2="59" y2="31" stroke="#3B82F6" stroke-width="1.6" stroke-linecap="round"/>
+                    <line x1="40" y1="43.5" x2="51" y2="39.5" stroke="#64748B" stroke-width="1.4" stroke-linecap="round"/>
+                    <!-- Isometric Laptop Keyboard Deck -->
+                    <path d="M32 55 L67 42 L85 51 Q87 52 85 53 L50 66 Q48 67 46 66 Z" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <path d="M32 55 L48 63 L48 67 L32 59 Z" fill="#E2E8F0" stroke="#1E293B" stroke-width="1.4" stroke-linejoin="round"/>
+                    <path d="M48 63 L86 49 L86 53 L48 67 Z" fill="#CBD5E1" stroke="#1E293B" stroke-width="1.4" stroke-linejoin="round"/>
+                    <!-- Keyboard Key Rows & Emerald Status LED -->
+                    <line x1="44" y1="54" x2="65" y2="46.5" stroke="#94A3B8" stroke-width="1.2" stroke-linecap="round"/>
+                    <line x1="49" y1="57" x2="70" y2="49.5" stroke="#94A3B8" stroke-width="1.2" stroke-linecap="round"/>
+                    <circle cx="77" cy="54" r="2.2" fill="#10B981" stroke="#1E293B" stroke-width="0.9"/>
+                  </svg>
+                </div>
+                <div class="node-content">
+                  <div class="node-role">CLIENT</div>
+                  <div class="node-name">Client / Monitor</div>
+                  <div class="node-ip">--.--.--.--</div>
+                  <div class="node-status" id="client-status">IDLE</div>
+                </div>
+              </div>
+
+              <!-- Node 2: Target Server (Rounded Blueprint Pastel-Blue 3D Server Rack) -->
+              <div class="topo-node server-node" id="node-server">
+                <div class="shield-ring shield-ring-l1 inactive" id="shield-aura-l1">
+                  <div class="shield-label shield-label-l1">L1: NETWORK SHIELD</div>
+                </div>
+                <div class="shield-ring shield-ring-l2 inactive" id="shield-aura-l2">
+                  <div class="shield-label shield-label-l2">L2: OS &amp; KERNEL SHIELD</div>
+                </div>
+                <div class="shield-aura shield-ring-l3 inactive" id="shield-aura">
+                  <div class="shield-energy-grid"></div>
+                  <div class="shield-label shield-label-l3">L3: APP SHIELD (L7)</div>
+                </div>
+                <div class="node-icon pe-iso-device" aria-hidden="true">
+                  <svg class="node-svg-icon" viewBox="0 0 112 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <!-- Soft Layered Contact Shadow -->
+                    <ellipse cx="56" cy="79" rx="42" ry="13.5" fill="rgba(15, 23, 42, 0.06)"/>
+                    <ellipse cx="56" cy="78" rx="33" ry="10" fill="rgba(15, 23, 42, 0.09)"/>
+                    <!-- Server Left Face (Medium Blueprint Blue) -->
+                    <path d="M22 31 L22 65 Q22 69 26 71 L53 84 Q56 85.5 56 82 L56 46 L22 31 Z" fill="#BFDBFE" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <!-- Server Right Face (10% Darker Blueprint Blue) -->
+                    <path d="M90 31 L90 65 Q90 69 86 71 L59 84 Q56 85.5 56 82 L56 46 L90 31 Z" fill="#93C5FD" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <!-- Server Top Face (Brightest Pastel Blue) -->
+                    <path d="M52 13 Q56 11 60 13 L87 26 Q91 28 87 30 L60 44 Q56 46 52 44 L25 30 Q21 28 25 26 Z" fill="#DBEAFE" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <!-- Top-Face Inner Highlight Bevel -->
+                    <path d="M53.5 15.2 Q56 14 58.5 15.2 L83.5 27.3 Q85 28 83.5 28.8 L58.5 41.5 Q56 42.8 53.5 41.5 L28.5 28.8 Q27 28 28.5 27.3 Z" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="1.25" fill="none"/>
+                    <!-- Top Accent Emblem (Isometric Core Mark) -->
+                    <path d="M56 22 L64 26 L56 30 L48 26 Z" fill="#EFF6FF" stroke="#0B3AA8" stroke-width="1.3" stroke-linejoin="round"/>
+                    <!-- Left Face: 3 Precision Server Drive Bays + Status LEDs -->
+                    <path d="M27 40 L51 51.5 L51 57 L27 45.5 Z" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.15" stroke-linejoin="round"/>
+                    <path d="M27 51 L51 62.5 L51 68 L27 56.5 Z" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.15" stroke-linejoin="round"/>
+                    <path d="M27 62 L51 73.5 L51 79 L27 67.5 Z" fill="#EFF6FF" stroke="#1E293B" stroke-width="1.15" stroke-linejoin="round"/>
+                    <circle cx="31" cy="45" r="1.7" fill="#10B981"/>
+                    <circle cx="31" cy="56" r="1.7" fill="#10B981"/>
+                    <circle cx="31" cy="67" r="1.7" fill="#0B3AA8"/>
+                    <line x1="36" y1="47.5" x2="47" y2="52.8" stroke="#0B3AA8" stroke-width="1.5" stroke-linecap="round"/>
+                    <line x1="36" y1="58.5" x2="47" y2="63.8" stroke="#0B3AA8" stroke-width="1.5" stroke-linecap="round"/>
+                    <line x1="36" y1="69.5" x2="47" y2="74.8" stroke="#3B82F6" stroke-width="1.5" stroke-linecap="round"/>
+                    <!-- Right Face: Recessed Intake Louvers -->
+                    <path d="M63 49 L83 39.5 L83 63 L63 72.5 Z" fill="#DBEAFE" fill-opacity="0.65" stroke="#1E293B" stroke-width="1.15" stroke-linejoin="round"/>
+                    <line x1="66" y1="53" x2="80" y2="46.3" stroke="#1E293B" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
+                    <line x1="66" y1="59" x2="80" y2="52.3" stroke="#1E293B" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
+                    <line x1="66" y1="65" x2="80" y2="58.3" stroke="#1E293B" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <div class="node-content">
+                  <div class="node-role">TARGET</div>
+                  <div class="node-name">ElectroShop</div>
+                  <div class="node-ip">--.--.--.--</div>
+                  <div class="node-status" id="server-status">CHECKING LAN...</div>
+                </div>
+              </div>
+
+              <!-- Node 3: Adversary / Attacker (Rounded Pastel Rose-Red 3D Attacker Unit) -->
+              <div class="topo-node hacker-node" id="node-hacker">
+                <div class="node-icon pe-iso-device" aria-hidden="true">
+                  <svg class="node-svg-icon" viewBox="0 0 112 94" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <!-- Soft Layered Contact Shadow -->
+                    <ellipse cx="56" cy="76" rx="42" ry="13" fill="rgba(15, 23, 42, 0.06)"/>
+                    <ellipse cx="56" cy="75" rx="33" ry="9.5" fill="rgba(15, 23, 42, 0.09)"/>
+                    <!-- Attacker Left Face (Medium Pastel Rose) -->
+                    <path d="M21 47 L21 63 Q21 67 25 69 L53 82 Q56 83.5 56 80 L56 62 L21 47 Z" fill="#FECACA" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <!-- Attacker Right Face (10% Darker Rose) -->
+                    <path d="M91 47 L91 63 Q91 67 87 69 L59 82 Q56 83.5 56 80 L56 62 L91 47 Z" fill="#FCA5A5" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <!-- Attacker Top Face (Brightest Pastel Rose) -->
+                    <path d="M52 29 Q56 27 60 29 L88 42 Q92 44 88 46 L60 60 Q56 62 52 60 L24 46 Q20 44 24 42 Z" fill="#FEE2E2" stroke="#1E293B" stroke-width="1.65" stroke-linejoin="round"/>
+                    <!-- Top-Face Inner Highlight Bevel -->
+                    <path d="M53.5 31.2 Q56 30 58.5 31.2 L84.5 43.2 Q86 44 84.5 44.8 L58.5 57.5 Q56 58.8 53.5 57.5 L27.5 44.8 Q26 44 27.5 43.2 Z" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.2" fill="none"/>
+                    <!-- Top Signal Emblem & Antenna Mast -->
+                    <circle cx="67" cy="40" r="3.2" fill="#FECACA" stroke="#1E293B" stroke-width="1.2"/>
+                    <line x1="67" y1="39" x2="67" y2="15" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+                    <circle cx="67" cy="13" r="6.2" fill="#DC2626" fill-opacity="0.16"/>
+                    <circle cx="67" cy="13" r="3.2" fill="#DC2626" stroke="#1E293B" stroke-width="1.35"/>
+                    <!-- Front Recessed Attack Console + Active Red LEDs -->
+                    <path d="M27 56 L50 67 L50 74 L27 63 Z" fill="#FFF5F5" stroke="#1E293B" stroke-width="1.15" stroke-linejoin="round"/>
+                    <circle cx="31.5" cy="61.5" r="2" fill="#DC2626"/>
+                    <line x1="36.5" y1="63.8" x2="46.5" y2="68.5" stroke="#DC2626" stroke-width="1.6" stroke-linecap="round"/>
+                    <!-- Right Face Port Indicators -->
+                    <path d="M64 64 L84 54.5 L84 62.5 L64 72 Z" fill="#FEE2E2" fill-opacity="0.75" stroke="#1E293B" stroke-width="1.1" stroke-linejoin="round"/>
+                    <circle cx="70" cy="65" r="1.4" fill="#1E293B"/>
+                    <circle cx="75" cy="62.6" r="1.4" fill="#1E293B"/>
+                    <circle cx="80" cy="60.2" r="1.4" fill="#DC2626"/>
+                  </svg>
+                </div>
+                <div class="node-content">
+                  <div class="node-role">ATTACKER</div>
+                  <div class="node-name">Adversary</div>
+                  <div class="node-ip">--.--.--.--</div>
+                  <div class="node-status" id="hacker-status">STANDBY</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Compact Packet Flow (~40% Center Height, Internal Scroll + Embedded Attacker Mini Drawer) -->
+        <section class="card packet-stream-card">
+          <div class="card-header">
+            <div class="card-title">
+              PACKET FLOW
+              <span id="table-record-count" class="badge badge-normal">0 entries</span>
+              <span class="pe-packet-legend" aria-label="Packet Colour Key">
+                <span class="pe-legend-item"><i class="pe-step-dot green"></i>Normal</span>
+                <span class="pe-legend-item"><i class="pe-step-dot blue"></i>Blocked</span>
+                <span class="pe-legend-item"><i class="pe-step-dot amber"></i>Warn</span>
+                <span class="pe-legend-item"><i class="pe-step-dot red"></i>Attack</span>
+              </span>
+            </div>
+            <div class="stream-controls">
+              <div class="search-box pe-input-icon-wrap">
+                <svg class="pe-input-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="log-search-input" placeholder="Search IP, endpoint, tag..." title="Filter packet flow by IP, endpoint, or tag" />
+              </div>
+              <div class="filter-dropdown">
+                <select id="log-filter-tag">
+                  <option value="ALL">ALL TRAFFIC</option>
+                  <option value="NORMAL">NORMAL</option>
+                  <option value="ATTACK_ONLY">ALL ATTACKS</option>
+                  <optgroup label="★ CHÍNH (3 LỚP)">
+                    <option value="SYN_FLOOD">[L1] S2 · SYN Flood</option>
+                    <option value="FD_EXHAUSTION">[L2] S3 · FD Exhaustion</option>
+                    <option value="SQL_INJECTION">[L3] SQL Injection</option>
+                  </optgroup>
+                  <optgroup label="[BACKUP]">
+                    <option value="ARP_SPOOF">[L1] S5 · ARP Spoof</option>
+                    <option value="SSH_CHAIN">[L2] S1 · SSH Chain</option>
+                    <option value="HEAVY_DOS">[L3] Heavy DoS</option>
+                  </optgroup>
+                </select>
+              </div>
+              <button id="btn-toggle-autoscroll" class="cyber-btn btn-sm active pe-btn-with-icon" title="Toggle live packet flow auto-scroll"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg><span>AUTO</span></button>
+              <button id="btn-clear-table" class="cyber-btn btn-sm pe-icon-btn" title="Clear and reset packet flow table" aria-label="Reset packet flow table"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
+            </div>
+          </div>
+
+          <div class="table-container" id="table-scroll-container">
+            <table class="packet-table" id="packet-table">
+              <thead>
+                <tr>
+                  <th width="82">TIME</th>
+                  <th width="60">METHOD</th>
+                  <th>ENDPOINT</th>
+                  <th width="54">STATUS</th>
+                  <th width="66">LATENCY</th>
+                  <th width="102">SRC IP</th>
+                  <th width="104">TAG</th>
+                  <th width="72">DEFENSE</th>
+                  <th width="155">PAYLOAD</th>
+                </tr>
+              </thead>
+              <tbody id="packet-table-body">
+                <tr class="empty-row"><td colspan="9">No packets on the wire yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <details class="attack-events-card" id="attack-events-card">
+            <summary class="attack-events-summary">
+              <span class="card-title">ATTACKER · RUN EVENTS</span>
+              <span class="badge badge-shield inactive" id="attack-events-count-badge">0 EVENTS</span>
+            </summary>
+            <div id="attack-events" aria-live="polite">Standby · No attacker events.</div>
+          </details>
+        </section>
+      </div>
+
+      <!-- CENTER VIEW 2: RULES & LIVE PACKET INSPECTOR -->
+      <div class="pe-center-view pe-packets-stage" id="ws-pane-packets">
+        <section class="pr-pipeline-strip" aria-label="Quy trình Đọc -> Phân tích -> Đánh chặn">
+          <div class="pr-kpi-card is-observed">
+            <div class="pr-kpi-top">
+              <span class="pr-kpi-step">1. INTERCEPT / LOG</span>
+              <span class="pr-verdict-pill observed">OBSERVED</span>
+            </div>
+            <div class="pr-kpi-value" id="pr-stat-observed">0</div>
+            <div class="pr-kpi-sub" id="pr-stat-sources">PCAP: 0 · HTTP L7: 0</div>
+          </div>
+          <div class="pr-pipeline-arrow" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div>
+          <div class="pr-kpi-card is-flagged">
+            <div class="pr-kpi-top">
+              <span class="pr-kpi-step">2. RULE ENGINE</span>
+              <span class="pr-verdict-pill flagged pe-pill-icon" title="Flagged by rule engine"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>FLAGGED</span>
+            </div>
+            <div class="pr-kpi-value" id="pr-stat-flagged">0</div>
+            <div class="pr-kpi-sub" id="pr-stat-layer-hits">L1: 0 · L2: 0 · L3: 0</div>
+          </div>
+          <div class="pr-pipeline-arrow" aria-hidden="true"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div>
+          <div class="pr-kpi-card is-dropped">
+            <div class="pr-kpi-top">
+              <span class="pr-kpi-step">3. BLOCK / DROP</span>
+              <span class="pr-verdict-pill dropped pe-pill-icon" title="Dropped packets"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m14.5 9.5-5 5"/><path d="m9.5 9.5 5 5"/></svg>DROPPED</span>
+            </div>
+            <div class="pr-kpi-value" id="pr-stat-dropped">0</div>
+            <div class="pr-kpi-sub" id="pr-stat-total-pkts">Total: 0</div>
+          </div>
+          <div class="pr-kpi-card is-rules">
+            <div class="pr-kpi-top">
+              <span class="pr-kpi-step">ACTIVE RULES</span>
+              <span class="pr-verdict-pill rules" id="pr-active-rules-pill">6 / 6 ON</span>
+            </div>
+            <div class="pr-kpi-value" id="pr-stat-total-hits">0</div>
+            <div class="pr-kpi-sub">3 Primary + 3 Backup</div>
+          </div>
+        </section>
+
+        <div class="pr-main-grid">
+          <section class="card pr-packet-card">
+            <div class="card-header">
+              <div class="card-title">
+                LIVE PACKET INSPECTOR
+                <span id="pr-packet-count-badge" class="badge badge-normal">0 packets</span>
+              </div>
+              <div class="pr-controls">
+                <div class="pe-input-icon-wrap">
+                  <svg class="pe-input-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input type="text" id="pr-packet-search" class="pr-input" placeholder="Tìm IP, Rule ID, Wireshark..." title="Search live packets by IP, rule ID, or payload" />
+                </div>
+                <select id="pr-filter-proto" class="pr-select" aria-label="Lọc giao thức">
+                  <option value="ALL">ALL PROTO</option>
+                  <option value="ARP">ARP (L2)</option>
+                  <option value="TCP">TCP (L4)</option>
+                  <option value="SSH">SSH (L4)</option>
+                  <option value="HTTP">HTTP (L7)</option>
+                </select>
+                <select id="pr-filter-verdict" class="pr-select" aria-label="Lọc trạng thái">
+                  <option value="ALL">ALL VERDICT</option>
+                  <option value="OBSERVED">OBSERVED</option>
+                  <option value="FLAGGED">FLAGGED</option>
+                  <option value="DROPPED">DROPPED</option>
+                </select>
+              </div>
+            </div>
+            <div class="pr-table-wrap">
+              <table class="packet-table pr-packet-table">
+                <thead>
+                  <tr>
+                    <th width="76">TIME</th>
+                    <th width="82">OSI / PROTO</th>
+                    <th width="160">SRC → DST</th>
+                    <th>FLAGS / PAYLOAD</th>
+                    <th width="84">VERDICT</th>
+                    <th width="135">RULE</th>
+                  </tr>
+                </thead>
+                <tbody id="pr-packet-tbody">
+                  <tr class="empty-row"><td colspan="6">Standby · Waiting for captured packets.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card pr-alerts-card">
+            <div class="card-header">
+              <div class="card-title">
+                RULE ALERTS
+                <span id="pr-alerts-count-badge" class="badge badge-normal">0 alerts</span>
+              </div>
+              <div class="pr-controls">
+                <select id="pr-filter-alert-layer" class="pr-select" aria-label="Lọc lớp">
+                  <option value="ALL">ALL LAYERS</option>
+                  <option value="L1_NETWORK">L1 · NET</option>
+                  <option value="L2_OS">L2 · OS</option>
+                  <option value="L3_APP">L3 · APP</option>
+                </select>
+              </div>
+            </div>
+            <div class="pr-alerts-list" id="pr-alerts-list" aria-live="polite">
+              <div class="sniffer-empty">Standby · No rule violations.</div>
+            </div>
+          </section>
+        </div>
+
+        <section class="card pr-catalog-card">
+          <div class="card-header">
+            <div class="card-title">
+              DETECTION RULES CATALOG
+              <span class="badge badge-shield" id="pr-catalog-summary-badge">EWMA + COOLDOWN</span>
+            </div>
+            <div class="pr-controls">
+              <select id="pr-filter-catalog-layer" class="pr-select" aria-label="Lọc danh mục luật">
+                <option value="ALL">ALL 3 LAYERS (6)</option>
+                <option value="L1_NETWORK">L1 · NETWORK (2)</option>
+                <option value="L2_OS">L2 · OS KERNEL (2)</option>
+                <option value="L3_APP">L3 · APP / L7 (2)</option>
+              </select>
+            </div>
+          </div>
+          <div class="pr-catalog-wrap">
+            <table class="packet-table pr-catalog-table">
+              <thead>
+                <tr>
+                  <th width="102">RULE ID</th>
+                  <th>RULE &amp; DETECTION LOGIC</th>
+                  <th width="104">LAYER</th>
+                  <th width="62">OSI</th>
+                  <th width="185">THRESHOLD</th>
+                  <th width="54">HITS</th>
+                  <th width="82">STATE</th>
+                </tr>
+              </thead>
+              <tbody id="pr-catalog-tbody">
+                <tr class="empty-row"><td colspan="7">Loading detection rules...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- CENTER VIEW 3: EDGE CASE LAB -->
+      <div class="pe-center-view pe-edgecases-stage" id="ws-pane-edgecases" aria-label="Edge Case Lab 2-List">
+        <div class="ec-layout">
+          <aside class="card ec-scenario-card" aria-label="6 Kịch bản chính">
+            <div class="card-header">
+              <div class="card-title">
+                6 SCENARIOS
+                <span id="ec-summary-badge" class="badge badge-normal">0 / 15 PASS</span>
+              </div>
+              <div class="card-badges">
+                <button type="button" id="btn-ec-refresh" class="cyber-btn btn-sm pe-icon-btn" title="Reload edge-case scenarios and reset statuses" aria-label="Reload scenarios"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+              </div>
+            </div>
+            <div class="ec-scenario-list" id="ec-scenario-list">
+              <div class="sniffer-empty">Loading scenarios...</div>
+            </div>
+          </aside>
+
+          <section class="card ec-cases-card" aria-label="Danh sách Edge Case">
+            <div class="card-header ec-cases-header">
+              <div class="ec-selected-heading">
+                <div class="card-title">
+                  <span id="ec-selected-scenario-title">SELECT SCENARIO</span>
+                  <span id="ec-selected-layer-badge" class="badge badge-shield">L1 · NETWORK</span>
+                </div>
+                <div class="ec-selected-desc" id="ec-selected-scenario-desc">Chọn kịch bản bên trái để chạy kiểm chứng Edge Case.</div>
+              </div>
+              <div class="ec-header-actions">
+                <button type="button" id="btn-ec-run-scenario" class="cyber-btn btn-sm btn-ec-run-all pe-btn-with-icon" disabled title="Run all edge cases in the selected scenario"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/><path d="m16 12 5 3-5 3v-6Z"/></svg><span>RUN ALL</span></button>
+                <button type="button" id="btn-ec-reset-lab" class="cyber-btn btn-sm btn-danger pe-icon-btn" title="Reset lab and clear edge-case results" aria-label="Reset lab"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
+              </div>
+            </div>
+            <div id="ec-feedback-banner" class="ec-feedback hidden" role="status" aria-live="polite"></div>
+            <div class="ec-case-list" id="ec-case-list">
+              <div class="sniffer-empty">Loading edge cases...</div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- CENTER VIEW 4: DEFENSE ANALYTICS -->
+      <section class="pe-center-view card analytics-card" id="analytics-dashboard-section" aria-label="Thống Kê Phòng Thủ 3 Lớp & Xuất Báo Cáo">
+        <div class="card-header">
+          <div class="card-title">
+            DEFENSE ANALYTICS &amp; BEFORE / AFTER COMPARISON
+            <span id="analytics-block-rate-badge" class="badge badge-shield">BLOCK RATE: 0%</span>
+          </div>
+          <div class="analytics-actions">
+            <button type="button" id="btn-export-json" class="cyber-btn btn-sm btn-export pe-btn-with-icon" title="Export defense analytics as JSON"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 12a1 1 0 0 0-1 1v1a1 1 0 0 1-1 1 1 1 0 0 1 1 1v1a1 1 0 0 0 1 1"/><path d="M14 18a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1 1 1 0 0 1-1-1v-1a1 1 0 0 0-1-1"/></svg><span>JSON</span></button>
+            <button type="button" id="btn-export-csv" class="cyber-btn btn-sm btn-export pe-btn-with-icon" title="Export defense analytics as CSV"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 17h2"/><path d="M14 17h2"/></svg><span>CSV</span></button>
+          </div>
+        </div>
+        <div class="analytics-body">
+          <div class="analytics-kpi-grid">
+            <div class="analytics-kpi-box kpi-l1">
+              <div class="akpi-label">L1 · NETWORK (S2 / S5)</div>
+              <div class="akpi-value" id="akpi-l1-total">0</div>
+              <div class="akpi-sub" id="akpi-l1-sub">Blocked: 0 · Exploited: 0</div>
+            </div>
+            <div class="analytics-kpi-box kpi-l2">
+              <div class="akpi-label">L2 · OS KERNEL (S3 / S1)</div>
+              <div class="akpi-value" id="akpi-l2-total">0</div>
+              <div class="akpi-sub" id="akpi-l2-sub">Blocked: 0 · Exploited: 0</div>
+            </div>
+            <div class="analytics-kpi-box kpi-l3">
+              <div class="akpi-label">L3 · APP L7 (SQLi / DoS)</div>
+              <div class="akpi-value" id="akpi-l3-total">0</div>
+              <div class="akpi-sub" id="akpi-l3-sub">Blocked: 0 · Exploited: 0</div>
+            </div>
+            <div class="analytics-kpi-box kpi-rate">
+              <div class="akpi-label">BLOCK RATE &amp; BLOCKLIST</div>
+              <div class="akpi-value" id="akpi-block-rate">0%</div>
+              <div class="akpi-sub" id="akpi-blocklist-split">IP Banned: 0 (AUTO: 0 · MANUAL: 0)</div>
+            </div>
+            <div class="analytics-kpi-box kpi-latency">
+              <div class="akpi-label">AUTO-MIT LATENCY</div>
+              <div class="akpi-value" id="akpi-auto-latency">-- ms</div>
+              <div class="akpi-sub" id="akpi-auto-latency-sub">Avg: -- ms · Actions: 0</div>
+            </div>
+          </div>
+
+          <div class="analytics-charts-grid">
+            <div class="analytics-chart-panel">
+              <div class="achart-head">
+                <span class="achart-title">BEFORE / AFTER DEFENSE BY LAYER</span>
+                <span class="achart-legend">
+                  <i class="achart-dot red"></i>Exploited
+                  <i class="achart-dot blue"></i>Blocked
+                </span>
+              </div>
+              <svg id="analytics-layer-chart" class="analytics-svg-chart" viewBox="0 0 420 132" role="img" aria-label="Biểu đồ so sánh Trước và Sau phòng thủ"></svg>
+            </div>
+            <div class="analytics-chart-panel">
+              <div class="achart-head">
+                <span class="achart-title">REAL-TIME ATTACK TIMELINE (30s)</span>
+                <span class="achart-legend">
+                  <i class="achart-dot red"></i>Attack/s
+                  <i class="achart-dot blue"></i>Blocked/s
+                </span>
+              </div>
+              <canvas id="analytics-timeline-canvas" class="analytics-timeline-canvas" width="460" height="128"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- COLUMN 3 (RIGHT 300px): TELEMETRY INSPECTOR (Always Open) -->
+    <aside class="card side-panel-card pe-right-panel" id="pe-right-inspector-panel" aria-label="Bảng Thanh Tra Telemetry">
+      <div class="card-header pe-right-header pe-side-header">
+        <div class="card-title pe-side-title">INSPECTOR</div>
+        <div class="card-badges">
+          <button type="button" class="pe-collapse-btn" id="btn-toggle-right-panel" title="Thu gọn / mở rộng cột Inspector" aria-label="Toggle Inspector sidebar">
+            <svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 17 5-5-5-5"/><path d="m6 17 5-5-5-5"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- RIGHT PANE: ALWAYS-VISIBLE TELEMETRY INSPECTOR -->
+      <div class="pe-right-pane pe-inspector-pane pe-side-body" id="pe-right-pane-inspector">
+        <div class="pe-insp-quickbar" aria-label="Chuyển nhanh 6 bộ giám sát">
+          <button type="button" class="pe-insp-qbtn is-active" data-inspect-target="syn-rst-card" title="SYN Backlog (L1 · S2)">SYN<span class="pe-qbtn-dot" id="dot-syn-rst-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="arp-cache-card" title="ARP Cache (L1 · S5)">ARP<span class="pe-qbtn-dot" id="dot-arp-cache-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="mitm-sniffer-card" title="MitM Sniffer (S5)">MITM<span class="pe-qbtn-dot" id="dot-mitm-sniffer-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="fd-gauge-card" title="File Descriptors (L2 · S3)">FD<span class="pe-qbtn-dot" id="dot-fd-gauge-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="pstree-card" title="OS Process Tree (L2 · S1)">PS<span class="pe-qbtn-dot" id="dot-pstree-card"></span></button>
+          <button type="button" class="pe-insp-qbtn" data-inspect-target="l7-alerts-card" title="L7 Security Alerts (L3)">L7<span class="pe-qbtn-dot" id="dot-l7-alerts-card"></span></button>
+        </div>
+
+        <div class="pe-telemetry-stage pe-inspector-host" id="ws-pane-telemetry">
+          <!-- 1. SYN BACKLOG (Default Active Inspector) -->
+          <div class="card w3-card pe-insp-card" id="syn-rst-card">
+            <div class="card-header">
+              <div class="card-title">SYN BACKLOG <span class="demo-tier-badge primary">L1 · S2</span></div>
+              <div class="card-badges"><span id="syn-backlog-badge" class="badge badge-normal">STABLE</span></div>
+            </div>
+            <div class="w3-card-body syn-rst-body">
+              <div class="syn-chart-header">
+                <span>SYN/s: <strong id="syn-pps-current">0</strong> · RECV: <strong id="syn-chart-current">0</strong></span>
+                <span>PEAK: <strong id="syn-chart-peak">0</strong></span>
+              </div>
+              <div class="syn-bar-chart" id="syn-bar-chart" role="img" aria-label="Biểu đồ cột TCP SYN"></div>
+              <div class="syn-defense-hint" title="Ngưỡng >= 20 SYN/5s · Khiên L1 iptables & L2 syncookies">
+                <span id="syn-metric-source-hint"><code>SYN/s</code> (PCAP) · <code>SYN_RECV</code> (Host)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. ARP CACHE TABLE -->
+          <div class="card w3-card pe-insp-card is-hidden" id="arp-cache-card">
+            <div class="card-header">
+              <div class="card-title">ARP CACHE <small>/proc/net/arp</small></div>
+              <div class="card-badges"><span id="arp-status-badge" class="badge badge-normal">VERIFIED</span></div>
+            </div>
+            <div class="w3-card-body">
+              <div id="arp-poison-alert" class="arp-alert-box hidden">
+                <strong>SPOOF:</strong> <span id="arp-poison-detail"><code id="spoofed-mac-value">--</code></span>
+              </div>
+              <table class="arp-table" id="arp-cache-table">
+                <thead>
+                  <tr><th>NODE</th><th>IP</th><th>MAC</th><th>IF</th><th>STATUS</th></tr>
+                </thead>
+                <tbody id="arp-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 3. MITM CREDENTIAL SNIFFER -->
+          <div class="card w3-card pe-insp-card is-hidden" id="mitm-sniffer-card">
+            <div class="card-header">
+              <div class="card-title">MITM SNIFFER <span class="demo-tier-badge backup">S5</span></div>
+              <div class="card-badges">
+                <span id="sniffer-count-badge" class="badge badge-shield">0</span>
+                <span id="sniffer-status-badge" class="badge badge-shield inactive">STANDBY</span>
+              </div>
+            </div>
+            <div class="w3-card-body sniffer-window" id="mitm-sniffer-list" aria-live="polite">
+              <div class="sniffer-empty">Standby · Waiting for ARP MitM</div>
+            </div>
+          </div>
+
+          <!-- 4. FILE DESCRIPTORS -->
+          <div class="card w4-card pe-insp-card is-hidden" id="fd-gauge-card">
+            <div class="card-header">
+              <div class="card-title">FILE DESCRIPTORS <span class="demo-tier-badge primary">L2 · S3</span></div>
+              <div class="card-badges"><span id="fd-status-badge" class="badge badge-normal">NORMAL</span></div>
+            </div>
+            <div class="w4-card-body fd-gauge-body">
+              <div class="fd-gauge-layout">
+                <div class="fd-radial-wrapper">
+                  <svg class="fd-radial-svg" viewBox="0 0 140 90" aria-label="File Descriptors Gauge">
+                    <path class="fd-arc-bg" d="M 15 78 A 55 55 0 0 1 125 78" fill="none" stroke-width="12" stroke-linecap="round"/>
+                    <path id="fd-arc-fill" class="fd-arc-fill" d="M 15 78 A 55 55 0 0 1 125 78" fill="none" stroke-width="12" stroke-linecap="round" stroke-dasharray="173" stroke-dashoffset="165"/>
+                  </svg>
+                  <div class="fd-gauge-center">
+                    <div class="fd-gauge-pct" id="fd-gauge-percent">4%</div>
+                    <div class="fd-gauge-sub"><span id="fd-open-count">42</span> / <span id="fd-max-limit">1024</span></div>
+                  </div>
+                </div>
+                <div class="fd-stats-col">
+                  <div class="fd-stat-row"><span class="fd-stat-label">OPEN FDs</span><strong id="fd-stat-open" class="fd-stat-val">42</strong></div>
+                  <div class="fd-stat-row"><span class="fd-stat-label">ULIMIT -N</span><strong id="fd-stat-max" class="fd-stat-val">1024</strong></div>
+                  <div class="fd-stat-row"><span class="fd-stat-label">PEAK FDs</span><strong id="fd-stat-peak" class="fd-stat-val">42</strong></div>
+                  <div class="fd-stat-row"><span class="fd-stat-label">PROCS</span><strong id="fd-stat-procs" class="fd-stat-val">4</strong></div>
+                </div>
+              </div>
+              <div class="fd-bar-section">
+                <div class="meter-bar fd-linear-bar"><div id="fd-linear-fill" class="meter-fill fill-green" style="width: 4%;"></div></div>
+                <div class="fd-files-box" id="fd-suspicious-files">
+                  <span class="fd-files-label">lsof:</span>
+                  <code id="fd-files-list">Healthy</code>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. OS PROCESS TREE -->
+          <div class="card w4-card pe-insp-card is-hidden" id="pstree-card">
+            <div class="card-header">
+              <div class="card-title">OS PROCESS TREE <span class="demo-tier-badge backup">S1</span></div>
+              <div class="card-badges">
+                <span id="pstree-proc-count-badge" class="badge badge-shield">4</span>
+                <span id="pstree-status-badge" class="badge badge-normal">CLEAN</span>
+              </div>
+            </div>
+            <div class="w4-card-body">
+              <div id="revshell-alert-box" class="revshell-alert-box hidden">
+                <strong id="revshell-alert-title">ANOMALOUS PROC!</strong> <span id="revshell-alert-desc">Process</span> <code id="revshell-cmd-value">--</code>
+              </div>
+              <div class="pstree-container" id="pstree-view" role="tree" aria-label="Cây tiến trình"></div>
+            </div>
+          </div>
+
+          <!-- 6. L7 SECURITY ALERTS -->
+          <div class="card w4-card pe-insp-card is-hidden" id="l7-alerts-card">
+            <div class="card-header">
+              <div class="card-title">L7 ALERTS <span class="demo-tier-badge primary">L3</span></div>
+              <div class="card-badges"><span id="l7-alert-total-badge" class="badge badge-normal">0</span></div>
+            </div>
+            <div class="w4-card-body l7-alerts-body">
+              <div class="l7-counters-bar l7-counters-two">
+                <div class="l7-counter-pill pill-sqli"><span class="l7-cnt-label">SQLi</span><strong id="cnt-sqli">0</strong></div>
+                <div class="l7-counter-pill pill-dos"><span class="l7-cnt-label">CPU DoS</span><strong id="cnt-heavydos">0</strong></div>
+              </div>
+              <div class="l7-alerts-list" id="l7-alerts-list" aria-live="polite">
+                <div class="sniffer-empty">Standby · Waiting for L7 SQLi / DoS</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Coordinated Multi-Layer Incidents (docked at bottom of Right Inspector panel) -->
+      <section class="card correlation-card pe-insp-corr-card is-empty" id="correlation-incidents-card" aria-label="Sự cố tấn công phối hợp đa lớp">
+        <div class="card-header">
+          <div class="card-title">
+            INCIDENTS
+            <span id="corr-count-badge" class="badge badge-normal">0</span>
+          </div>
+          <div class="card-badges">
+            <span id="corr-feedback" class="corr-feedback hidden" role="status" aria-live="polite"></span>
+            <span id="corr-escalated-badge" class="badge badge-shield inactive hidden">0</span>
+            <span id="corr-max-risk-badge" class="badge badge-normal">0/100</span>
+          </div>
+        </div>
+        <div class="corr-body" id="correlation-incidents-list" aria-live="polite">
+          <div class="corr-empty">None</div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- Modal for inspecting full telemetry JSON payload -->
+  <div id="inspector-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>TELEMETRY PAYLOAD INSPECTOR</h3>
+        <button id="btn-close-modal" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <pre id="modal-json-content"><code>{}</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- F1-T1: Modal for Dynamic 3-Machine LAN Endpoint Configuration & Heartbeat Health Table -->
+  <div id="lan-config-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="lan-modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content lan-modal-content">
+      <div class="modal-header">
+        <div>
+          <h3 id="lan-modal-title">3-MACHINE LAN CONFIGURATION &amp; HEALTH CHECK</h3>
+          <div class="lan-modal-sub">Cập nhật động IP/Endpoint LAN thật (lưu cục bộ, không cần restart server)</div>
+        </div>
+        <button id="btn-close-lan-modal" class="btn-icon" type="button">✕</button>
+      </div>
+      <div class="modal-body lan-modal-body">
+        <!-- Bảng sức khỏe kết nối 3 máy & các agent con -->
+        <div class="lan-section">
+          <div class="lan-section-head">
+            <span class="lan-section-title">TRẠNG THÁI KẾT NỐI THỰC TẾ (LAN HEARTBEAT)</span>
+            <span id="lan-last-probe-time" class="lan-meta-time">Chưa kiểm tra</span>
+          </div>
+          <div id="lan-health-table-wrap" class="lan-health-grid">
+            <!-- Render động từ app.js -->
+          </div>
+        </div>
+
+        <!-- Form cấu hình động Endpoint Target / Attacker / Monitor -->
+        <form id="lan-config-form" class="lan-section lan-form">
+          <div class="lan-section-head">
+            <span class="lan-section-title">CẤU HÌNH ENDPOINT ĐỘNG (KHÔNG HARDCODE DOCKER IP)</span>
+            <span id="lan-config-source-badge" class="badge badge-normal">SOURCE: ENV</span>
+          </div>
+
+          <div class="lan-detected-row">
+            <span class="lan-detected-label">IP LAN tự nhận diện của Máy 3 (Monitor):</span>
+            <div id="lan-detected-ip-chips" class="lan-ip-chips"></div>
+          </div>
+
+          <div class="lan-form-grid">
+            <label class="lan-field">
+              <span>Chế độ triển khai</span>
+              <select id="lan-input-mode">
+                <option value="lan-3-machines">3 Máy Vật Lý trên LAN (Demo Hội Đồng)</option>
+                <option value="docker-lab">Docker Lab (Nội bộ phát triển)</option>
+              </select>
+            </label>
+            <label class="lan-field">
+              <span>Máy 3 · Monitor IP (Tự bảo vệ Whitelist)</span>
+              <input id="lan-input-monitor-ip" type="text" placeholder="192.168.1.103" required>
+            </label>
+
+            <label class="lan-field">
+              <span>Máy 1 · Target Server IP</span>
+              <input id="lan-input-target-ip" type="text" placeholder="192.168.1.101" required>
+            </label>
+            <label class="lan-field">
+              <span>Máy 1 · ElectroShop App URL (:18000)</span>
+              <input id="lan-input-target-url" type="text" placeholder="http://192.168.1.101:18000" required>
+            </label>
+
+            <label class="lan-field">
+              <span>Máy 1 · Defense / Packet Agent URL (:18080)</span>
+              <input id="lan-input-target-agent-url" type="text" placeholder="http://192.168.1.101:18080">
+            </label>
+            <label class="lan-field">
+              <span>Client Hợp Lệ IP (mặc định IP Máy 3)</span>
+              <input id="lan-input-client-ip" type="text" placeholder="192.168.1.103" required>
+            </label>
+
+            <label class="lan-field">
+              <span>Máy 2 · Attacker IP</span>
+              <input id="lan-input-attacker-ip" type="text" placeholder="192.168.1.102" required>
+            </label>
+            <label class="lan-field">
+              <span>Máy 2 · Attacker Controller URL (:19090)</span>
+              <input id="lan-input-attacker-url" type="text" placeholder="http://192.168.1.102:19090" required>
+            </label>
+          </div>
+
+          <div class="lan-whitelist-note">
+            <strong>Monitor Whitelist:</strong> <code id="lan-whitelist-display">127.0.0.1</code> — Tự động loại trừ khỏi Auto-Mitigation &amp; IP Blocklist để giữ kết nối SIEM liên tục.
+          </div>
+
+          <div id="lan-config-feedback" class="lan-config-feedback hidden"></div>
+
+          <div class="lan-form-actions">
+            <button type="button" id="btn-lan-modal-probe" class="cyber-btn btn-sm">TEST ALL CONNECTIONS</button>
+            <button type="submit" id="btn-lan-save" class="cyber-btn btn-sm btn-lan-save">SAVE &amp; APPLY LAN CONFIG</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Socket.io Client Library -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    if (typeof io === 'undefined') {
+      document.write('<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"><\/script>');
+    }
+  </script>
+  <script type="module" src="topology3d.js"></script>
+  <script src="app.js"></script>
+  <script src="/vendor/agentation-toolbar.js" defer></script>
+</body>
+</html>

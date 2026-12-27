@@ -1,0 +1,75 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+env/
+
+# Environment configurations
+.env
+.env.local
+.env.*.local
+
+# IDE & Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Build & Bundler outputs
+dist/
+build/
+out/
+.next/
+
+# Testing & Coverage cache
+.pytest_cache/
+.coverage
+coverage/
+.ruff_cache/
+htmlcov/
+
+# Network captures & large dumps
+*.pcap
+*.cap
+*.pcapng
+# Exception: allow committed sample pcaps in shared/pcap
+!shared/pcap/*.pcap
+
+# Database
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-wal
+*.sqlite-shm
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+
+# Logs & temp
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Attacker runtime evidence and local SSH fixtures
+attacker/.data/
+attacker/tests/.runtime/
+integration/.artifacts/
+god-view/backend/.data/
+
+# ElectroShop reproducible frontend assets
+target-app/client/assets/ui.css
+target-app/client/assets/icons.woff2
+target-app/client/assets/icons-LICENSE.txt
+
+# Local developer workspace & personal notes
+local/
+TASKS_NGUYEN.md

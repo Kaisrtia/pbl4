@@ -1,0 +1,211 @@
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  HttpException,
+  HttpStatus,
+  Inject,
+} from '@nestjs/common';
+import { DEFENSE_SERVICE_TOKEN, IDefenseService } from '../defense.constants';
+import { envConfig } from '../../../config/env.config';
+import { extractClientIp } from '../../../common/interceptors/telemetry.interceptor';
+import {
+  DEFAULT_HEAVY_ITERATIONS,
+  parseHeavyIterations,
+} from '../../../common/utils/heavy-params.util';
+
+export type RateLimitScope = 'reports' | 'auth' | 'default';
+
+interface TokenBucketState {
+  tokens: number;
+  lastRefillMs: number;
+}
+
+export interface RateLimitDecision {
+  allowed: boolean;
+  algorithm: 'TOKEN_BUCKET';
+  scope: RateLimitScope;
+  cost: number;
+  capacity: number;
+  tokensRemaining: number;
+  retryAfterMs: number;
+  ruleId: string;
+}
+
+const MAX_TRACKED_BUCKETS = 2000;
+
+@Injectable()
+export class DynamicRateLimitGuard implements CanActivate {
+  private readonly buckets = new Map<string, TokenBucketState>();
+  private readonly windowMs = envConfig.rateLimit.windowMs;
+  private readonly maxRequests = envConfig.rateLimit.maxRequests;
+
+  constructor(
+    @Inject(DEFENSE_SERVICE_TOKEN)
+    private readonly defenseService: IDefenseService,
+  ) {}
+
+  private resolveScopeAndCost(request: any): {
+    scope: RateLimitScope;
+    cost: number;
+    ruleId: string;
+  } {
+    const endpoint = String(request?.originalUrl || request?.url || '');
+    if (endpoint.includes('/reports/')) {
+      const rawIter =
+        request?.query?.iterations ?? request?.body?.iterations ?? DEFAULT_HEAVY_ITERATIONS;
+      const iterations = parseHeavyIterations(rawIter, DEFAULT_HEAVY_ITERATIONS);
+      let cost = 1;
+      if (iterations >= 100_000) {
+        cost = 3;
+      } else if (iterations >= 50_000) {
+        cost = 2;
+      }
+      return { scope: 'reports', cost, ruleId: 'L7-DOS-001' };
+    }
+    if (endpoint.includes('/auth/login')) {
+      return { scope: 'auth', cost: 1, ruleId: 'L7-BRUTE-001' };
+    }
+    return { scope: 'default', cost: 1, ruleId: 'L7-BRUTE-001' };
+  }
+
+  private pruneIdleBuckets(nowMs: number): void {
+    if (this.buckets.size < MAX_TRACKED_BUCKETS) return;
+    const idleCutoffMs = Math.max(this.windowMs * 4, 30_000);
+    for (const [key, state] of this.buckets.entries()) {
+      if (nowMs - state.lastRefillMs >= idleCutoffMs) {
+        this.buckets.delete(key);
+      }
+    }
+    // Chặn phình RAM khi bị flood > MAX_TRACKED_BUCKETS IP xoay vòng trong cửa sổ ngắn (EC-06)
+    while (this.buckets.size >= MAX_TRACKED_BUCKETS) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
+    }
+  }
+
+  /**
+   * Đánh giá bằng thuật toán Token Bucket theo từng (IP, scope) và trọng số chi phí CPU (cost).
+   * - O(1) thời gian & O(1) bộ nhớ cho mỗi bucket (không cần mảng timestamp).
+   * - Nạp token liên tục theo thời gian thực -> triệt tiêu hiện tượng 2x boundary burst của Fixed Window.
+   * - Tách scope giữa `/reports/*` và `/auth/login` để tránh DoS làm nghẽn người dùng bình thường.
+   */
+  consume(
+    clientIp: string,
+    scope: RateLimitScope,
+    cost = 1,
+    nowMs = Date.now(),
+    ruleId = 'L7-BRUTE-001',
+  ): RateLimitDecision {
+    this.pruneIdleBuckets(nowMs);
+
+    const capacity = Math.max(1, this.maxRequests);
+    const refillRatePerMs = capacity / Math.max(1, this.windowMs);
+    const safeCost = Math.min(Math.max(1, cost), capacity);
+    const key = `${clientIp}:${scope}`;
+
+    let bucket = this.buckets.get(key);
+    if (!bucket) {
+      bucket = { tokens: capacity, lastRefillMs: nowMs };
+      this.buckets.set(key, bucket);
+    } else {
+      const elapsedMs = Math.max(0, nowMs - bucket.lastRefillMs);
+      if (elapsedMs > 0) {
+        bucket.tokens = Math.min(
+          capacity,
+          bucket.tokens + elapsedMs * refillRatePerMs,
+        );
+        bucket.lastRefillMs = nowMs;
+      }
+    }
+
+    if (bucket.tokens < safeCost) {
+      const deficit = safeCost - bucket.tokens;
+      const retryAfterMs = Math.ceil(deficit / refillRatePerMs);
+      return {
+        allowed: false,
+        algorithm: 'TOKEN_BUCKET',
+        scope,
+        cost: safeCost,
+        capacity,
+        tokensRemaining: Math.floor(bucket.tokens),
+        retryAfterMs,
+        ruleId,
+      };
+    }
+
+    bucket.tokens = Math.max(0, bucket.tokens - safeCost);
+    return {
+      allowed: true,
+      algorithm: 'TOKEN_BUCKET',
+      scope,
+      cost: safeCost,
+      capacity,
+      tokensRemaining: Math.floor(bucket.tokens),
+      retryAfterMs: 0,
+      ruleId,
+    };
+  }
+
+  canActivate(context: ExecutionContext): boolean {
+    // 1. Kiểm tra trạng thái Khiên L3 (Rate Limiting)
+    if (!this.defenseService.isRateLimitEnabled()) {
+      // Khiên TẮT: Cho phép mọi request chạy tự do (mô phỏng DoS / Brute-force)
+      return true;
+    }
+
+    // 2. Khiên BẬT: Áp dụng Token Bucket theo (IP, scope) + trọng số CPU
+    const httpCtx = context.switchToHttp();
+    const request = httpCtx.getRequest();
+    const response = httpCtx.getResponse();
+
+    const clientIp = extractClientIp(request);
+    const { scope, cost, ruleId } = this.resolveScopeAndCost(request);
+    const decision = this.consume(clientIp, scope, cost, Date.now(), ruleId);
+
+    if (typeof response?.setHeader === 'function' && !response.headersSent) {
+      response.setHeader('X-RateLimit-Limit', String(decision.capacity));
+      response.setHeader(
+        'X-RateLimit-Remaining',
+        String(decision.tokensRemaining),
+      );
+      if (!decision.allowed) {
+        response.setHeader(
+          'Retry-After',
+          String(Math.max(1, Math.ceil(decision.retryAfterMs / 1000))),
+        );
+        response.setHeader('X-L7-Rule-Id', decision.ruleId);
+        response.setHeader('X-L7-Blocked-By', 'L3_RATE_LIMIT_ACTIVE');
+      }
+    }
+
+    if (!decision.allowed) {
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          error: 'Too Many Requests',
+          message:
+            'L3 Shield Rate Limiter: Yêu cầu bị chặn do vượt ngưỡng Token Bucket!',
+          shield: 'L3_RATE_LIMIT_ACTIVE',
+          algorithm: decision.algorithm,
+          bucket_scope: decision.scope,
+          cost: decision.cost,
+          rule_id: decision.ruleId,
+          retry_after_ms: decision.retryAfterMs,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    return true;
+  }
+
+  resetRecords(): void {
+    this.buckets.clear();
+  }
+
+  getRecordCount(): number {
+    return this.buckets.size;
+  }
+}
