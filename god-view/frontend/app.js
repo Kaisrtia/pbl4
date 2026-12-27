@@ -6,6 +6,42 @@
  */
 
 // ==============================================================================
+// LUCIDE OUTLINE SVG ICON HELPER (Consistent 1.5px stroke blueprint aesthetic)
+// ==============================================================================
+const UI_ICON_PATHS = {
+  'shield-check': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  'shield-alert': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  'shield-off': '<path d="m2 2 20 20"/><path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/><path d="M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/>',
+  'flame': '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  'zap': '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  'zap-off': '<path d="M10.513 4.856 13.12 2.17a.5.5 0 0 1 .86.46l-1.377 4.317"/><path d="M15.656 10H20a1 1 0 0 1 .78 1.63l-1.72 1.773"/><path d="M16.273 16.273 10.88 21.83a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14H4a1 1 0 0 1-.78-1.63l4.507-4.643"/><path d="m2 2 20 20"/>',
+  'ban': '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  'hand': '<path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+  'bot': '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  'play': '<polygon points="6 3 20 12 6 21 6 3"/>',
+  'pause': '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+  'list-video': '<path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/><path d="m16 12 5 3-5 3v-6Z"/>',
+  'circle-dot': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/>',
+  'circle-dashed': '<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>',
+  'check-circle-2': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  'x-circle': '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+  'loader-2': '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  'check': '<path d="M20 6 9 17l-5-5"/>',
+  'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  'alert-triangle': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  'radio': '<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>',
+  'key-round': '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
+};
+
+function uiIcon(name, size = 12, extraCls = '') {
+  const body = UI_ICON_PATHS[name] || UI_ICON_PATHS['circle-dot'];
+  const cls = extraCls ? `pe-svg-icon ${extraCls}` : 'pe-svg-icon';
+  return `<svg class="${cls}" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+// ==============================================================================
 // PHẠM VI DEMO CHỐT CHO HỘI ĐỒNG (3 CHÍNH + 3 BACKUP — ẨN HOÀN TOÀN DƯ THỪA TRÊN FE)
 // ==============================================================================
 const PRIMARY_RULE_IDS = new Set(['L1-SYN-001', 'L2-FD-001', 'L7-SQLI-001']);
@@ -920,7 +956,7 @@ function triggerWarningBanner(log, increment = 1) {
     state.warningLastTag = '';
     state.warningLastLog = null;
     state.warningTimer = null;
-  }, 6000);
+  }, 2000);
 }
 
 // ==========================================
@@ -1140,7 +1176,7 @@ function updateNetworkStateUI(netState, metrics) {
   if (state.networkState.mitm_active && !state.defenseL1Active) {
     mitmBadge.classList.remove('hidden');
     hackerNode.classList.add('mitm-active');
-    hackerStatus.textContent = '⚠️ MITM INTERCEPTING';
+    hackerStatus.textContent = 'MITM INTERCEPTING';
   } else {
     purgeMitmParticles();
     mitmBadge.classList.add('hidden');
@@ -1169,8 +1205,8 @@ function renderArpCacheTable(arpTable, mitmActive) {
   const hasSpoof = Boolean(mitmActive || spoofedEntries.length > 0);
   if (hasSpoof) {
     card.classList.add('card-alert-red');
-    badge.className = 'badge badge-attack';
-    badge.textContent = '⚠️ MAC SPOOFED';
+    badge.className = 'badge badge-attack pe-pill-icon';
+    badge.innerHTML = `${uiIcon('alert-triangle', 10)}<span>MAC SPOOFED</span>`;
     alertBox.classList.remove('hidden');
     if (detailEl) {
       const first = spoofedEntries[0];
@@ -1198,11 +1234,11 @@ function renderArpCacheTable(arpTable, mitmActive) {
       ? `<span class="mac-expected">Real: ${escapeHtml(entry.expected_mac)}</span>`
       : '';
     const statusBadge = entry.spoofed
-      ? '<span class="badge badge-attack">⚠️ POISONED</span>'
-      : '<span class="badge badge-normal">DYNAMIC · OK</span>';
+      ? `<span class="badge badge-attack pe-pill-icon" title="MAC poisoned">${uiIcon('alert-triangle', 10)}<span>SPOOF</span></span>`
+      : '<span class="badge badge-normal" title="Dynamic ARP verified">OK</span>';
 
     tr.innerHTML = `
-      <td><strong>${escapeHtml(entry.role)}</strong></td>
+      <td><strong>${escapeHtml(entry.role)}</strong><div class="arp-sub-ip">${escapeHtml(entry.ip)}</div></td>
       <td><code>${escapeHtml(entry.ip)}</code></td>
       <td class="mac-cell"><code>${escapeHtml(entry.mac)}</code>${expectedInfo}</td>
       <td>${escapeHtml(entry.iface || 'eth0')}</td>
@@ -1222,15 +1258,17 @@ function renderMitmSnifferWindow(packets, mitmActive) {
   countBadge.textContent = `${list.length} captured`;
 
   if (mitmActive) {
-    statusBadge.className = 'badge badge-attack';
-    statusBadge.textContent = '🔴 INTERCEPTING HTTP';
+    statusBadge.className = 'badge badge-attack pe-pill-icon';
+    statusBadge.innerHTML = `${uiIcon('radio', 10)}<span>INTERCEPTING HTTP</span>`;
   } else {
     statusBadge.className = 'badge badge-shield inactive';
     statusBadge.textContent = 'STANDBY';
   }
 
   if (list.length === 0) {
-    listEl.innerHTML = '<div class="sniffer-empty">Standby · Waiting for ARP MitM</div>';
+    listEl.innerHTML = mitmActive
+      ? '<div class="sniffer-empty">ARP MitM active · Listening for plaintext HTTP traffic…</div>'
+      : '<div class="sniffer-empty">Standby · Waiting for ARP MitM</div>';
     return;
   }
 
@@ -1245,10 +1283,10 @@ function renderMitmSnifferWindow(packets, mitmActive) {
         <span>${escapeHtml(pkt.method)} ${escapeHtml(pkt.endpoint)}</span>
       </div>
       <div class="sniffer-creds">
-        🔑 USER: <code>${escapeHtml(pkt.username || 'N/A')}</code> | PASS: <code>${escapeHtml(pkt.password || 'N/A')}</code>
+        ${uiIcon('key-round', 11)} USER: <code>${escapeHtml(pkt.username || 'N/A')}</code> | PASS: <code>${escapeHtml(pkt.password || 'N/A')}</code>
       </div>
       <div class="sniffer-token" title="${escapeHtml(pkt.token_preview || pkt.raw_preview)}">
-        🪙 TOKEN: ${escapeHtml(pkt.token_preview || pkt.raw_preview)}
+        TOKEN: ${escapeHtml(pkt.token_preview || pkt.raw_preview)}
       </div>
     `;
     listEl.appendChild(item);
@@ -1301,12 +1339,12 @@ function renderSynBarChart(history, currentVal) {
   }
 
   if (latest >= criticalThreshold) {
-    badgeEl.className = 'badge badge-attack';
-    badgeEl.textContent = usePpsMode ? `🔥 SYN FLOOD: ${latest}/s` : '🔥 BACKLOG: FLOODED';
+    badgeEl.className = 'badge badge-attack pe-pill-icon';
+    badgeEl.innerHTML = `${uiIcon('flame', 10)}<span>${usePpsMode ? `SYN FLOOD: ${latest}/s` : 'BACKLOG: FLOODED'}</span>`;
     cardEl.classList.add('card-alert-red');
   } else if (latest >= warnThreshold) {
-    badgeEl.className = 'badge badge-mitm';
-    badgeEl.textContent = usePpsMode ? `⚠️ SYN RATE: ${latest}/s` : '⚠️ BACKLOG: ELEVATED';
+    badgeEl.className = 'badge badge-mitm pe-pill-icon';
+    badgeEl.innerHTML = `${uiIcon('alert-triangle', 10)}<span>${usePpsMode ? `SYN RATE: ${latest}/s` : 'BACKLOG: ELEVATED'}</span>`;
     cardEl.classList.remove('card-alert-red');
   } else {
     badgeEl.className = 'badge badge-normal';
@@ -1419,10 +1457,14 @@ function renderProcessTree(pstree, revShell) {
       }
 
       const rowClass = isMal ? 'pstree-node-row pstree-node-malicious' : 'pstree-node-row';
-      const icon = isMal ? '🚨' : proc.pid === 1 ? '⚙️' : '🔹';
+      const icon = isMal
+        ? uiIcon('shield-alert', 11)
+        : proc.pid === 1
+          ? uiIcon('circle-dot', 10)
+          : uiIcon('circle-dashed', 9);
       html += `<li class="pstree-item">`;
       html += `<div class="${rowClass}">`;
-      html += `<span>${icon}</span>`;
+      html += `<span class="pstree-ico">${icon}</span>`;
       html += `<span class="pstree-pid">[PID ${escapeHtml(proc.pid)}]</span>`;
       html += `<span class="pstree-user">(${escapeHtml(proc.user || 'node')})</span>`;
       html += `<code class="pstree-cmd">${escapeHtml(procCmd)}</code>`;
@@ -1449,17 +1491,17 @@ function renderProcessTree(pstree, revShell) {
     const isRevShell = Boolean(revShell && revShell.active && !isSshChain);
 
     card.classList.add('card-alert-red');
-    statusBadge.className = 'badge badge-attack';
+    statusBadge.className = 'badge badge-attack pe-pill-icon';
     if (isSshChain) {
-      statusBadge.textContent = '🚨 S1 SSH CHAIN ACTIVE';
+      statusBadge.innerHTML = `${uiIcon('shield-alert', 10)}<span>S1 SSH CHAIN ACTIVE</span>`;
       if (titleEl) titleEl.textContent = 'S1 SSH CHAIN DETECTED!';
       if (cmdEl) cmdEl.textContent = revShell.shell_cmd || 'ssh_chain -> remote command execution';
     } else if (isRevShell) {
-      statusBadge.textContent = '🚨 SHELL SPAWNED (/bin/sh)';
+      statusBadge.innerHTML = `${uiIcon('shield-alert', 10)}<span>SHELL SPAWNED (/bin/sh)</span>`;
       if (titleEl) titleEl.textContent = 'REVERSE SHELL / COMMAND INJECTION!';
       if (cmdEl) cmdEl.textContent = revShell.shell_cmd || detectedMalProcs[0] || '/bin/sh';
     } else {
-      statusBadge.textContent = '🚨 ANOMALOUS PROCESS';
+      statusBadge.innerHTML = `${uiIcon('shield-alert', 10)}<span>ANOMALOUS PROCESS</span>`;
       if (titleEl) titleEl.textContent = 'ANOMALOUS PROCESS DETECTED!';
       if (cmdEl) cmdEl.textContent = detectedMalProcs.slice(0, 2).join(' -> ') || 'suspicious child process';
     }
@@ -1518,16 +1560,16 @@ function renderFdGauge(fdMetrics) {
     if (arcEl) arcEl.setAttribute('class', 'fd-arc-fill fd-critical');
     if (linearFill) linearFill.className = 'meter-fill fill-red';
     if (statusBadge) {
-      statusBadge.className = 'badge badge-attack';
-      statusBadge.textContent = '🔥 EMFILE: FD EXHAUSTED';
+      statusBadge.className = 'badge badge-attack pe-pill-icon';
+      statusBadge.innerHTML = `${uiIcon('flame', 10)}<span>EMFILE: FD EXHAUSTED</span>`;
     }
     if (card) card.classList.add('card-alert-red');
   } else if (pct >= 55 || fdMetrics.status === 'WARNING') {
     if (arcEl) arcEl.setAttribute('class', 'fd-arc-fill fd-warn');
     if (linearFill) linearFill.className = 'meter-fill fill-yellow';
     if (statusBadge) {
-      statusBadge.className = 'badge badge-mitm';
-      statusBadge.textContent = '⚠️ FD: ELEVATED';
+      statusBadge.className = 'badge badge-mitm pe-pill-icon';
+      statusBadge.innerHTML = `${uiIcon('alert-triangle', 10)}<span>FD: ELEVATED</span>`;
     }
     if (card) card.classList.remove('card-alert-red');
   } else {
@@ -1587,8 +1629,8 @@ function renderL7AlertsTable(alerts, counters) {
     div.className = item.blocked ? 'l7-alert-item alert-blocked' : 'l7-alert-item';
     const timeStr = item.timestamp ? new Date(item.timestamp).toTimeString().split(' ')[0] : '--:--:--';
     const stateLabel = item.blocked
-      ? `<span class="badge badge-shield">🛡️ BLOCKED (${escapeHtml(item.status_code)})</span>`
-      : `<span class="badge badge-attack">💥 EXPLOITED (${escapeHtml(item.status_code)})</span>`;
+      ? `<span class="badge badge-shield pe-pill-icon">${uiIcon('shield-check', 10)}<span>BLOCKED (${escapeHtml(item.status_code)})</span></span>`
+      : `<span class="badge badge-attack pe-pill-icon">${uiIcon('flame', 10)}<span>EXPLOITED (${escapeHtml(item.status_code)})</span></span>`;
 
     div.innerHTML = `
       <div class="l7-alert-top">
@@ -2884,7 +2926,8 @@ function initEventListeners() {
   const autoScrollBtn = document.getElementById('btn-toggle-autoscroll');
   autoScrollBtn.addEventListener('click', () => {
     state.autoScroll = !state.autoScroll;
-    autoScrollBtn.textContent = `AUTO-SCROLL [${state.autoScroll ? 'ON' : 'OFF'}]`;
+    autoScrollBtn.innerHTML = `${uiIcon(state.autoScroll ? 'play' : 'pause', 11)}<span>${state.autoScroll ? 'AUTO' : 'PAUSED'}</span>`;
+    autoScrollBtn.title = state.autoScroll ? 'Auto-scroll ON (click to pause)' : 'Auto-scroll PAUSED (click to resume)';
     autoScrollBtn.classList.toggle('active', state.autoScroll);
   });
 
@@ -3418,8 +3461,9 @@ function renderAttackEvents() {
   const visibleEvents = (state.attackEvents || []).filter(isVisibleAttackEvent);
   if (countBadge) {
     const n = visibleEvents.length;
-    countBadge.textContent = `${n} EVENT${n === 1 ? '' : 'S'} · CLICK TO EXPAND`;
-    countBadge.className = n > 0 ? 'badge badge-attack' : 'badge badge-shield inactive';
+    countBadge.innerHTML = `${n} EVENT${n === 1 ? '' : 'S'} ${uiIcon('chevron-down', 10)}`;
+    countBadge.title = 'Expand / collapse Attacker Run Events drawer';
+    countBadge.className = n > 0 ? 'badge badge-attack pe-pill-icon' : 'badge badge-shield inactive pe-pill-icon';
   }
   if (!container) return;
   container.replaceChildren();
@@ -3531,29 +3575,36 @@ function updateKillChainUI(kcState) {
     if (derivedState === 'COMPROMISED') {
       compromisedCount += 1;
       stageEl.classList.add('kc-compromised');
-      pillEl.textContent = '💥 EXPLOITED';
+      pillEl.innerHTML = uiIcon('shield-alert', 11);
+      pillEl.title = 'Layer exploited — active attack detected';
     } else if (derivedState === 'BLOCKED') {
       blockedCount += 1;
       stageEl.classList.add('kc-blocked');
-      pillEl.textContent = `🛡️ BLOCKED (${blockedBy})`;
+      pillEl.innerHTML = `${uiIcon('shield-check', 11)}<span>${escapeHtml(blockedBy || 'OK')}</span>`;
+      pillEl.title = `Blocked by ${blockedBy || 'shield'}`;
     } else {
-      pillEl.textContent = 'IDLE';
+      pillEl.innerHTML = uiIcon('circle-dot', 11);
+      pillEl.title = 'Layer idle — no active exploit';
     }
   }
 
   if (badge) {
     if (compromisedCount > 0 && blockedCount === 0) {
-      badge.className = 'badge badge-attack';
-      badge.textContent = `🔥 ${compromisedCount}/3 LAYERS EXPLOITED`;
+      badge.className = 'badge badge-attack pe-pill-icon';
+      badge.innerHTML = `${uiIcon('flame', 11)}<span>${compromisedCount}/3 EXPLOITED</span>`;
+      badge.title = `${compromisedCount} of 3 defense layers currently exploited`;
     } else if (blockedCount > 0 && compromisedCount === 0) {
-      badge.className = 'badge badge-shield';
-      badge.textContent = `🛡️ ${blockedCount}/3 LAYERS DEFENDED`;
+      badge.className = 'badge badge-shield pe-pill-icon';
+      badge.innerHTML = `${uiIcon('shield-check', 11)}<span>${blockedCount}/3 DEFENDED</span>`;
+      badge.title = `${blockedCount} of 3 defense layers actively defending`;
     } else if (compromisedCount > 0 || blockedCount > 0) {
-      badge.className = 'badge badge-mitm';
-      badge.textContent = `⚡ ${blockedCount} BLOCKED / ${compromisedCount} EXPLOITED`;
+      badge.className = 'badge badge-mitm pe-pill-icon';
+      badge.innerHTML = `${uiIcon('zap', 11)}<span>${blockedCount} BLK / ${compromisedCount} EXP</span>`;
+      badge.title = `${blockedCount} blocked, ${compromisedCount} exploited`;
     } else {
-      badge.className = 'badge badge-normal';
-      badge.textContent = '3-LAYER STANDBY';
+      badge.className = 'badge badge-normal pe-pill-icon';
+      badge.innerHTML = `${uiIcon('circle-dot', 11)}<span>STANDBY</span>`;
+      badge.title = '3-layer defense standby';
     }
   }
 }
@@ -3599,11 +3650,15 @@ async function triggerOneTouchLabReset() {
   const ecResetBtn = document.getElementById('btn-ec-reset-lab');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ RESETTING LAB...';
+    btn.innerHTML = `<span class="btn-glow"></span>${uiIcon('loader-2', 14, 'pe-spin')}`;
+    btn.title = 'Resetting lab state...';
+    btn.setAttribute('aria-label', 'Resetting lab');
   }
   if (ecResetBtn) {
     ecResetBtn.disabled = true;
-    ecResetBtn.textContent = 'ĐANG RESET...';
+    ecResetBtn.innerHTML = uiIcon('loader-2', 13, 'pe-spin');
+    ecResetBtn.title = 'Resetting lab state...';
+    ecResetBtn.setAttribute('aria-label', 'Resetting lab');
   }
   try {
     const res = await fetch('/api/lab/reset', {
@@ -3623,11 +3678,15 @@ async function triggerOneTouchLabReset() {
       state.edgeCases.runningCaseIds.size > 0 || Boolean(state.edgeCases.runningScenario);
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = '<span class="btn-glow"></span>RESET LAB';
+      btn.innerHTML = `<span class="btn-glow"></span>${uiIcon('rotate-ccw', 14)}`;
+      btn.title = 'Reset lab state, counters, and active shields';
+      btn.setAttribute('aria-label', 'Reset lab');
     }
     if (ecResetBtn) {
       ecResetBtn.disabled = anyCaseRunning;
-      ecResetBtn.textContent = 'RESET LAB';
+      ecResetBtn.innerHTML = uiIcon('rotate-ccw', 13);
+      ecResetBtn.title = 'Reset lab and clear edge-case results';
+      ecResetBtn.setAttribute('aria-label', 'Reset lab');
     }
   }
 }
@@ -3645,7 +3704,7 @@ function showResetToastBanner(summary, message) {
   const m2Status = summary && summary.attacker_reset ? ' · Máy 2 Attacker ✓' : '';
 
   if (titleEl) {
-    titleEl.textContent = `⚡ 3-MACHINE 1-TOUCH LAB RESET COMPLETED · ${slaLabel}`;
+    titleEl.textContent = `3-MACHINE 1-TOUCH LAB RESET COMPLETED · ${slaLabel}`;
   }
   if (detailsEl) {
     detailsEl.textContent =
@@ -4255,7 +4314,7 @@ function renderLivePacketInspector() {
         try {
           await navigator.clipboard.writeText(wsFilter);
           const prev = wsBtn.textContent;
-          wsBtn.textContent = '✓ COPIED FILTER';
+          wsBtn.innerHTML = `${uiIcon('check', 11)}<span>COPIED</span>`;
           setTimeout(() => {
             wsBtn.textContent = prev;
           }, 1400);
@@ -4328,7 +4387,7 @@ function renderRuleAlertsFeed() {
           <div class="pr-alert-meta">
             <span>${escapeHtml(hit.src_ip)} → ${escapeHtml(hit.dst_ip)}</span>
             <div style="display:flex;align-items:center;gap:6px;">
-              <button type="button" class="pr-quick-block-btn" data-block-ip="${escapeHtml(hit.src_ip)}" data-block-rule="${escapeHtml(hit.rule_id)}">BLOCK ${escapeHtml(hit.src_ip)}</button>
+              <button type="button" class="pr-quick-block-btn pe-icon-btn" data-block-ip="${escapeHtml(hit.src_ip)}" data-block-rule="${escapeHtml(hit.rule_id)}" title="Block source IP ${escapeHtml(hit.src_ip)}" aria-label="Block ${escapeHtml(hit.src_ip)}">${uiIcon('ban', 11)}</button>
               <span>${escapeHtml(timeStr)}</span>
             </div>
           </div>
@@ -4448,11 +4507,15 @@ function updateAutoMitigationUI(autoState) {
   const manualIpInput = document.getElementById('input-manual-block-ip');
 
   if (badge) {
-    badge.textContent = armed ? 'AUTO ARMED' : 'MANUAL ONLY';
-    badge.className = armed ? 'badge badge-shield' : 'badge badge-normal';
+    badge.innerHTML = `${uiIcon(armed ? 'bot' : 'hand', 10)}<span>${armed ? 'AUTO' : 'MANUAL'}</span>`;
+    badge.title = armed ? 'Auto-mitigation armed' : 'Manual mitigation only — auto-defense disabled';
+    badge.className = armed ? 'badge badge-shield pe-pill-icon' : 'badge badge-normal pe-pill-icon';
   }
   if (btn) btn.classList.toggle('is-armed', armed);
-  if (btnText) btnText.textContent = armed ? 'AUTO-MITIGATION: ON (ACTIVE)' : 'AUTO-MITIGATION: OFF';
+  if (btnText) {
+    btnText.innerHTML = `${uiIcon(armed ? 'zap' : 'zap-off', 12)}<span>AUTO-MIT: ${armed ? 'ON' : 'OFF'}</span>`;
+    btnText.className = 'pe-btn-with-icon';
+  }
   if (chkBlock) chkBlock.checked = Boolean(state.autoMitigation.auto_block_ip);
   if (chkShield) chkShield.checked = Boolean(state.autoMitigation.auto_enable_shield);
   if (manualIpInput && !manualIpInput.value && state.nodes.attacker && !state.nodes.attacker.includes('--')) {
@@ -4473,7 +4536,7 @@ function renderActiveIpBlocklist() {
   if (countEl) countEl.textContent = String(entries.length);
 
   if (entries.length === 0) {
-    listEl.innerHTML = '<div class="blocklist-empty">No blocked IPs</div>';
+    listEl.innerHTML = `<div class="blocklist-empty pe-pill-icon" title="No IPs are currently blocked">${uiIcon('shield-check', 12)}<span>Empty</span></div>`;
     return;
   }
 
@@ -4638,15 +4701,29 @@ function renderAnalyticsDashboard() {
     if (el) el.textContent = text;
   };
 
+  const setHtml = (id, html, titleText = '') => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.innerHTML = html;
+      if (titleText) el.title = titleText;
+    }
+  };
+  const fmtLayerSub = (layer) =>
+    `<span class="pe-kpi-icon-row"><span class="pe-kpi-pair" title="Blocked: ${layer.blocked}">${uiIcon('shield-check', 11)} ${layer.blocked}</span><span class="pe-kpi-pair is-exp" title="Exploited: ${layer.exploited}">${uiIcon('shield-alert', 11)} ${layer.exploited}</span></span>`;
+
   setText('akpi-l1-total', String(analytics.l1.total));
-  setText('akpi-l1-sub', `Blocked: ${analytics.l1.blocked} · Exploited: ${analytics.l1.exploited}`);
+  setHtml('akpi-l1-sub', fmtLayerSub(analytics.l1), `Blocked: ${analytics.l1.blocked} · Exploited: ${analytics.l1.exploited}`);
   setText('akpi-l2-total', String(analytics.l2.total));
-  setText('akpi-l2-sub', `Blocked: ${analytics.l2.blocked} · Exploited: ${analytics.l2.exploited}`);
+  setHtml('akpi-l2-sub', fmtLayerSub(analytics.l2), `Blocked: ${analytics.l2.blocked} · Exploited: ${analytics.l2.exploited}`);
   setText('akpi-l3-total', String(analytics.l3.total));
-  setText('akpi-l3-sub', `Blocked: ${analytics.l3.blocked} · Exploited: ${analytics.l3.exploited}`);
+  setHtml('akpi-l3-sub', fmtLayerSub(analytics.l3), `Blocked: ${analytics.l3.blocked} · Exploited: ${analytics.l3.exploited}`);
 
   setText('akpi-block-rate', `${analytics.blockRatePct}%`);
-  setText('akpi-blocklist-split', `IP Banned: ${autoEntries.length} (AUTO: ${autoCount} · MANUAL: ${manualCount})`);
+  setHtml(
+    'akpi-blocklist-split',
+    `<span class="pe-kpi-icon-row"><span class="pe-kpi-pair" title="Banned IPs: ${autoEntries.length}">${uiIcon('ban', 11)} ${autoEntries.length}</span><span class="pe-kpi-pair" title="Auto-blocked: ${autoCount}">${uiIcon('zap', 11)} ${autoCount}</span><span class="pe-kpi-pair" title="Manually blocked: ${manualCount}">${uiIcon('hand', 11)} ${manualCount}</span></span>`,
+    `IP Banned: ${autoEntries.length} (AUTO: ${autoCount} · MANUAL: ${manualCount})`,
+  );
 
   const rateBadge = document.getElementById('analytics-block-rate-badge');
   if (rateBadge) {
@@ -5454,9 +5531,12 @@ function renderEdgeCaseItemsList() {
   }
   if (runAllBtn) {
     runAllBtn.disabled = anyCaseRunning;
-    runAllBtn.textContent = isRunningScenario
-      ? 'ĐANG CHẠY TẤT CẢ CASE...'
-      : 'CHẠY TẤT CẢ CASE KỊCH BẢN NÀY';
+    runAllBtn.innerHTML = isRunningScenario
+      ? `${uiIcon('loader-2', 12, 'pe-spin')}<span>RUNNING...</span>`
+      : `${uiIcon('list-video', 12)}<span>RUN ALL</span>`;
+    runAllBtn.title = isRunningScenario
+      ? 'Running all edge cases in the selected scenario'
+      : 'Run all edge cases in the selected scenario';
   }
 
   const cases = Array.isArray(selected.cases) ? selected.cases : [];
@@ -5495,7 +5575,7 @@ function renderEdgeCaseItemsList() {
         .map(
           (st) => `
           <div class="ec-step-row">
-            <span class="ec-step-icon ${st.ok ? 'ok' : 'fail'}">${st.ok ? '✓' : '✕'}</span>
+            <span class="ec-step-icon ${st.ok ? 'ok' : 'fail'}">${uiIcon(st.ok ? 'check' : 'x', 11)}</span>
             <div>
               <span class="ec-step-name">${escapeHtml(st.step)}</span>
               <span class="ec-step-detail">${escapeHtml(st.detail)}</span>
@@ -5535,9 +5615,19 @@ function renderEdgeCaseItemsList() {
           <span class="ec-case-title">${escapeHtml(item.title)}</span>
         </div>
         <div class="ec-case-actions">
-          <span class="ec-status-pill ${pillCls}">${escapeHtml(status)}</span>
-          <button type="button" class="cyber-btn btn-sm btn-ec-run-case" ${anyCaseRunning ? 'disabled' : ''}>
-            ${isRunning ? 'ĐANG CHẠY...' : 'CHẠY TEST CASE'}
+          <span class="ec-status-pill pe-pill-icon ${pillCls}" title="Status: ${escapeHtml(status)}">${uiIcon(
+            status === 'PASS'
+              ? 'check-circle-2'
+              : status === 'FAIL'
+                ? 'x-circle'
+                : status === 'RUNNING'
+                  ? 'loader-2'
+                  : 'circle-dashed',
+            11,
+            status === 'RUNNING' ? 'pe-spin' : '',
+          )}<span>${escapeHtml(status)}</span></span>
+          <button type="button" class="cyber-btn btn-sm btn-ec-run-case pe-icon-btn" title="${isRunning ? 'Test case is running' : 'Run this edge-case test'}" aria-label="Run ${escapeHtml(item.case_id)}" ${anyCaseRunning ? 'disabled' : ''}>
+            ${uiIcon(isRunning ? 'loader-2' : 'play', 12, isRunning ? 'pe-spin' : '')}
           </button>
         </div>
       </div>

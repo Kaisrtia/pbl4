@@ -18,14 +18,15 @@ from lan_scope import arguments, from_args
 SNAPLEN = 48
 
 
-def capture_filter(scope):
+def capture_filter(scope, http_port=18000):
     return (f"(arp and arp src host {scope.peer} and arp dst host {scope.target}) or "
             f"(ip and src host {scope.peer} and dst host {scope.target} and "
-            "(tcp dst port 22 or tcp dst port 18000) and (ip[0] & 15 = 5) and "
+            f"(tcp dst port 22 or tcp dst port {int(http_port)}) and (ip[0] & 15 = 5) and "
             "(ip[6:2] & 0x3fff = 0) and (tcp[13] & 7 != 0 or ip[2:2] > 20 + ((tcp[12] & 240) >> 2)))")
 
 
-def event(scope, iface, header, frame):
+def event(scope, iface, header, frame, http_port=18000):
+    http_port = int(http_port)
     if len(frame) < 42:
         return None
     fields = {}
@@ -41,7 +42,7 @@ def event(scope, iface, header, frame):
     elif (len(frame) >= SNAPLEN and frame[12:15] == b'\x08\x00\x45' and frame[23] == 6
           and socket.inet_ntoa(frame[26:30]) == scope.peer and socket.inet_ntoa(frame[30:34]) == scope.target):
         src, dst = struct.unpack_from("!HH", frame, 34)
-        if dst not in (22, 18000):
+        if dst not in (22, http_port):
             return None
         flags = [name for bit, name in ((2, "SYN"), (4, "RST"), (1, "FIN"), (16, "ACK")) if frame[47] & bit]
         fields.update(src_port=src, dst_port=dst, tcp_flags=flags)
@@ -54,7 +55,7 @@ def event(scope, iface, header, frame):
             tcp_size = (frame[46] >> 4) * 4
             if tcp_size < 20 or int.from_bytes(frame[16:18], "big") <= 20 + tcp_size:
                 return None
-            protocol, layer = ("HTTP", 7) if dst == 18000 else ("SSH", 4)
+            protocol, layer = ("HTTP", 7) if dst == http_port else ("SSH", 4)
             fields["metadata"] = {"classification": "destination_port_only"}
             display += " && tcp.len > 0"
     else:
@@ -82,21 +83,24 @@ def publish(scope, packets):
         connection.close()
 
 
-def run(scope, stop):
+def run(scope, stop, http_port=18000, skip_monitor_check=False):
     import pcapy
     iface = scope.interface()
-    scope.check_monitor()
-    with pcapy.open_live(iface, SNAPLEN, 0, 80) as reader:
+    if not skip_monitor_check:
+        scope.check_monitor()
+    reader = pcapy.open_live(iface, SNAPLEN, 0, 80)
+    try:
         if reader.datalink() != pcapy.DLT_EN10MB:
             raise ValueError("Cần interface Ethernet, không hỗ trợ raw Wi-Fi/VLAN")
-        reader.setfilter(capture_filter(scope))
+        reader.setfilter(capture_filter(scope, http_port=http_port))
         reader.setnonblock(1)
-        print(f"{iface} · {scope.peer} → {scope.target} · chỉ metadata", flush=True)
+        print(f"{iface} · {scope.peer} → {scope.target} (port {http_port}) · chỉ metadata", flush=True)
         sent = lost = 0
         next_check = time.monotonic() + 5
         while not stop.wait(0.1):
             if time.monotonic() >= next_check:
-                scope.check_monitor()
+                if not skip_monitor_check:
+                    scope.check_monitor()
                 if scope.interface() != iface:
                     raise ValueError("Interface đã đổi")
                 next_check = time.monotonic() + 5
@@ -105,7 +109,7 @@ def run(scope, stop):
                 header, frame = reader.next()
                 if header is None:
                     break
-                packet = event(scope, iface, header, frame)
+                packet = event(scope, iface, header, frame, http_port=http_port)
                 if packet:
                     batch.append(packet)
             if batch:
@@ -116,10 +120,18 @@ def run(scope, stop):
                     lost += len(batch)
                     print(f"Không xác nhận được batch: {exc}", file=sys.stderr)
                 print(f"God-View xác nhận {sent} · chưa xác nhận {lost} · kernel drop {reader.stats()[1]}", flush=True)
+    finally:
+        if hasattr(reader, "close"):
+            reader.close()
 
 
 if __name__ == "__main__":
-    args = arguments(__doc__).parse_args()
+    parser = arguments(__doc__)
+    parser.add_argument("--http-port", type=int, default=18000, help="Cổng HTTP dịch vụ Target cần bắt gói (mặc định 18000)")
+    parser.add_argument("--skip-monitor-check", action="store_true", help="Bỏ qua kiểm tra lan-3-machines (dùng cho Docker bridge)")
+    args = parser.parse_args()
+    if not 1 <= args.http_port <= 65535:
+        sys.exit("Cổng --http-port không hợp lệ")
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
@@ -128,6 +140,6 @@ if __name__ == "__main__":
     except ImportError:
         sys.exit("Thiếu pcapy-ng, xem integration/requirements-packets.txt")
     try:
-        run(from_args(args), stop)
+        run(from_args(args), stop, http_port=args.http_port, skip_monitor_check=args.skip_monitor_check)
     except MONITOR_ERRORS + (pcapy.PcapError, subprocess.SubprocessError) as error:
         sys.exit(f"Không thể giám sát Target: {error}")

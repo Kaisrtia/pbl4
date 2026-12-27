@@ -6427,62 +6427,171 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
   overflow-y: auto;
 }
 
+/* ── CLEAN INSPECTOR CARD LAYOUT (268–280px Right Column) ────────────────── */
+.pe-insp-card .card-header {
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 7px 10px;
+}
+
+.pe-insp-card .card-badges {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 #syn-rst-card .syn-bar-chart {
   min-height: 112px;
   flex: 0 0 112px;
 }
 
-/* File Descriptors KEY-VALUE Layout inside 268-280px Right Column */
+/* File Descriptors: gauge + key-values + readable wrapped lsof box */
 #fd-gauge-card .fd-gauge-layout {
   grid-template-columns: 1fr;
-  gap: 10px;
+  gap: 8px;
 }
 
 #fd-gauge-card .fd-bar-section {
-  display: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-/* ARP Cache compact fit inside 268-280px Right Column (show IP, MAC, STATUS cleanly) */
+#fd-gauge-card .fd-files-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--pe-line-soft);
+  border-radius: 2px;
+  background: var(--pe-panel-subtle);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow: visible;
+}
+
+#fd-gauge-card #fd-files-list {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+/* ARP Cache: clean stacked rows (zero horizontal clipping or truncated MAC/badges) */
 #arp-cache-card .w3-card-body {
   padding: 8px;
-  overflow-x: auto;
+  overflow-x: hidden;
 }
 
-#arp-cache-card .arp-table {
-  font-size: 9px;
+#arp-cache-card .arp-table,
+#arp-cache-card .arp-table tbody {
+  display: block;
   width: 100%;
-  table-layout: fixed;
 }
 
-#arp-cache-card .arp-table th,
-#arp-cache-card .arp-table td {
-  padding: 4px 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-#arp-cache-card .arp-table th:nth-child(1) { width: 72px; }
-#arp-cache-card .arp-table th:nth-child(3) { width: 106px; }
-#arp-cache-card .arp-table th:nth-child(5) { width: 68px; }
-
-#arp-cache-card .arp-table th:nth-child(2),
-#arp-cache-card .arp-table td:nth-child(2),
-#arp-cache-card .arp-table th:nth-child(4),
-#arp-cache-card .arp-table td:nth-child(4) {
+#arp-cache-card .arp-table thead {
   display: none;
 }
 
-/* OS Process Tree clean wrapping inside 268-280px Right Column */
+#arp-cache-card .arp-table tr {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    "node status"
+    "mac mac";
+  align-items: center;
+  gap: 4px 6px;
+  padding: 7px 8px;
+  margin-bottom: 6px;
+  border: 1px solid var(--pe-line-soft);
+  border-radius: 2px;
+  background: var(--pe-panel-subtle);
+}
+
+#arp-cache-card .arp-table tr.arp-row-spoofed {
+  background: #FDF0F0;
+  border-color: var(--danger-pe-line);
+}
+
+#arp-cache-card .arp-table td {
+  display: block;
+  padding: 0;
+  border: none;
+  background: transparent;
+  overflow: visible;
+  min-width: 0;
+}
+
+#arp-cache-card .arp-table td:nth-child(1) { grid-area: node; font-size: 10.5px; }
+#arp-cache-card .arp-table td:nth-child(2) { display: none; }
+#arp-cache-card .arp-table td:nth-child(3) {
+  grid-area: mac;
+  font-size: 10px;
+  color: var(--pe-ink-strong);
+  word-break: break-all;
+}
+#arp-cache-card .arp-table td:nth-child(4) { display: none; }
+#arp-cache-card .arp-table td:nth-child(5) { grid-area: status; justify-self: end; }
+
+#arp-cache-card .arp-sub-ip {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--pe-ink-soft);
+  line-height: 1.3;
+  margin-top: 1px;
+}
+
+#arp-cache-card .mac-expected {
+  margin-top: 2px;
+  font-size: 9.5px;
+}
+
+/* MITM Sniffer & L7 Alerts clean wrapping inside 268–280px Inspector */
+#mitm-sniffer-card .sniffer-entry,
+#l7-alerts-card .l7-alert-item {
+  font-size: 10px;
+  padding: 7px 8px;
+  line-height: 1.4;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+#mitm-sniffer-card .sniffer-entry-top,
+#l7-alerts-card .l7-alert-top {
+  flex-wrap: wrap;
+  gap: 3px 6px;
+}
+
+#mitm-sniffer-card .sniffer-token,
+#l7-alerts-card .l7-alert-payload {
+  white-space: normal;
+  word-break: break-all;
+}
+
+/* OS Process Tree clean wrapping inside 268–280px Right Column */
 #pstree-card .pstree-container {
   font-size: 10.5px;
-  overflow-x: auto;
+  overflow-x: hidden;
 }
 
 #pstree-card .pstree-node-row {
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 2px 5px;
   white-space: normal;
+}
+
+#pstree-card .pstree-ico {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--pe-ink-soft);
+}
+
+#pstree-card .pstree-node-malicious .pstree-ico {
+  color: var(--danger-crimson);
 }
 
 #pstree-card .pstree-pid,
@@ -6493,15 +6602,19 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
 
 #pstree-card .pstree-cmd {
   word-break: break-word;
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
-/* MINOR #1 Polish: Compact alert toast aligned cleanly above right panel */
+/* Alert toast anchored at bottom-center (avoids header and bottom-right toolbar) */
 .warning-banner {
-  top: 54px;
-  right: 14px;
-  max-width: min(350px, calc(100vw - 28px));
-  padding: 5px 9px;
+  top: auto;
+  bottom: 16px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  max-width: min(420px, calc(100vw - 28px));
+  padding: 5px 10px;
   font-size: 10.5px;
 }
 
@@ -6847,4 +6960,157 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
 
 .topo-node.compromised .node-status {
   color: #DC2626;
+}
+
+/* ==========================================================================
+   BLUEPRINT LUCIDE OUTLINE ICON UTILITIES (1.5px stroke, compact & crisp)
+   ========================================================================== */
+.pe-svg-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.pe-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 4px 6px !important;
+  line-height: 1;
+}
+
+.header-right .pe-icon-btn#btn-reset-state {
+  min-width: 32px;
+  height: 28px;
+  padding: 0 7px !important;
+}
+
+.pe-btn-with-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  line-height: 1;
+}
+
+.pe-pill-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.1;
+}
+
+.pe-input-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pe-input-icon-wrap .pe-input-icon {
+  position: absolute;
+  left: 8px;
+  color: #64748B;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.pe-input-icon-wrap input {
+  padding-left: 26px !important;
+}
+
+.pe-insp-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.pe-insp-icon.icon-cobalt { color: #0B3AA8; }
+.pe-insp-icon.icon-amber { color: #B45309; }
+.pe-insp-icon.icon-emerald { color: #047857; }
+.pe-insp-icon.icon-slate { color: #475569; }
+.pe-insp-icon.icon-red { color: #DC2626; }
+
+.pe-acc-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748B;
+}
+
+.lan-caret {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+}
+
+.pr-pipeline-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748B;
+}
+
+.pe-kpi-icon-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.pe-kpi-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pe-kpi-pair.is-exp {
+  color: #B91C1C;
+}
+
+.kc-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 22px;
+}
+
+.pr-quick-block-btn.pe-icon-btn {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 4px !important;
+}
+
+.blocklist-clear-btn.pe-icon-btn {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 4px !important;
+  background: transparent;
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  border-radius: 3px;
+  color: #DC2626;
+  cursor: pointer;
+}
+
+.blocklist-clear-btn.pe-icon-btn:hover {
+  background: #FEF2F2;
+  border-color: #DC2626;
+}
+
+@keyframes pe-spin-anim {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.pe-spin {
+  animation: pe-spin-anim 0.9s linear infinite;
 }

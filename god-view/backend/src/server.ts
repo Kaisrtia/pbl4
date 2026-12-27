@@ -446,14 +446,28 @@ function advanceSynPpsBucketsTo(targetSec: number): boolean {
 function recordCapturedSynPackets(totalSyn: number, droppedSyn: number, nowMs: number = Date.now()) {
   if (totalSyn <= 0) return;
   const sec = Math.floor(nowMs / 1000);
-  advanceSynPpsBucketsTo(sec);
-  synPpsBucketCount += totalSyn;
-  synDroppedBucketCount += droppedSyn;
-  lastSynPacketAtMs = nowMs;
+  if (synPpsBucketSec === null) {
+    synPpsBucketSec = sec;
+    synPpsBucketCount = 0;
+    synDroppedBucketCount = 0;
+  } else if (sec > synPpsBucketSec) {
+    advanceSynPpsBucketsTo(sec);
+  }
   const history = networkState.syn_pps_history!;
-  history[history.length - 1] = synPpsBucketCount;
-  networkState.syn_pps = synPpsBucketCount;
-  networkState.syn_dropped_pps = synDroppedBucketCount;
+  const lag = synPpsBucketSec - sec;
+  if (lag === 0) {
+    synPpsBucketCount += totalSyn;
+    synDroppedBucketCount += droppedSyn;
+    history[history.length - 1] = synPpsBucketCount;
+    networkState.syn_pps = synPpsBucketCount;
+    networkState.syn_dropped_pps = synDroppedBucketCount;
+  } else if (lag > 0 && lag < SYN_HISTORY_LENGTH) {
+    // Late-arriving packet batch from a previous second: place it in its true capture-time bucket
+    // instead of inflating the current second's PPS (fixes pps=50 -> peak=56 spillover).
+    const idx = history.length - 1 - lag;
+    history[idx] = (history[idx] || 0) + totalSyn;
+  }
+  lastSynPacketAtMs = Math.max(lastSynPacketAtMs, nowMs);
   networkState.syn_dropped_total = (networkState.syn_dropped_total || 0) + droppedSyn;
   networkState.last_updated = new Date().toISOString();
 }
@@ -2541,9 +2555,10 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
     }
   }
 
-  // Tính tốc độ gói TCP SYN thật (không có ACK) mỗi giây từ dữ liệu PCAP của lan_packets.py
+  // Tính tốc độ gói TCP SYN thật (không có ACK) mỗi giây theo timestamp bắt gói thật (không dùng giờ server nhận batch)
   let capturedSynCount = 0;
-  let capturedSynDroppedCount = 0;
+  const ingestNowMs = Date.now();
+  const synBySecond = new Map<number, { total: number; dropped: number; maxMs: number }>();
   for (const pkt of acceptedPackets) {
     if (
       pkt.protocol === 'TCP' &&
@@ -2552,13 +2567,22 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
       !pkt.tcp_flags.includes('ACK')
     ) {
       capturedSynCount += 1;
-      if (pkt.verdict === 'DROPPED') {
-        capturedSynDroppedCount += 1;
-      }
+      const parsedMs = typeof pkt.timestamp === 'string' ? Date.parse(pkt.timestamp) : NaN;
+      const pktMs = Number.isFinite(parsedMs) && parsedMs <= ingestNowMs + 2000 ? parsedMs : ingestNowMs;
+      const pktSec = Math.floor(pktMs / 1000);
+      const bucket = synBySecond.get(pktSec) || { total: 0, dropped: 0, maxMs: pktMs };
+      bucket.total += 1;
+      if (pkt.verdict === 'DROPPED') bucket.dropped += 1;
+      if (pktMs > bucket.maxMs) bucket.maxMs = pktMs;
+      synBySecond.set(pktSec, bucket);
     }
   }
   if (capturedSynCount > 0) {
-    recordCapturedSynPackets(capturedSynCount, capturedSynDroppedCount);
+    const orderedSeconds = [...synBySecond.keys()].sort((a, b) => a - b);
+    for (const sec of orderedSeconds) {
+      const bucket = synBySecond.get(sec)!;
+      recordCapturedSynPackets(bucket.total, bucket.dropped, bucket.maxMs);
+    }
   }
   if (capturedSynCount > 0 || arpStateChanged) {
     io.emit('NETWORK_STATE_UPDATE', {

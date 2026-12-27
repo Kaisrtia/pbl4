@@ -24,12 +24,14 @@ services:
       context: .
       dockerfile: integration/target.Dockerfile
     init: true
-    command: ["/bin/sh", "-c", "python3 /integration/host_agent.py target-server & exec python3 /integration/target-entrypoint.py"]
+    command: ["/bin/sh", "-c", "python3 /integration/host_agent.py target-server & python3 -u /integration/lan_packets.py --target-ip \"$$SERVER_IP\" --peer-ip \"$$HACKER_IP\" --godview-ip \"$$GODVIEW_IP\" --godview-port 4000 --http-port 8000 --skip-monitor-check & exec python3 /integration/target-entrypoint.py"]
     cgroup: private
     environment:
       PORT: 8000
       CLIENT_IP: ${LAB_CLIENT_IP:-172.30.44.10}
       SERVER_IP: ${LAB_TARGET_IP:-172.30.44.20}
+      HACKER_IP: ${LAB_ATTACKER_IP:-172.30.44.66}
+      GODVIEW_IP: ${LAB_GODVIEW_IP:-172.30.44.99}
       HOST_AGENT_PEER_MAC: ${LAB_CLIENT_MAC:-}
       DATABASE_PATH: /data/target.sqlite
       JWT_SECRET: ${LAB_JWT_SECRET:?Run ./scripts/integration-lab.sh init first}
