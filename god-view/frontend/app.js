@@ -832,7 +832,9 @@ function flushPerfFrame() {
       }
 
       const p = (event && event.payload) || {};
-      if (p.state === 'RUNNING' || p.type === 'progress' || p.type === 'result') {
+      // Không bắn hạt animation ở bước 'result' (báo cáo kết thúc phiên từ Attacker -> God-View)
+      // để tránh tạo hiệu ứng đợt tấn công thứ 2 giả sau khi S3 đã đóng FD và hoàn tất.
+      if (p.state === 'RUNNING' || p.type === 'progress') {
         const mappedTag = scenarioTagMap[event.scenario] || 'ATTACK';
         particleCandidates.push({
           is_suspicious: true,
@@ -1396,6 +1398,14 @@ function renderSynBarChart(history, currentVal) {
 // ==========================================
 // 3C. W4-T1: OS & APPLICATION L7 VISUALIZATION (PSTREE, REVERSE SHELL, LSOF FD GAUGE, SQLI/BRUTE-FORCE)
 // ==========================================
+function isSshChainSession(revShell) {
+  return Boolean(
+    revShell &&
+      (revShell.kind === 'ssh_chain' ||
+        (typeof revShell.shell_cmd === 'string' && revShell.shell_cmd.includes('ssh_chain'))),
+  );
+}
+
 function updateOsL7StateUI(osState) {
   if (!osState) return;
   state.osL7State = {
@@ -1409,14 +1419,13 @@ function updateOsL7StateUI(osState) {
   const serverStatus = document.getElementById('server-status');
 
   if (revShell.active && !state.defenseL2Active) {
-    const isSshChain =
-      revShell.kind === 'ssh_chain' ||
-      (typeof revShell.shell_cmd === 'string' && revShell.shell_cmd.includes('ssh_chain'));
+    const isSshChain = isSshChainSession(revShell);
+    if (isSshChain) purgeReverseShellParticles();
     if (revBadge) revBadge.classList.remove('hidden');
     if (serverNode) serverNode.classList.add('compromised');
     if (serverStatus) {
       serverStatus.textContent = isSshChain
-        ? `🔐 SSH CHAIN -> ${revShell.hacker_ip || state.nodes.attacker}:${revShell.hacker_port || 22}`
+        ? `🔐 SSH CHAIN :${revShell.hacker_port || 22} ← ${revShell.hacker_ip || state.nodes.attacker}`
         : `🐚 REVERSE SHELL -> ${revShell.hacker_ip || state.nodes.attacker}:${revShell.hacker_port || 4444}`;
     }
   } else {
@@ -1442,12 +1451,13 @@ function renderProcessTree(pstree, revShell) {
   if (!container) return;
 
   const nodes = Array.isArray(pstree) ? pstree : [];
+  const isSshChainActive = Boolean(revShell && revShell.active && isSshChainSession(revShell));
   let totalProcs = 0;
   let hasMalicious = Boolean(revShell && revShell.active);
   let hasSshChildSession = false;
   const detectedMalProcs = [];
 
-  function buildTreeHtml(list, isRoot = false, parentName = '') {
+  function buildTreeHtml(list, isRoot = false, parentName = '', inSshSubtree = false) {
     const ulClass = isRoot ? 'pstree-root' : 'pstree-branch';
     let html = `<ul class="${ulClass}">`;
     for (const proc of list) {
@@ -1459,16 +1469,21 @@ function renderProcessTree(pstree, revShell) {
         procName === 'sh' ||
         procName === 'bash' ||
         procCmd.includes('/bin/sh');
+      const isUnderSshd =
+        inSshSubtree ||
+        parentName === 'sshd' ||
+        parentName.startsWith('sshd-');
       // Shell sinh ra bởi sshd (ví dụ S3 FD Exhaustion dùng SSH exec_command)
       // hoặc docker-init không tự động bị gắn nhầm là S1 SSH Chain / Reverse Shell nếu revShell.active = false
       const isBenignSshOrInitShell =
-        isShellProc && !proc.suspicious && (parentName === 'sshd' || parentName === 'docker-init');
-      if (parentName === 'sshd') {
+        isShellProc && !proc.suspicious && !isSshChainActive && (isUnderSshd || parentName === 'docker-init');
+      if (isUnderSshd) {
         hasSshChildSession = true;
       }
 
       const isMal = Boolean(
         proc.suspicious ||
+          (isSshChainActive && isUnderSshd) ||
           procName === 'nc' ||
           procCmd.includes('nc -e') ||
           (isShellProc && !isBenignSshOrInitShell),
@@ -1492,7 +1507,7 @@ function renderProcessTree(pstree, revShell) {
       html += `<code class="pstree-cmd">${escapeHtml(procCmd)}</code>`;
       html += `</div>`;
       if (Array.isArray(proc.children) && proc.children.length > 0) {
-        html += buildTreeHtml(proc.children, false, procName);
+        html += buildTreeHtml(proc.children, false, procName, isUnderSshd);
       }
       html += `</li>`;
     }
@@ -1500,7 +1515,7 @@ function renderProcessTree(pstree, revShell) {
     return html;
   }
 
-  container.innerHTML = buildTreeHtml(nodes, true, '');
+  container.innerHTML = buildTreeHtml(nodes, true, '', false);
   if (countBadge) countBadge.textContent = `${totalProcs} procs`;
 
   if (hasMalicious) {
@@ -2266,6 +2281,8 @@ function startReverseShellBeaconLoop() {
   setInterval(() => {
     if (state.defenseL2Active) return;
     if (!state.osL7State || !state.osL7State.reverse_shell || !state.osL7State.reverse_shell.active) return;
+    // S1 (SSH Chain) là kết nối SSH đi VÀO (Attacker -> Target:22), không phải Reverse Shell gọi ngược ra ngoài
+    if (isSshChainSession(state.osL7State.reverse_shell)) return;
     if (document.hidden || !canvas || canvas.width === 0 || canvas.height === 0) return;
     const serverNode = document.getElementById('node-server');
     const hackerNode = document.getElementById('node-hacker');
@@ -2547,8 +2564,9 @@ function drawNetworkLinks() {
     drawIsometricElbowLane(hX, hY, sX, sY, '#94A3B8', 1.5, '#1E293B');
   }
 
-  // 3. Reverse Shell Outbound Curve (Server -> Hacker)
+  // 3. Active Shell Curve: SSH Chain đi VÀO (Hacker -> Server :22) hoặc Reverse Shell đi NGƯỢC (Server -> Hacker :4444)
   if (!state.defenseL2Active && state.osL7State && state.osL7State.reverse_shell && state.osL7State.reverse_shell.active) {
+    const isSshChain = isSshChainSession(state.osL7State.reverse_shell);
     ctx.save();
     ctx.beginPath();
     ctx.strokeStyle = '#DC2626';
@@ -2556,18 +2574,26 @@ function drawNetworkLinks() {
     ctx.setLineDash([]);
     const ctrlX = (sX + hX) / 2 + 45;
     const ctrlY = (sY + hY) / 2 + 28;
-    ctx.moveTo(sX - 24, sY + 24);
-    ctx.quadraticCurveTo(ctrlX, ctrlY, hX + 36, hY + 6);
+    if (isSshChain) {
+      ctx.moveTo(hX + 36, hY + 6);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, sX - 24, sY + 24);
+    } else {
+      ctx.moveTo(sX - 24, sY + 24);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, hX + 36, hY + 6);
+    }
     ctx.stroke();
     ctx.restore();
 
     const midX = 0.25 * sX + 0.5 * ctrlX + 0.25 * hX;
     const midY = 0.25 * sY + 0.5 * ctrlY + 0.25 * hY;
-    const angle = Math.atan2(hY - sY, hX - sX);
+    const angle = isSshChain
+      ? Math.atan2(sY - hY, sX - hX)
+      : Math.atan2(hY - sY, hX - sX);
     drawSharpArrowhead(midX, midY, angle, '#DC2626', 8);
 
-    const port = state.osL7State.reverse_shell.hacker_port || 4444;
-    drawCanvasPillTag(midX + 26, midY + 18, `REVERSE SHELL :${port}`, '#DC2626', '#991B1B', 8.5);
+    const port = state.osL7State.reverse_shell.hacker_port || (isSshChain ? 22 : 4444);
+    const pillText = isSshChain ? `SSH CHAIN :${port}` : `REVERSE SHELL :${port}`;
+    drawCanvasPillTag(midX + 26, midY + 18, pillText, '#DC2626', '#991B1B', 8.5);
   }
 }
 

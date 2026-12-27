@@ -232,7 +232,7 @@ function renderParameters() {
     const input = document.createElement('input');
     input.type = 'number';
     input.step = '1';
-    input.min = name === 'observe' ? '0' : '1';
+    input.min = (name === 'observe' || (val === 'S1' && name === 'hold_sec')) ? '0' : '1';
     input.value = value;
     input.dataset.parameter = name;
     label.append(input);

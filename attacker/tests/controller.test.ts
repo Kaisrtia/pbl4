@@ -23,9 +23,12 @@ function fixture(mode: string, python = process.execPath, watchdog = 2000) {
 }
 test('validation rejects destination injection, removed S4/S6 scenarios and invalid bounds', () => {
   for (const input of [null, { scenario: 'S4' }, { scenario: 'S6' }, { scenario: 'S7' }, { scenario: 'S2', target: '8.8.8.8' },
+    { scenario: 'S1', parameters: { hold_sec: -1 } }, { scenario: 'S1', parameters: { hold_sec: 16 } },
     { scenario: 'S2', parameters: { pps: -1 } }, { scenario: 'S2', parameters: { pps: 151 } },
     { scenario: 'S2', parameters: { duration_sec: 1.5 } }, { scenario: 'S3', parameters: { command: 'anything' } }])
     assert.throws(() => validateStart(input));
+  assert.deepEqual(validateStart({ scenario: 'S1' }).parameters, { hold_sec: 5 });
+  assert.deepEqual(validateStart({ scenario: 'S1', parameters: { hold_sec: 0 } }).parameters, { hold_sec: 0 });
   assert.deepEqual(validateStart({ scenario: 'S2' }).parameters, { pps: 50, duration_sec: 5 });
 });
 test('fragmented NDJSON is parsed; actual zero measurements remain zero', async () => {

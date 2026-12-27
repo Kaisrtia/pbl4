@@ -824,30 +824,32 @@ function spawnReverseShellInTree(
   const rootNode = cleanTree[0];
 
   if (isSshChain) {
-    const sshdProc = rootNode?.children?.find((c) => c.name === 'sshd');
-    const targetParent = sshdProc || rootNode;
-    if (targetParent) {
-      targetParent.children = [
-        ...(targetParent.children || []),
-        {
-          pid: shPid,
-          name: 'sshd',
-          cmd: `sshd: lab-user@${config.nodes.attacker}`,
-          user: '1001',
-          suspicious: true,
-          children: [
-            {
-              pid: ncPid,
-              name: 'python3',
-              cmd: cmdStr,
-              user: '1001',
-              suspicious: true,
-            },
-          ],
-        },
-      ];
+    if (socketMetrics.source !== 'host_agent') {
+      const sshdProc = rootNode?.children?.find((c) => c.name === 'sshd');
+      const targetParent = sshdProc || rootNode;
+      if (targetParent) {
+        targetParent.children = [
+          ...(targetParent.children || []),
+          {
+            pid: shPid,
+            name: 'sshd',
+            cmd: `sshd: lab-user@${config.nodes.attacker}`,
+            user: '1001',
+            suspicious: true,
+            children: [
+              {
+                pid: ncPid,
+                name: 'python3',
+                cmd: cmdStr,
+                user: '1001',
+                suspicious: true,
+              },
+            ],
+          },
+        ];
+      }
+      osL7State.pstree = cleanTree;
     }
-    osL7State.pstree = cleanTree;
     osL7State.suspicious_processes = [`sshd: lab-user@${config.nodes.attacker}`, cmdStr];
   } else {
     const nodeServerProc = rootNode?.children?.find((c) => c.name === 'node');
@@ -896,13 +898,23 @@ function spawnReverseShellInTree(
     pid: ncPid,
   };
   osL7State.fd_metrics.process_count = countTreeProcesses(osL7State.pstree);
-  updateFdMetrics(
-    Math.max(osL7State.fd_metrics.open_fds + 18, 76),
-    undefined,
-    isSshChain
-      ? `socket:[ssh-chain -> ${config.nodes.attacker}:${effectivePort}]`
-      : `socket:[reverse-shell -> ${config.nodes.attacker}:${effectivePort}]`,
-  );
+  const shellSocketNote = isSshChain
+    ? `socket:[ssh-chain :${effectivePort} <- ${config.nodes.attacker}]`
+    : `socket:[reverse-shell -> ${config.nodes.attacker}:${effectivePort}]`;
+  if (isSshChain && socketMetrics.source === 'host_agent') {
+    if (!osL7State.fd_metrics.suspicious_files.includes(shellSocketNote)) {
+      osL7State.fd_metrics.suspicious_files.push(shellSocketNote);
+      if (osL7State.fd_metrics.suspicious_files.length > 8) {
+        osL7State.fd_metrics.suspicious_files.shift();
+      }
+    }
+  } else {
+    updateFdMetrics(
+      Math.max(osL7State.fd_metrics.open_fds + 18, 76),
+      undefined,
+      shellSocketNote,
+    );
+  }
   osL7State.last_updated = now;
 }
 
@@ -1528,6 +1540,7 @@ function clearLocalTelemetryState() {
   socketMetrics.syn_recv = 0;
   socketMetrics.established = 12;
   socketMetrics.time_wait = 4;
+  socketMetrics.source = 'simulated';
   socketMetrics.last_updated = new Date().toISOString();
   resetNetworkState();
   resetOsL7State();
@@ -2318,14 +2331,45 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
     p.state === 'COMPLETED';
   const outcomeBlocked = resultObj.outcome === 'BLOCKED';
 
-  if (event.scenario === 'S1' && isActiveOrDone) {
+  if (event.scenario === 'S1') {
     const blocked = Boolean(defense.l2Os || outcomeBlocked);
-    if (!blocked && (p.type === 'progress' || p.type === 'result' || p.state === 'COMPLETED')) {
-      spawnReverseShellInTree('ssh_chain -> remote command execution', 22, 'ssh_chain');
+    const isS1Terminal =
+      stepState === 'COMPLETED' ||
+      stepState === 'STOPPED' ||
+      stepState === 'FAILED' ||
+      stepState === 'RESULT';
+
+    if (isS1Terminal) {
+      // Khi phiên S1 đã đóng SSH / kết thúc / bị bấm Stop: tự tắt trạng thái active để
+      // đường đỏ SSH CHAIN :22 và badge S1 SSH CHAIN ACTIVE không dính vĩnh viễn trên giao diện.
+      if (osL7State.reverse_shell.active && osL7State.reverse_shell.kind === 'ssh_chain') {
+        osL7State.reverse_shell = {
+          ...osL7State.reverse_shell,
+          active: false,
+          spawned_at: null,
+          shell_cmd: null,
+          pid: null,
+        };
+        osL7State.suspicious_processes = [];
+        if (socketMetrics.source !== 'host_agent') {
+          osL7State.pstree = createCleanProcessTree();
+          osL7State.fd_metrics.process_count = countTreeProcesses(osL7State.pstree);
+        }
+        osL7State.last_updated = new Date().toISOString();
+      }
+      if (isActiveOrDone) {
+        updateKillChainStageFromTag('COMMAND_INJECTION', blocked, blocked ? 'L2_OS_KERNEL_SHIELD' : null);
+        io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
+      }
+      io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
+    } else if (isActiveOrDone) {
+      if (!blocked && (p.state === 'RUNNING' || p.type === 'progress')) {
+        spawnReverseShellInTree('ssh_chain -> remote command execution', 22, 'ssh_chain');
+      }
+      updateKillChainStageFromTag('COMMAND_INJECTION', blocked, blocked ? 'L2_OS_KERNEL_SHIELD' : null);
+      io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
+      io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
     }
-    updateKillChainStageFromTag('COMMAND_INJECTION', blocked, blocked ? 'L2_OS_KERNEL_SHIELD' : null);
-    io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
-    io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
   } else if (event.scenario === 'S2') {
     // Không hardcode SYN_RECV giả lập (95/+35) từ sự kiện Attacker.
     // Số liệu SYN_RECV thật đến từ host_agent (/api/telemetry/host) và tốc độ SYN/s thật đến từ packet sniffer (/api/telemetry/packets).
@@ -2346,34 +2390,47 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
 
     if (isActiveOrDone) {
       const blocked = Boolean(defense.l2Os || outcomeBlocked);
-      if (blocked) {
+      const hasLiveHostAgent = socketMetrics.source === 'host_agent';
+      const opened = typeof resultMeasurements.opened_fds === 'number'
+        ? resultMeasurements.opened_fds
+        : typeof measurements.requested_fds === 'number'
+          ? measurements.requested_fds
+          : typeof p.opened_count === 'number'
+            ? p.opened_count
+            : typeof p.max_fds === 'number'
+              ? p.max_fds
+              : null;
+      const limitVal = typeof resultMeasurements.soft_limit === 'number'
+        ? resultMeasurements.soft_limit
+        : typeof p.soft_limit === 'number'
+          ? p.soft_limit
+          : osL7State.fd_metrics.max_fds;
+      const hitEmfile = Boolean(resultMeasurements.hit_emfile);
+      const fdNote = hitEmfile
+        ? `EMFILE reached (opened=${opened ?? limitVal} / soft_limit=${limitVal})`
+        : opened !== null
+          ? `/dev/null (S3 probe: ${opened} FDs)`
+          : undefined;
+
+      if (hasLiveHostAgent) {
+        // Khi host_agent đang báo số đo thật từ /proc/<pid>/fd trên Target:
+        // Không ghi đè open_fds bằng requested_fds (lúc mở đầu) hay opened_fds tổng kết (lúc result/COMPLETED)
+        // để đồng hồ phản ánh mượt đúng thực tế (ví dụ 26 -> 131 -> 26), tránh cú giật ma 26 -> 128 -> 26.
+        if (fdNote && !blocked && !osL7State.fd_metrics.suspicious_files.includes(fdNote)) {
+          osL7State.fd_metrics.suspicious_files.push(fdNote);
+          if (osL7State.fd_metrics.suspicious_files.length > 8) {
+            osL7State.fd_metrics.suspicious_files.shift();
+          }
+          osL7State.last_updated = new Date().toISOString();
+        }
+      } else if (blocked) {
         updateFdMetrics(Math.min(180, osL7State.fd_metrics.open_fds + 24), 512);
       } else {
-        const opened = typeof resultMeasurements.opened_fds === 'number'
-          ? resultMeasurements.opened_fds
-          : typeof measurements.requested_fds === 'number'
-            ? measurements.requested_fds
-            : typeof p.opened_count === 'number'
-              ? p.opened_count
-              : typeof p.max_fds === 'number'
-                ? p.max_fds
-                : null;
-        const limitVal = typeof resultMeasurements.soft_limit === 'number'
-          ? resultMeasurements.soft_limit
-          : typeof p.soft_limit === 'number'
-            ? p.soft_limit
-            : osL7State.fd_metrics.max_fds;
-        const hitEmfile = Boolean(resultMeasurements.hit_emfile);
         const effectiveOpen = hitEmfile
           ? (opened ?? limitVal)
           : opened !== null
             ? opened
             : osL7State.fd_metrics.open_fds;
-        const fdNote = hitEmfile
-          ? `EMFILE reached (opened=${effectiveOpen} / soft_limit=${limitVal})`
-          : opened !== null
-            ? `/dev/null (S3 probe: ${effectiveOpen} FDs)`
-            : undefined;
         updateFdMetrics(effectiveOpen, limitVal, fdNote);
         if (hitEmfile) {
           osL7State.fd_metrics.status = 'EXHAUSTED';
