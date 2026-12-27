@@ -37,6 +37,7 @@ class Firewall:
             raise ValueError("MAC Máy 3 không hợp lệ")
         self.mac = monitor_mac
         self.pinned = False
+        self.mac_verified = False
 
     def installed(self, name):
         result = command("iptables", "-C", "INPUT", *self.rules[name], check=False)
@@ -69,20 +70,25 @@ class Firewall:
 
     def binding(self, permanent):
         row = self.neighbor()
-        if row.get("lladdr") != self.mac:
+        mismatch = row.get("lladdr") != self.mac
+        if mismatch and not (permanent and self.mac_verified):
             raise RuntimeError("MAC hiện tại khác MAC tin cậy, giữ nguyên ARP")
         states = row.get("state", [])
         if permanent:
             if "PERMANENT" in states:
+                if mismatch:
+                    raise RuntimeError("Không thay thế Static ARP khác do quản trị viên cài")
+                self.mac_verified = True
                 return  # existing binding belongs to the administrator
-            if not set(states).intersection(("REACHABLE", "DELAY", "STALE", "PROBE")):
+            if not self.mac_verified and not set(states).intersection(("REACHABLE", "DELAY", "STALE", "PROBE")):
                 raise RuntimeError("Chưa có ARP động hợp lệ")
+            self.mac_verified = True
         elif not self.pinned:
             return
         elif "PERMANENT" not in states:
             self.pinned = False
             return
-        command("ip", "neigh", "change", self.scope.monitor, "lladdr", self.mac, "dev", self.iface,
+        command("ip", "neigh", "replace", self.scope.monitor, "lladdr", self.mac, "dev", self.iface,
                 "nud", "permanent" if permanent else "stale")
         if permanent:
             self.pinned = True

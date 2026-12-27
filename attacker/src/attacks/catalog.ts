@@ -1,11 +1,11 @@
 import { InputError, integer } from '../config.js';
-import type { DefenseLayer, L7Scenario, MixMode, MixScenario, Scenario } from '../types.js';
+import type { DefenseLayer, L7Scenario, MixMode, MixScenario } from '../types.js';
 
 export const scenarios = [
   { id: 'S1', layer: 'L2' as DefenseLayer, name: 'Chuỗi SSH lab', script: 'ssh_chain.py', description: 'SSH thật; reconnect, giữ phiên và thao tác tệp mẫu có phạm vi. Không cài backdoor hoặc xóa log hệ thống.', defaults: { hold_sec: 5 } },
   { id: 'S2', layer: 'L1' as DefenseLayer, name: 'SYN có giới hạn', script: 'syn_flood.py', description: 'Raw SYN qua Scapy; không tự chuyển sang TCP connect khi thiếu quyền.', defaults: { pps: 50, duration_sec: 5 } },
   { id: 'S3', layer: 'L2' as DefenseLayer, name: 'Giới hạn file descriptor', script: 'fd_exhaustion.py', description: 'Tiến trình Python riêng trên Target qua SSH; đọc giới hạn FD thật.', defaults: { max_fds: 128, hold_sec: 3 } },
-  { id: 'S5', layer: 'L1' as DefenseLayer, name: 'ARP Spoofing (L2 MitM)', script: 'network_replay.py', description: 'Đầu độc bảng ARP và khôi phục hai endpoint sau khi hoàn tất.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
+  { id: 'S5', layer: 'L1' as DefenseLayer, name: 'ARP Spoofing (L2 MitM)', script: 'arp_spoof.py', description: 'ARP Reply thật tới Target, giả mạo IP Client. Chuyển tiếp IPv4 trên Attacker và gửi ARP khôi phục khi dừng.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
 ] as const;
 
 export const l7MixScenarios = [
@@ -32,8 +32,8 @@ export function mixCatalog() {
   ];
 }
 
-export function executionMode(scenario: MixScenario) {
-  return scenario === 'S5' ? 'simulated' : 'real';
+export function executionMode(_scenario: MixScenario) {
+  return 'real' as const;
 }
 
 export function validateScenarioParameters(scenario: MixScenario, raw: unknown): Record<string, number> {

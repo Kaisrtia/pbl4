@@ -1,8 +1,7 @@
-# Attacker: S1–S4 trong mô hình Docker bốn node
+# Attacker S1, S2, S3 và S5
 
 Controller TypeScript, worker Python, CLI và giao diện điều khiển riêng của TV2.
 Một lần chạy tại một thời điểm, `run_id` duy nhất, kết quả thực tế và log JSONL.
-Không thay đổi `target-system/` hoặc `god-view/` của partner.
 
 ## Kịch bản và giới hạn thực tế
 
@@ -11,11 +10,16 @@ Không thay đổi `target-system/` hoặc `god-view/` của partner.
 | S1 | Kết nối SSH thật, một credential cấu hình sẵn, lấy UID/GID, tạo marker trong sandbox, đóng/mở lại SSH, xóa bản sao audit do chính lần chạy tạo | Xác nhận đăng nhập/reconnect và quyền thao tác tệp lab. Bước 4/5 là surrogate có ghi nhãn, **không phải** backdoor, leo quyền hoặc xóa log hệ thống |
 | S2 | Scapy gửi raw SYN, tối đa 150 lần gửi/giây trong 15 giây, không giả nguồn | Số lần gửi thành công tại máy attacker. Không suy ra số gói đến Target, SYN_RECV hay hiệu quả phòng thủ. Kernel phía attacker có thể trả RST cho SYN-ACK |
 | S3 | Python riêng trên Target qua SSH mở tối đa 256 FD trong 8 giây, dùng RLIMIT được thừa kế | Số FD mở được, soft/hard limit, có gặp EMFILE hay không. Không tự kết luận Web App bị ảnh hưởng hoặc được bảo vệ |
-| S4 | Target đọc duy nhất `sample.txt` trong sandbox (1–4096 byte), gửi HTTP ngược về receiver và đối chiếu SHA-256 | Đã nhận đúng mẫu hoặc hệ điều hành từ chối đọc. Lỗi kết nối không tự được quy là firewall chặn |
+| S5 | Scapy gửi ARP Reply giả mạo IP Client tới Target, tối đa 15 giây, chuyển tiếp IPv4 và gửi ARP khôi phục trong finally | Xác nhận số lần gửi. Cần Wireshark và bảng ARP Target để kết luận đầu độc, khôi phục hoặc phòng thủ |
 
-S3/S4 là phiên riêng với điều kiện đã có credential lab hợp lệ; không giả vờ
+S3 là phiên riêng với điều kiện đã có credential lab hợp lệ; không giả vờ
 kế thừa quyền từ lần S1 trước. Không brute force, không phụ thuộc API host-agent
 chưa được partner triển khai. Đọc [hợp đồng Target](../docs/api/attacker/target-contract.md).
+
+S5 thật yêu cầu Attacker Linux, Scapy, iproute2 và iptables với quyền quản lý mạng.
+Xem [cấu hình LAN và kiểm chứng Wireshark](../docs/runbooks/s5-arp-lan-wireshark.md),
+[mẫu LAN](.env.lan.example) và [bài kiểm thử Docker bằng gói thật](../integration/test_s5_live.py).
+`demo.js` vẫn là giao diện phát lại. Dùng `index.js` để chạy controller thật.
 
 ## Chạy phát triển
 

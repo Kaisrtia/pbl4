@@ -1,0 +1,119 @@
+import importlib.util
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import Mock, patch
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import arp_spoof as arp
+import common
+
+
+class ForwardingTests(unittest.TestCase):
+    def test_round_trip_and_partial_setup_failure_restore_original_settings(self):
+        for initial in ('0', '1'):
+            for fail in (False, True):
+                with self.subTest(initial=initial, fail=fail), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / 'ip_forward').write_text(initial)
+                    for iface in ('all', 'default', 'eth0', 'other0'):
+                        directory = root / 'conf' / iface
+                        directory.mkdir(parents=True)
+                        for key, value in (('forwarding', initial), ('accept_redirects', '1'), ('send_redirects', '1')):
+                            (directory / key).write_text(value)
+                    before = {str(p): p.read_text().strip() for p in root.rglob('*') if p.is_file()}
+                    with patch.object(arp, 'SYSCTL', root), patch.object(arp, 'command') as command:
+                        forwarding = arp.Forwarding('eth0', '192.168.1.10', '192.168.1.30', '02:00:00:00:00:10', 'test')
+                        if fail:
+                            command.side_effect = [PermissionError(), Mock()]
+                            with self.assertRaises(PermissionError):
+                                forwarding.enable()
+                        else:
+                            forwarding.enable()
+                            self.assertEqual((root / 'ip_forward').read_text().strip(), '1')
+                            self.assertEqual((root / 'conf/eth0/send_redirects').read_text().strip(), '0')
+                            self.assertEqual((root / 'conf/other0/forwarding').read_text().strip(), initial)
+                        self.assertEqual(forwarding.restore(), [])
+                    self.assertEqual(before, {str(p): p.read_text().strip() for p in root.rglob('*') if p.is_file()})
+
+    def test_rejects_invalid_addresses_and_limits(self):
+        for address in ('8.8.8.8', '127.0.0.1', '', '224.0.0.1'):
+            with self.assertRaises(ValueError):
+                arp.private_ip(address)
+        for address in ('ff:ff:ff:ff:ff:ff', '00:00:00:00:00:00', 'bad'):
+            with self.assertRaises(ValueError):
+                arp.mac(address)
+        for params in ({'duration_sec': True}, {'duration_sec': 16}, {'interval_sec': 0}, {'observe': 2}):
+            with self.assertRaises(ValueError):
+                arp.limits(params)
+
+
+@unittest.skipUnless(importlib.util.find_spec('scapy'), 'Scapy packet tests require attacker/requirements.txt')
+class ArpTests(unittest.TestCase):
+    def setUp(self):
+        import scapy.all as scapy
+        self.scapy = scapy
+        self.config = dict(run_id=str(uuid.uuid4()), target={'ip': '192.168.1.10'},
+                           arp={'client_ip': '192.168.1.30'}, parameters={'duration_sec': 1}, cleanup_pending=False)
+        common.reset_stop()
+
+    def tearDown(self):
+        common.reset_stop()
+
+    def exercise(self, cancel=False, send_fail=False, restore_fail=False, setup_fail=False):
+        packets = []
+        def send(packet):
+            packets.append(packet)
+            if (send_fail and len(packets) == 1) or (restore_fail and len(packets) > 1):
+                raise OSError('send failed')
+        sender = Mock()
+        sender.send.side_effect = send
+        with patch.object(arp, 'interface_for', return_value=('eth0', '192.168.1.20', '02:00:00:00:00:20', '192.168.1.10', '192.168.1.30')), \
+                patch.object(arp, 'discover', side_effect=['02:00:00:00:00:10', '02:00:00:00:00:30']), \
+                patch.object(self.scapy.conf, 'L2socket', return_value=sender), \
+                patch.object(arp, 'Forwarding') as forwarding, patch.object(arp, 'event'), \
+                patch.object(arp.time, 'sleep'), patch.object(arp, 'wait_stop') as wait, \
+                patch.object(arp.time, 'monotonic', side_effect=[0, 0, 0, 2]):
+            forwarding.return_value.restore.return_value = []
+            forwarding.return_value.saved = {arp.SYSCTL / 'ip_forward': '1'}
+            if cancel:
+                wait.side_effect = common.Cancelled()
+            if setup_fail:
+                forwarding.return_value.enable.side_effect = PermissionError()
+            output = arp.run(self.config, self.scapy)
+            forwarding.return_value.restore.assert_called_once()
+            sender.close.assert_called_once()
+        return packets, output
+
+    def test_real_packet_fields_and_cleanup_on_completion_cancel_and_send_error(self):
+        for cancel, send_fail in ((False, False), (True, False), (False, True)):
+            with self.subTest(cancel=cancel, send_fail=send_fail):
+                packets, out = self.exercise(cancel=cancel, send_fail=send_fail)
+                self.assertEqual(len(packets), 7)
+                for i, packet in enumerate(packets):
+                    self.assertEqual(packet[self.scapy.Ether].dst, '02:00:00:00:00:10')
+                    self.assertEqual(packet[self.scapy.ARP].op, 2)
+                    self.assertEqual(packet[self.scapy.ARP].psrc, '192.168.1.30')
+                    self.assertEqual(packet[self.scapy.ARP].pdst, '192.168.1.10')
+                    self.assertEqual(packet[self.scapy.ARP].hwsrc, '02:00:00:00:00:20' if i == 0 else '02:00:00:00:00:30')
+                self.assertFalse(out['cleanup_pending'])
+                self.assertFalse(out['measurements']['target_cache_verified'])
+
+    def test_setup_failure_never_poisons_and_restore_failure_is_reported(self):
+        packets, out = self.exercise(setup_fail=True)
+        self.assertEqual(packets, [])
+        self.assertEqual(out['outcome'], 'INCONCLUSIVE')
+        _, out = self.exercise(restore_fail=True)
+        self.assertTrue(out['cleanup_pending'])
+        self.assertIn('arp_restore', out['measurements']['cleanup_errors'])
+
+    def test_mac_discovery_rejects_conflict_and_pinned_mismatch(self):
+        s = self.scapy
+        def reply(address):
+            return (None, s.Ether() / s.ARP(op=2, psrc='192.168.1.10', pdst='192.168.1.20', hwsrc=address))
+        for answers, expected in (([], ''), ([reply('02:00:00:00:00:10')], '02:00:00:00:00:11'),
+                                  ([reply('02:00:00:00:00:10'), reply('02:00:00:00:00:11')], '')):
+            with patch.object(s, 'srp', return_value=(answers, [])), self.assertRaises(common.PrerequisiteError):
+                arp.discover(s, 'eth0', '192.168.1.20', '02:00:00:00:00:20', '192.168.1.10', expected)

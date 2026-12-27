@@ -2442,7 +2442,9 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
       io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
       io.emit('KILL_CHAIN_UPDATE', { kill_chain: killChainState, defense_layers: defense.getLayersState() });
     }
-  } else if (event.scenario === 'S5') {
+  } else if (event.scenario === 'S5' && event.execution_mode !== 'real') {
+    // Real S5 send/cleanup events do not prove a remote ARP cache change.
+    // Actual packets and host ARP telemetry update the network state separately.
     const cleanupPending =
       typeof p.cleanup_pending === 'boolean'
         ? p.cleanup_pending
