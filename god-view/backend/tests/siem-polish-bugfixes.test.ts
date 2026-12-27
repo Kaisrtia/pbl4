@@ -352,7 +352,122 @@ test('Hub API: S2/S3 respect L1/L2 shields and /api/analytics/summary reports KP
   assert.equal(netAfterClient.network_state.arp_table.some((e) => e.ip === '172.30.44.10'), true);
   assert.equal(netAfterClient.network_state.arp_table.some((e) => e.ip === '172.30.44.20'), true);
 
-  // Regression 2: S3 FD Exhaustion with L2 OFF uses real opened_fds (does NOT inflate to 90% of 1048576) and does NOT trigger S1 reverse_shell
+  // Regression 1b: When live host_agent is active, S3 progress/result/COMPLETED events must NOT overwrite
+  // real /proc open_fds (preventing 26 -> 128 -> 131 -> 26 -> 128 -> 26 ghost spikes).
+  await fetch(`${base}/api/telemetry/host`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      node: 'target-server',
+      metrics: { tcp_established: 4, tcp_syn_recv: 0, tcp_time_wait: 0, open_fds: 26, max_fds: 512, process_count: 4 },
+    }),
+  });
+  await fetch(`${base}/api/events/attack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      schema_version: '1.0',
+      event_id: 'evt-s3-live-progress-1',
+      run_id: 'run-s3-live',
+      timestamp: new Date().toISOString(),
+      source_node: 'ATTACKER',
+      scenario: 'S3',
+      event_type: 'WORKER_EVENT',
+      execution_mode: 'real',
+      source_ip: '172.30.44.66',
+      target_ip: '172.30.44.20',
+      payload: {
+        run_id: 'run-s3-live',
+        type: 'progress',
+        stage: 'TARGET_FD_START',
+        measurements: { requested_fds: 128, hold_sec: 3 },
+      },
+    }),
+  });
+  const osAfterS3Progress = (await (await fetch(`${base}/api/telemetry/os`)).json()) as {
+    os_l7_state: { fd_metrics: { open_fds: number; max_fds: number; suspicious_files: string[] } };
+  };
+  assert.equal(osAfterS3Progress.os_l7_state.fd_metrics.open_fds, 26);
+  assert.equal(osAfterS3Progress.os_l7_state.fd_metrics.max_fds, 512);
+
+  // host_agent observes real 131 FDs during hold, then drops cleanly back to 26 after remote_fd exits
+  await fetch(`${base}/api/telemetry/host`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      node: 'target-server',
+      metrics: { tcp_established: 4, tcp_syn_recv: 0, tcp_time_wait: 0, open_fds: 131, max_fds: 512, process_count: 6 },
+    }),
+  });
+  const osDuringS3Hold = (await (await fetch(`${base}/api/telemetry/os`)).json()) as {
+    os_l7_state: { fd_metrics: { open_fds: number; peak_fds: number } };
+  };
+  assert.equal(osDuringS3Hold.os_l7_state.fd_metrics.open_fds, 131);
+
+  await fetch(`${base}/api/telemetry/host`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      node: 'target-server',
+      metrics: { tcp_established: 4, tcp_syn_recv: 0, tcp_time_wait: 0, open_fds: 26, max_fds: 512, process_count: 4 },
+    }),
+  });
+  // Delayed S3 result + COMPLETED arrive after host_agent already saw 26 -> open_fds must stay 26 (no ghost spike to 128)
+  for (const [eventId, eventType, payload] of [
+    [
+      'evt-s3-live-result-1',
+      'WORKER_EVENT',
+      {
+        run_id: 'run-s3-live',
+        type: 'result',
+        result: {
+          outcome: 'OBSERVED',
+          summary: 'Target FD probe completed',
+          measurements: { opened_fds: 128, requested_fds: 128, soft_limit: 512, hit_emfile: false },
+        },
+      },
+    ],
+    [
+      'evt-s3-live-completed-1',
+      'RUN_STATE',
+      {
+        state: 'COMPLETED',
+        result: {
+          outcome: 'OBSERVED',
+          summary: 'Target FD probe completed',
+          measurements: { opened_fds: 128, requested_fds: 128, soft_limit: 512, hit_emfile: false },
+        },
+      },
+    ],
+  ] as const) {
+    await fetch(`${base}/api/events/attack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema_version: '1.0',
+        event_id: eventId,
+        run_id: 'run-s3-live',
+        timestamp: new Date().toISOString(),
+        source_node: 'ATTACKER',
+        scenario: 'S3',
+        event_type: eventType,
+        execution_mode: 'real',
+        source_ip: '172.30.44.66',
+        target_ip: '172.30.44.20',
+        payload,
+      }),
+    });
+  }
+  const osAfterS3Done = (await (await fetch(`${base}/api/telemetry/os`)).json()) as {
+    os_l7_state: { fd_metrics: { open_fds: number; peak_fds: number; suspicious_files: string[] } };
+  };
+  assert.equal(osAfterS3Done.os_l7_state.fd_metrics.open_fds, 26);
+  assert.ok(osAfterS3Done.os_l7_state.fd_metrics.peak_fds >= 131);
+  assert.equal(osAfterS3Done.os_l7_state.fd_metrics.suspicious_files.some((f) => f.includes('128 FDs')), true);
+
+  // Regression 2: Without live host_agent (fallback mode), S3 FD Exhaustion with L2 OFF uses real opened_fds
+  // (does NOT inflate to 90% of 1048576) and does NOT trigger S1 reverse_shell
+  await fetch(`${base}/api/lab/reset`, { method: 'POST' });
   await fetch(`${base}/api/events/attack`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

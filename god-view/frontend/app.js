@@ -832,7 +832,9 @@ function flushPerfFrame() {
       }
 
       const p = (event && event.payload) || {};
-      if (p.state === 'RUNNING' || p.type === 'progress' || p.type === 'result') {
+      // Không bắn hạt animation ở bước 'result' (báo cáo kết thúc phiên từ Attacker -> God-View)
+      // để tránh tạo hiệu ứng đợt tấn công thứ 2 giả sau khi S3 đã đóng FD và hoàn tất.
+      if (p.state === 'RUNNING' || p.type === 'progress') {
         const mappedTag = scenarioTagMap[event.scenario] || 'ATTACK';
         particleCandidates.push({
           is_suspicious: true,

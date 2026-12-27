@@ -1528,6 +1528,7 @@ function clearLocalTelemetryState() {
   socketMetrics.syn_recv = 0;
   socketMetrics.established = 12;
   socketMetrics.time_wait = 4;
+  socketMetrics.source = 'simulated';
   socketMetrics.last_updated = new Date().toISOString();
   resetNetworkState();
   resetOsL7State();
@@ -2346,34 +2347,47 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
 
     if (isActiveOrDone) {
       const blocked = Boolean(defense.l2Os || outcomeBlocked);
-      if (blocked) {
+      const hasLiveHostAgent = socketMetrics.source === 'host_agent';
+      const opened = typeof resultMeasurements.opened_fds === 'number'
+        ? resultMeasurements.opened_fds
+        : typeof measurements.requested_fds === 'number'
+          ? measurements.requested_fds
+          : typeof p.opened_count === 'number'
+            ? p.opened_count
+            : typeof p.max_fds === 'number'
+              ? p.max_fds
+              : null;
+      const limitVal = typeof resultMeasurements.soft_limit === 'number'
+        ? resultMeasurements.soft_limit
+        : typeof p.soft_limit === 'number'
+          ? p.soft_limit
+          : osL7State.fd_metrics.max_fds;
+      const hitEmfile = Boolean(resultMeasurements.hit_emfile);
+      const fdNote = hitEmfile
+        ? `EMFILE reached (opened=${opened ?? limitVal} / soft_limit=${limitVal})`
+        : opened !== null
+          ? `/dev/null (S3 probe: ${opened} FDs)`
+          : undefined;
+
+      if (hasLiveHostAgent) {
+        // Khi host_agent đang báo số đo thật từ /proc/<pid>/fd trên Target:
+        // Không ghi đè open_fds bằng requested_fds (lúc mở đầu) hay opened_fds tổng kết (lúc result/COMPLETED)
+        // để đồng hồ phản ánh mượt đúng thực tế (ví dụ 26 -> 131 -> 26), tránh cú giật ma 26 -> 128 -> 26.
+        if (fdNote && !blocked && !osL7State.fd_metrics.suspicious_files.includes(fdNote)) {
+          osL7State.fd_metrics.suspicious_files.push(fdNote);
+          if (osL7State.fd_metrics.suspicious_files.length > 8) {
+            osL7State.fd_metrics.suspicious_files.shift();
+          }
+          osL7State.last_updated = new Date().toISOString();
+        }
+      } else if (blocked) {
         updateFdMetrics(Math.min(180, osL7State.fd_metrics.open_fds + 24), 512);
       } else {
-        const opened = typeof resultMeasurements.opened_fds === 'number'
-          ? resultMeasurements.opened_fds
-          : typeof measurements.requested_fds === 'number'
-            ? measurements.requested_fds
-            : typeof p.opened_count === 'number'
-              ? p.opened_count
-              : typeof p.max_fds === 'number'
-                ? p.max_fds
-                : null;
-        const limitVal = typeof resultMeasurements.soft_limit === 'number'
-          ? resultMeasurements.soft_limit
-          : typeof p.soft_limit === 'number'
-            ? p.soft_limit
-            : osL7State.fd_metrics.max_fds;
-        const hitEmfile = Boolean(resultMeasurements.hit_emfile);
         const effectiveOpen = hitEmfile
           ? (opened ?? limitVal)
           : opened !== null
             ? opened
             : osL7State.fd_metrics.open_fds;
-        const fdNote = hitEmfile
-          ? `EMFILE reached (opened=${effectiveOpen} / soft_limit=${limitVal})`
-          : opened !== null
-            ? `/dev/null (S3 probe: ${effectiveOpen} FDs)`
-            : undefined;
         updateFdMetrics(effectiveOpen, limitVal, fdNote);
         if (hitEmfile) {
           osL7State.fd_metrics.status = 'EXHAUSTED';
