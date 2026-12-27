@@ -69,6 +69,12 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
       if (url.pathname === '/vendor/agentation-toolbar.js' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); res.end(readFileSync(join(attackerRoot, 'public/vendor/agentation-toolbar.js'))); return;
       }
+      if (url.pathname === '/style.css' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' }); res.end(readFileSync(join(attackerRoot, 'public/style.css'))); return;
+      }
+      if (url.pathname === '/vendor/agentation-toolbar.js' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); res.end(readFileSync(join(attackerRoot, 'public/vendor/agentation-toolbar.js'))); return;
+      }
       if (url.pathname === '/health' && req.method === 'GET') { send(200, { status: 'ok', service: 'attacker', mix_active: mix.isActive() }); return; }
 
       const supplied = extractBearerToken(typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined);
