@@ -33,6 +33,8 @@ const UI_ICON_PATHS = {
   'alert-triangle': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   'radio': '<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>',
   'key-round': '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
+  'power': '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+  'refresh-cw': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
 };
 
 function uiIcon(name, size = 12, extraCls = '') {
@@ -998,16 +1000,16 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
 
   if (state.defenseL1Active) {
     purgeMitmParticles();
-    if (l1Pill) { l1Pill.textContent = 'ACTIVE'; l1Pill.className = 'pill-active'; }
-    if (l1Btn) l1Btn.classList.add('active');
-    if (l1BtnText) l1BtnText.textContent = 'DISABLE L1';
+    if (l1Pill) { l1Pill.innerHTML = uiIcon('shield-check', 12); l1Pill.title = 'L1 Status: ACTIVE'; l1Pill.className = 'pill-active pe-st-icon'; }
+    if (l1Btn) { l1Btn.classList.add('active'); l1Btn.title = 'Disable L1 Network Shield'; }
+    if (l1BtnText) l1BtnText.innerHTML = uiIcon('power', 13);
     if (l1Row) l1Row.classList.add('layer-active');
     if (l1Aura) l1Aura.classList.remove('inactive');
     if (l1Badge) { l1Badge.textContent = 'L1 NET: ON'; l1Badge.className = 'badge badge-shield'; }
   } else {
-    if (l1Pill) { l1Pill.textContent = 'BYPASSED'; l1Pill.className = 'pill-inactive'; }
-    if (l1Btn) l1Btn.classList.remove('active');
-    if (l1BtnText) l1BtnText.textContent = 'ENABLE L1';
+    if (l1Pill) { l1Pill.innerHTML = uiIcon('shield-off', 12); l1Pill.title = 'L1 Status: BYPASSED'; l1Pill.className = 'pill-inactive pe-st-icon'; }
+    if (l1Btn) { l1Btn.classList.remove('active'); l1Btn.title = 'Enable L1 Network Shield'; }
+    if (l1BtnText) l1BtnText.innerHTML = uiIcon('power', 13);
     if (l1Row) l1Row.classList.remove('layer-active');
     if (l1Aura) l1Aura.classList.add('inactive');
     if (l1Badge) { l1Badge.textContent = 'L1 NET: OFF'; l1Badge.className = 'badge badge-shield inactive'; }
@@ -1023,16 +1025,16 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
 
   if (state.defenseL2Active) {
     purgeReverseShellParticles();
-    if (l2Pill) { l2Pill.textContent = 'ACTIVE'; l2Pill.className = 'pill-active'; }
-    if (l2Btn) l2Btn.classList.add('active');
-    if (l2BtnText) l2BtnText.textContent = 'DISABLE L2';
+    if (l2Pill) { l2Pill.innerHTML = uiIcon('shield-check', 12); l2Pill.title = 'L2 Status: ACTIVE'; l2Pill.className = 'pill-active pe-st-icon'; }
+    if (l2Btn) { l2Btn.classList.add('active'); l2Btn.title = 'Disable L2 OS Kernel Shield'; }
+    if (l2BtnText) l2BtnText.innerHTML = uiIcon('power', 13);
     if (l2Row) l2Row.classList.add('layer-active');
     if (l2Aura) l2Aura.classList.remove('inactive');
     if (l2Badge) { l2Badge.textContent = 'L2 OS: ON'; l2Badge.className = 'badge badge-shield'; }
   } else {
-    if (l2Pill) { l2Pill.textContent = 'BYPASSED'; l2Pill.className = 'pill-inactive'; }
-    if (l2Btn) l2Btn.classList.remove('active');
-    if (l2BtnText) l2BtnText.textContent = 'ENABLE L2';
+    if (l2Pill) { l2Pill.innerHTML = uiIcon('shield-off', 12); l2Pill.title = 'L2 Status: BYPASSED'; l2Pill.className = 'pill-inactive pe-st-icon'; }
+    if (l2Btn) { l2Btn.classList.remove('active'); l2Btn.title = 'Enable L2 OS Kernel Shield'; }
+    if (l2BtnText) l2BtnText.innerHTML = uiIcon('power', 13);
     if (l2Row) l2Row.classList.remove('layer-active');
     if (l2Aura) l2Aura.classList.add('inactive');
     if (l2Badge) { l2Badge.textContent = 'L2 OS: OFF'; l2Badge.className = 'badge badge-shield inactive'; }
@@ -1055,9 +1057,9 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
   );
 
   if (typeof state.defenseL3Active !== 'boolean') {
-    if (l3Pill) { l3Pill.textContent = 'UNKNOWN'; l3Pill.className = 'pill-inactive'; }
-    if (btn) btn.classList.remove('active');
-    if (btnText) btnText.textContent = 'CHECK L3';
+    if (l3Pill) { l3Pill.innerHTML = uiIcon('circle-dashed', 12); l3Pill.title = 'L3 Status: UNKNOWN'; l3Pill.className = 'pill-inactive pe-st-icon'; }
+    if (btn) { btn.classList.remove('active'); btn.title = 'Check L3 App Shield state'; }
+    if (btnText) btnText.innerHTML = uiIcon('refresh-cw', 13);
     if (l3Row) l3Row.classList.remove('layer-active');
     if (shieldAura) shieldAura.classList.add('inactive');
     if (shieldBadge) {
@@ -1067,9 +1069,9 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
   } else {
     document.getElementById('defense-error').textContent = '';
     if (state.defenseL3Active) {
-      if (l3Pill) { l3Pill.textContent = 'ACTIVE'; l3Pill.className = 'pill-active'; }
-      if (btn) btn.classList.add('active');
-      if (btnText) btnText.textContent = 'DISABLE L3';
+      if (l3Pill) { l3Pill.innerHTML = uiIcon('shield-check', 12); l3Pill.title = 'L3 Status: ACTIVE'; l3Pill.className = 'pill-active pe-st-icon'; }
+      if (btn) { btn.classList.add('active'); btn.title = 'Disable L3 App Shield'; }
+      if (btnText) btnText.innerHTML = uiIcon('power', 13);
       if (l3Row) l3Row.classList.add('layer-active');
       if (shieldAura) shieldAura.classList.remove('inactive');
       if (shieldBadge) {
@@ -1077,9 +1079,9 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
         shieldBadge.className = 'badge badge-shield';
       }
     } else if (l3AnySubActive) {
-      if (l3Pill) { l3Pill.textContent = 'PARTIAL'; l3Pill.className = 'pill-active'; }
-      if (btn) btn.classList.add('active');
-      if (btnText) btnText.textContent = 'ENABLE ALL L3';
+      if (l3Pill) { l3Pill.innerHTML = uiIcon('shield-alert', 12); l3Pill.title = 'L3 Status: PARTIAL'; l3Pill.className = 'pill-active pe-st-icon'; }
+      if (btn) { btn.classList.add('active'); btn.title = 'Enable all L3 sub-flags'; }
+      if (btnText) btnText.innerHTML = uiIcon('power', 13);
       if (l3Row) l3Row.classList.add('layer-active');
       if (shieldAura) shieldAura.classList.remove('inactive');
       if (shieldBadge) {
@@ -1087,9 +1089,9 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
         shieldBadge.className = 'badge badge-shield';
       }
     } else {
-      if (l3Pill) { l3Pill.textContent = 'BYPASSED'; l3Pill.className = 'pill-inactive'; }
-      if (btn) btn.classList.remove('active');
-      if (btnText) btnText.textContent = 'ENABLE L3';
+      if (l3Pill) { l3Pill.innerHTML = uiIcon('shield-off', 12); l3Pill.title = 'L3 Status: BYPASSED'; l3Pill.className = 'pill-inactive pe-st-icon'; }
+      if (btn) { btn.classList.remove('active'); btn.title = 'Enable L3 App Shield'; }
+      if (btnText) btnText.innerHTML = uiIcon('power', 13);
       if (l3Row) l3Row.classList.remove('layer-active');
       if (shieldAura) shieldAura.classList.add('inactive');
       if (shieldBadge) {
@@ -1144,19 +1146,34 @@ function updateDefenseUI(isL3Active, defenseLayers, currentState) {
 }
 
 function updateMetricsUI(metrics) {
-  document.getElementById('metric-established').textContent = metrics.established;
-  document.getElementById('metric-syn-recv').textContent = metrics.syn_recv;
-  document.getElementById('metric-time-wait').textContent = metrics.time_wait;
+  if (!metrics || typeof metrics !== 'object') return;
+  const est = Number(metrics.established) || 0;
+  const syn = Number(metrics.syn_recv) || 0;
+  const tw = Number(metrics.time_wait) || 0;
 
-  // Cập nhật thanh đo phần trăm
-  document.getElementById('meter-established-fill').style.width = `${Math.min(100, (metrics.established / 80) * 100)}%`;
-  document.getElementById('meter-syn-recv-fill').style.width = `${Math.min(100, (metrics.syn_recv / 150) * 100)}%`;
-  document.getElementById('meter-time-wait-fill').style.width = `${Math.min(100, (metrics.time_wait / 40) * 100)}%`;
+  const estEl = document.getElementById('metric-established');
+  const synEl = document.getElementById('metric-syn-recv');
+  const twEl = document.getElementById('metric-time-wait');
+  const estFill = document.getElementById('meter-established-fill');
+  const synFill = document.getElementById('meter-syn-recv-fill');
+  const twFill = document.getElementById('meter-time-wait-fill');
+  const box = document.getElementById('sockets-box');
 
-  if (typeof metrics.syn_recv === 'number' && metrics.syn_recv > state.synPeak) {
-    state.synPeak = metrics.syn_recv;
+  if (estEl) estEl.textContent = String(est);
+  if (synEl) synEl.textContent = String(syn);
+  if (twEl) twEl.textContent = String(tw);
+
+  if (estFill) estFill.style.width = `${Math.min(100, Math.max(est > 0 ? 4 : 0, (est / Math.max(40, est)) * 100))}%`;
+  if (synFill) synFill.style.width = `${Math.min(100, Math.max(syn > 0 ? 4 : 0, (syn / Math.max(100, syn)) * 100))}%`;
+  if (twFill) twFill.style.width = `${Math.min(100, Math.max(tw > 0 ? 4 : 0, (tw / Math.max(80, tw)) * 100))}%`;
+  if (box && metrics.source) {
+    box.title = `TCP socket telemetry (${metrics.source}${metrics.last_updated ? ' · ' + metrics.last_updated : ''})`;
   }
-  renderSynBarChart(state.networkState.syn_history, metrics.syn_recv);
+
+  if (syn > state.synPeak) {
+    state.synPeak = syn;
+  }
+  renderSynBarChart(state.networkState.syn_history, syn);
 }
 
 // ==========================================
@@ -1203,6 +1220,8 @@ function renderArpCacheTable(arpTable, mitmActive) {
 
   const spoofedEntries = Array.isArray(arpTable) ? arpTable.filter((e) => Boolean(e && e.spoofed)) : [];
   const hasSpoof = Boolean(mitmActive || spoofedEntries.length > 0);
+  setInspectorDot('arp-cache-card', hasSpoof ? 'alert' : '');
+  setInspectorDot('mitm-sniffer-card', mitmActive ? 'alert' : '');
   if (hasSpoof) {
     card.classList.add('card-alert-red');
     badge.className = 'badge badge-attack pe-pill-icon';
@@ -1212,11 +1231,11 @@ function renderArpCacheTable(arpTable, mitmActive) {
       const first = spoofedEntries[0];
       if (first) {
         const expectedPart = first.expected_mac && first.expected_mac !== first.mac
-          ? ` (thực tế phải là <code>${escapeHtml(first.expected_mac)}</code>)`
+          ? ` (real: <code>${escapeHtml(first.expected_mac)}</code>)`
           : '';
-        detailEl.innerHTML = `IP <code>${escapeHtml(first.ip || 'unknown')}</code> (${escapeHtml(first.role || 'NODE')}) bị ánh xạ sai sang MAC <code id="spoofed-mac-value">${escapeHtml(first.mac || 'unknown')}</code>${expectedPart}.`;
+        detailEl.innerHTML = `<code>${escapeHtml(first.ip || 'unknown')}</code> -> <code id="spoofed-mac-value">${escapeHtml(first.mac || 'unknown')}</code>${expectedPart}`;
       } else {
-        detailEl.innerHTML = 'Phát hiện trạng thái MitM ARP Spoofing đang hoạt động trên mạng LAN.';
+        detailEl.textContent = 'ARP MitM active';
       }
     }
   } else {
@@ -1339,14 +1358,17 @@ function renderSynBarChart(history, currentVal) {
   }
 
   if (latest >= criticalThreshold) {
+    setInspectorDot('syn-rst-card', 'alert');
     badgeEl.className = 'badge badge-attack pe-pill-icon';
     badgeEl.innerHTML = `${uiIcon('flame', 10)}<span>${usePpsMode ? `SYN FLOOD: ${latest}/s` : 'BACKLOG: FLOODED'}</span>`;
     cardEl.classList.add('card-alert-red');
   } else if (latest >= warnThreshold) {
+    setInspectorDot('syn-rst-card', 'warn');
     badgeEl.className = 'badge badge-mitm pe-pill-icon';
     badgeEl.innerHTML = `${uiIcon('alert-triangle', 10)}<span>${usePpsMode ? `SYN RATE: ${latest}/s` : 'BACKLOG: ELEVATED'}</span>`;
     cardEl.classList.remove('card-alert-red');
   } else {
+    setInspectorDot('syn-rst-card', '');
     badgeEl.className = 'badge badge-normal';
     badgeEl.textContent = 'BACKLOG: STABLE';
     cardEl.classList.remove('card-alert-red');
@@ -1482,6 +1504,7 @@ function renderProcessTree(pstree, revShell) {
   if (countBadge) countBadge.textContent = `${totalProcs} procs`;
 
   if (hasMalicious) {
+    setInspectorDot('pstree-card', 'alert');
     const isSshChain = Boolean(
       revShell &&
         revShell.active &&
@@ -1507,11 +1530,13 @@ function renderProcessTree(pstree, revShell) {
     }
     alertBox.classList.remove('hidden');
   } else if (hasSshChildSession) {
+    setInspectorDot('pstree-card', 'warn');
     card.classList.remove('card-alert-red');
     statusBadge.className = 'badge badge-shield';
     statusBadge.textContent = 'SSH SESSION ACTIVE';
     alertBox.classList.add('hidden');
   } else {
+    setInspectorDot('pstree-card', '');
     card.classList.remove('card-alert-red');
     statusBadge.className = 'badge badge-normal';
     statusBadge.textContent = 'OS: CLEAN';
@@ -1557,6 +1582,7 @@ function renderFdGauge(fdMetrics) {
   if (linearFill) linearFill.style.width = `${Math.max(4, pct)}%`;
 
   if (pct >= 85 || fdMetrics.status === 'EXHAUSTED') {
+    setInspectorDot('fd-gauge-card', 'alert');
     if (arcEl) arcEl.setAttribute('class', 'fd-arc-fill fd-critical');
     if (linearFill) linearFill.className = 'meter-fill fill-red';
     if (statusBadge) {
@@ -1565,6 +1591,7 @@ function renderFdGauge(fdMetrics) {
     }
     if (card) card.classList.add('card-alert-red');
   } else if (pct >= 55 || fdMetrics.status === 'WARNING') {
+    setInspectorDot('fd-gauge-card', 'warn');
     if (arcEl) arcEl.setAttribute('class', 'fd-arc-fill fd-warn');
     if (linearFill) linearFill.className = 'meter-fill fill-yellow';
     if (statusBadge) {
@@ -1573,6 +1600,7 @@ function renderFdGauge(fdMetrics) {
     }
     if (card) card.classList.remove('card-alert-red');
   } else {
+    setInspectorDot('fd-gauge-card', '');
     if (arcEl) arcEl.setAttribute('class', 'fd-arc-fill');
     if (linearFill) linearFill.className = 'meter-fill fill-green';
     if (statusBadge) {
@@ -1617,6 +1645,7 @@ function renderL7AlertsTable(alerts, counters) {
   if (card) {
     card.classList.toggle('card-alert-red', list.some((a) => !a.blocked));
   }
+  setInspectorDot('l7-alerts-card', list.some((a) => !a.blocked) ? 'alert' : list.length > 0 ? 'warn' : '');
 
   if (list.length === 0) {
     listEl.innerHTML = '<div class="sniffer-empty">Standby · Waiting for L7 SQLi / DoS</div>';
@@ -3125,20 +3154,20 @@ function initEventListeners() {
   initProtocolExplorerShellControls();
 }
 
-function setRightPanelTab(tabName) {
-  const nextTab = tabName === 'inspector' ? 'inspector' : 'shield';
-  state.activeRightTab = nextTab;
+function setInspectorDot(cardId, level) {
+  const dot = document.getElementById(`dot-${cardId}`);
+  if (!dot) return;
+  dot.classList.toggle('is-alert', level === 'alert');
+  dot.classList.toggle('is-warn', level === 'warn');
+}
 
-  document.querySelectorAll('.pe-right-tab[data-right-tab]').forEach((btn) => {
-    const active = btn.getAttribute('data-right-tab') === nextTab;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-selected', active ? 'true' : 'false');
-  });
-
+function setRightPanelTab() {
+  // 3-column split layout: both Shield (left) and Inspector (right) stay visible.
   const shieldPane = document.getElementById('pe-right-pane-shield');
   const inspPane = document.getElementById('pe-right-pane-inspector');
-  if (shieldPane) shieldPane.classList.toggle('is-hidden', nextTab !== 'shield');
-  if (inspPane) inspPane.classList.toggle('is-hidden', nextTab !== 'inspector');
+  if (shieldPane) shieldPane.classList.remove('is-hidden');
+  if (inspPane) inspPane.classList.remove('is-hidden');
+  state.activeRightTab = 'inspector';
 }
 
 function selectActiveInspectorCard(cardId, openInspectorTab = true) {
@@ -3161,6 +3190,27 @@ function selectActiveInspectorCard(cardId, openInspectorTab = true) {
 }
 
 function initProtocolExplorerShellControls() {
+  // Sidebar collapse buttons (Left Shield | Right Inspector)
+  const shell = document.querySelector('.pe-app-shell');
+  const leftBtn = document.getElementById('btn-toggle-left-panel');
+  const rightBtn = document.getElementById('btn-toggle-right-panel');
+  const triggerCanvasResize = () => {
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 180);
+  };
+  if (leftBtn && shell) {
+    leftBtn.addEventListener('click', () => {
+      shell.classList.toggle('is-left-collapsed');
+      triggerCanvasResize();
+    });
+  }
+  if (rightBtn && shell) {
+    rightBtn.addEventListener('click', () => {
+      shell.classList.toggle('is-right-collapsed');
+      triggerCanvasResize();
+    });
+  }
+
   // 1. Left Explorer Filter Pills (ALL | ATTACKS | INSPECT)
   document.querySelectorAll('.pe-filter-pill[data-explorer-filter]').forEach((pill) => {
     pill.addEventListener('click', () => {
@@ -4545,16 +4595,13 @@ function renderActiveIpBlocklist() {
     const isAuto = entry.source === 'AUTO_RULE';
     const row = document.createElement('div');
     row.className = `blocklist-row ${isAuto ? 'is-auto' : ''}`;
+    const srcLabel = isAuto ? 'AUTO' : 'MANUAL';
+    const fullReason = entry.rule_id ? `[${entry.rule_id}] ${entry.reason}` : (entry.reason || '');
+    row.title = `${srcLabel} · ${entry.enforcement || 'BOTH'}${fullReason ? ' — ' + fullReason : ''}`;
     row.innerHTML = `
-      <div class="blocklist-row-info">
-        <div class="blocklist-row-top">
-          <span class="blocklist-ip">${escapeHtml(entry.ip)}</span>
-          <span class="blocklist-src-badge ${isAuto ? 'auto' : 'manual'}">${isAuto ? 'AUTO' : 'MANUAL'}</span>
-          <span class="pr-osi-badge">${escapeHtml(entry.enforcement || 'BOTH')}</span>
-        </div>
-        <div class="blocklist-reason" title="${escapeHtml(entry.reason)}">${escapeHtml(entry.rule_id ? `[${entry.rule_id}] ${entry.reason}` : entry.reason)}</div>
-      </div>
-      <button type="button" class="blocklist-unblock-btn" data-unblock-ip="${escapeHtml(entry.ip)}">UNBLOCK</button>
+      <span class="blocklist-ip">${escapeHtml(entry.ip)}</span>
+      <span class="blocklist-meta">${escapeHtml(entry.enforcement || 'BOTH')}</span>
+      <button type="button" class="blocklist-unblock-btn pe-icon-btn" data-unblock-ip="${escapeHtml(entry.ip)}" title="Unblock ${escapeHtml(entry.ip)}" aria-label="Unblock ${escapeHtml(entry.ip)}">${uiIcon('x', 12)}</button>
     `;
     const unblockBtn = row.querySelector('.blocklist-unblock-btn');
     if (unblockBtn) {
@@ -4567,8 +4614,12 @@ function renderActiveIpBlocklist() {
 function showBlocklistFeedback(message, isError = false) {
   const el = document.getElementById('blocklist-feedback');
   if (!el) return;
+  if (!isError) {
+    el.classList.add('hidden');
+    return;
+  }
   el.textContent = message;
-  el.className = `blocklist-feedback ${isError ? 'is-err' : 'is-ok'}`;
+  el.className = 'blocklist-feedback is-err';
   if (state.blocklistFeedbackTimer) clearTimeout(state.blocklistFeedbackTimer);
   state.blocklistFeedbackTimer = setTimeout(() => {
     el.classList.add('hidden');

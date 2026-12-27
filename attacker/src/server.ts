@@ -47,6 +47,7 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
   const runs = new Runs(config, telemetry, options.launch, options.graceMs, options.watchdogMs);
   const mix = new MixOrchestrator(config, runs, telemetry, { l7Runner: options.l7Runner, graceMs: options.graceMs });
   const monitorHost = new URL(config.telemetryUrl).hostname;
+  const godviewOrigin = new URL(config.telemetryUrl).origin;
 
   const server = createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
@@ -60,7 +61,13 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
         res.end(readFileSync(join(attackerRoot, 'public/index.html'))); return;
       }
       if (url.pathname === '/app.js' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); res.end(readFileSync(join(attackerRoot, 'public/app.js'))); return;
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(readFileSync(join(attackerRoot, 'public/app.js'))); return;
+      }
+      if (url.pathname === '/style.css' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(readFileSync(join(attackerRoot, 'public/style.css'))); return;
+      }
+      if (url.pathname === '/vendor/agentation-toolbar.js' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }); res.end(readFileSync(join(attackerRoot, 'public/vendor/agentation-toolbar.js'))); return;
       }
       if (url.pathname === '/style.css' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' }); res.end(readFileSync(join(attackerRoot, 'public/style.css'))); return;
@@ -102,6 +109,32 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
       }
 
       if (url.pathname === '/api/v1/scenarios' && req.method === 'GET') { send(200, scenarios.map(({ script: _, ...s }) => ({ ...s, execution_mode: executionMode(s.id) }))); return; }
+      if (url.pathname === '/api/v1/edge-cases' && req.method === 'GET') {
+        try {
+          const upstream = await fetch(`${godviewOrigin}/api/edge-cases`, { signal: AbortSignal.timeout(5000) });
+          const data = await upstream.json();
+          send(upstream.status, data);
+        } catch (err) {
+          send(502, { error: err instanceof Error ? `God-View edge-cases unreachable: ${err.message}` : 'God-View edge-cases unreachable' });
+        }
+        return;
+      }
+      if (url.pathname === '/api/v1/edge-cases/run' && req.method === 'POST') {
+        const body = await jsonBody(req);
+        try {
+          const upstream = await fetch(`${godviewOrigin}/api/edge-cases/run`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(25000),
+          });
+          const data = await upstream.json();
+          send(upstream.status, data);
+        } catch (err) {
+          send(502, { error: err instanceof Error ? `God-View edge-case runner failed: ${err.message}` : 'God-View edge-case runner failed' });
+        }
+        return;
+      }
       if (url.pathname === '/api/v1/mix/scenarios' && req.method === 'GET') { send(200, mixCatalog()); return; }
       if (url.pathname === '/api/v1/mix/status' && req.method === 'GET') { send(200, mix.status()); return; }
       if (url.pathname === '/api/v1/mix/campaigns' && req.method === 'GET') { send(200, mix.listCampaigns()); return; }
