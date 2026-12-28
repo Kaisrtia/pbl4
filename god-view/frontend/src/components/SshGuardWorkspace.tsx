@@ -167,7 +167,7 @@ export function SshGuardWorkspace({
         <section className="gv-card ssh-sessions-card">
           <div className="gv-card-header">
             <div className="gv-card-title">
-              SSH SESSIONS &amp; FORENSIC TIMELINE
+              SSH SESSIONS
               <span className="gv-badge">{sessions.length}</span>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
@@ -277,7 +277,7 @@ export function SshGuardWorkspace({
 
             <div className="ssh-timeline-pane">
               <div className="ssh-sub-head">
-                <span>FORENSIC COMMAND &amp; SFTP LOG (OFF-HOST SIEM)</span>
+                <span>COMMAND</span>
                 <span className="ssh-mono-muted">
                   {selectedSession
                     ? `${selectedSession.user}@${selectedSession.src_ip} (${selectedSession.commands?.length || 0} events)`
@@ -315,12 +315,7 @@ export function SshGuardWorkspace({
         <div className="ssh-right-col">
           <section className="gv-card ssh-keys-card">
             <div className="gv-card-header">
-              <div className="gv-card-title">
-                SSH KEY ROTATION
-                <span className="gv-badge ok">
-                  {sshSecurity.authorized_keys_backup_active ? 'BACKUP ACTIVE' : 'AUTO-BACKUP'}
-                </span>
-              </div>
+              <div className="gv-card-title">SSH AUTHORIZED KEY</div>
             </div>
             <div className="ssh-card-body">
               <div className="ssh-key-list">
@@ -376,7 +371,7 @@ export function SshGuardWorkspace({
 
           <section className="gv-card ssh-backdoor-card">
             <div className="gv-card-header">
-              <div className="gv-card-title">BACKDOOR &amp; PERSISTENCE SCANNER</div>
+              <div className="gv-card-title">BACKDOOR</div>
               <button
                 type="button"
                 disabled={busy}
