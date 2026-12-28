@@ -504,13 +504,8 @@ export function App() {
           </button>
         </header>
 
-        <div className="tb-strip">
-          <span>
-            {config
-              ? `Attacker ${config.attacker_ip} → Target ${config.target_ip} · SSH :${config.ssh_port} · HTTP :${config.http_port} | Pending telemetry: ${config.telemetry.pending}${config.telemetry.delivery_error ? ` · God-View err: ${config.telemetry.delivery_error}` : ''}`
-              : 'Waiting for controller connection…'}
-          </span>
-          {notice && (
+        {notice && (
+          <div className="tb-strip">
             <button
               type="button"
               role="status"
@@ -528,8 +523,8 @@ export function App() {
             >
               {notice}
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         <main
           ref={workspaceRef}
@@ -654,10 +649,6 @@ export function App() {
                         <option key={f} value={f} />
                       ))}
                     </datalist>
-
-                    <p style={{ margin: 0, fontSize: 11, color: 'var(--text-dim)' }}>
-                      Chế độ thực thi: <code>real</code>. Khiên phòng thủ do God-View điều khiển.
-                    </p>
                   </>
                 )}
               </div>
@@ -713,20 +704,6 @@ export function App() {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-dim)' }}>
-                    {selectedRun ? selectedRun.run_id.slice(0, 12) : '—'}
-                  </span>
-                  <span
-                    className={`wb-badge ${
-                      selectedRun?.state === 'COMPLETED' || selectedRun?.state === 'RUNNING'
-                        ? 'ok'
-                        : selectedRun?.state === 'FAILED'
-                          ? 'err'
-                          : ''
-                    }`}
-                  >
-                    {selectedRun?.state || '—'}
-                  </span>
                   <button
                     type="button"
                     className={`wb-btn wb-btn-xs ${autoScroll ? 'wb-btn-amber' : ''}`}
