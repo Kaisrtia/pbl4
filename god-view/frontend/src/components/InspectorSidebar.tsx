@@ -372,28 +372,20 @@ export function InspectorSidebar({
         {activeCard === 'l7-alerts-card' && (() => {
           const risk = osL7State.l7_risk;
           const threshold = risk && risk.score_threshold > 0 ? risk.score_threshold : 30;
-          const isIpBanned = Boolean(
-            risk?.auto_blocked ||
-              (risk?.client_ip && activeBlocklist.some((b) => b.ip === risk.client_ip)),
-          );
           let score: number | null = null;
           if (risk) {
-            if (isIpBanned) {
-              score = risk.risk_score;
-            } else {
-              const elapsedMs =
-                riskClock.key === l7RiskKey ? Math.max(0, riskClock.nowMs - riskClock.baseMs) : 0;
-              score =
-                elapsedMs > 30_000
-                  ? 0
-                  : Math.round(risk.risk_score * Math.pow(0.5, elapsedMs / 15_000) * 10) / 10;
-            }
+            const elapsedMs =
+              riskClock.key === l7RiskKey ? Math.max(0, riskClock.nowMs - riskClock.baseMs) : 0;
+            score =
+              elapsedMs > 30_000
+                ? 0
+                : Math.round(risk.risk_score * Math.pow(0.5, elapsedMs / 15_000) * 10) / 10;
           }
           const pct = score !== null ? Math.min(100, Math.round((score / threshold) * 100)) : 0;
           const scoreCls =
             score === null
               ? ''
-              : score >= threshold || isIpBanned
+              : score >= threshold
                 ? 'is-high'
                 : score >= threshold * 0.5
                   ? 'is-elevated'
