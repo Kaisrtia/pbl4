@@ -186,30 +186,6 @@ export function AnalyticsWorkspace({
       </div>
 
       <div className="gv-side-body">
-        <div className="gv-kpi-grid">
-          <div className="gv-kpi-card">
-            <div className="gv-kpi-label">L1 · NETWORK</div>
-            <div className="gv-kpi-val">{analytics.l1.total}</div>
-            <div className="gv-kpi-sub">
-              Blocked: {analytics.l1.blocked} · Exploited: {analytics.l1.exploited}
-            </div>
-          </div>
-          <div className="gv-kpi-card">
-            <div className="gv-kpi-label">L2 · OS KERNEL</div>
-            <div className="gv-kpi-val">{analytics.l2.total}</div>
-            <div className="gv-kpi-sub">
-              Blocked: {analytics.l2.blocked} · Exploited: {analytics.l2.exploited}
-            </div>
-          </div>
-          <div className="gv-kpi-card">
-            <div className="gv-kpi-label">L3 · APP L7</div>
-            <div className="gv-kpi-val">{analytics.l3.total}</div>
-            <div className="gv-kpi-sub">
-              Blocked: {analytics.l3.blocked} · Exploited: {analytics.l3.exploited}
-            </div>
-          </div>
-        </div>
-
         <div className="gv-charts-grid">
           <div className="gv-chart-box">
             <div className="gv-section-title">
