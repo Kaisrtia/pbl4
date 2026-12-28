@@ -510,7 +510,7 @@ export function AnalyticsWorkspace({
 
           <div className="gv-chart-box">
             <div className="gv-section-title" style={{ flexWrap: 'wrap', gap: 6 }}>
-              <span>L1 ARP ANOMALY (30s)</span>
+              <span>ARP ANOMALY</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {arpSeries.length === 0 ? (
                   <span className="mono" style={{ fontWeight: 700, color: '#059669' }}>
@@ -549,7 +549,7 @@ export function AnalyticsWorkspace({
 
           <div className="gv-chart-box">
             <div className="gv-section-title" style={{ flexWrap: 'wrap', gap: 6 }}>
-              <span>L3 DDoS RISK SCORE (30s)</span>
+              <span>DDoS RISK SCORE</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {l7Series.length === 0 ? (
                   <span className="mono" style={{ fontWeight: 700, color: '#059669' }}>
