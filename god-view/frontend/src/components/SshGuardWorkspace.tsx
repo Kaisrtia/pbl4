@@ -186,12 +186,7 @@ export function SshGuardWorkspace({
 
           <div className="ssh-sessions-split">
             <div className="ssh-session-list" aria-live="polite">
-              {sessions.length === 0 ? (
-                <div className="ssh-empty">
-                  Chờ phiên SSH (log Fingerprint / SFTP / exec đẩy về SIEM)…
-                </div>
-              ) : (
-                sessions.map((s) => {
+              {sessions.map((s) => {
                   const isSel = s.session_id === selectedSession?.session_id;
                   const stateTag = s.contained
                     ? { label: 'CONTAINED', cls: 'ok' }
@@ -263,8 +258,7 @@ export function SshGuardWorkspace({
                       )}
                     </div>
                   );
-                })
-              )}
+                })}
             </div>
 
             <div className="ssh-timeline-pane">
@@ -277,13 +271,8 @@ export function SshGuardWorkspace({
                 </span>
               </div>
               <div className="ssh-timeline-list">
-                {!selectedSession ||
-                !Array.isArray(selectedSession.commands) ||
-                selectedSession.commands.length === 0 ? (
-                  <div className="ssh-empty">
-                    Chưa có lệnh/SFTP nào được ghi nhận cho phiên này.
-                  </div>
-                ) : (
+                {selectedSession &&
+                  Array.isArray(selectedSession.commands) &&
                   selectedSession.commands.map((c, idx) => {
                     const tStr = c.timestamp
                       ? new Date(c.timestamp).toTimeString().slice(0, 8)
@@ -296,8 +285,7 @@ export function SshGuardWorkspace({
                         <span className="ssh-cmd-text">{c.command || ''}</span>
                       </div>
                     );
-                  })
-                )}
+                  })}
               </div>
             </div>
           </div>
@@ -373,12 +361,7 @@ export function SshGuardWorkspace({
               </button>
             </div>
             <div className="ssh-card-body">
-              {!scanReport ? (
-                <div className="ssh-empty">
-                  Bấm QUÉT BACKDOOR để kiểm tra 4 vị trí cửa hậu trên Máy 1 (authorized_keys,
-                  cron/systemd, user/sudoers, port lạ).
-                </div>
-              ) : findings.length === 0 ? (
+              {!scanReport ? null : findings.length === 0 ? (
                 <div className="ssh-tag ok" style={{ alignSelf: 'flex-start' }}>
                   Không phát hiện cửa hậu mới so với baseline khởi động.
                 </div>
