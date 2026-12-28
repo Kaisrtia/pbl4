@@ -134,6 +134,10 @@ class Firewall:
             except ERRORS:
                 failed.append("arp")
         try:
+            self.ssh_policy.kill_active_sessions()
+        except ERRORS:
+            pass
+        try:
             self.key_manager.restore()
         except ERRORS:
             failed.append("authorized_keys")
@@ -151,7 +155,9 @@ class Firewall:
             pass
         elapsed = time.monotonic() - start
         return {"success": not failed and elapsed < 3, "failed": failed,
-                "duration_ms": round(elapsed * 1000, 2), "scope": "target-tv2"}
+                "duration_ms": round(elapsed * 1000, 2), "scope": "target-tv2",
+                "authorized_keys": self.key_manager.list_keys(),
+                "authorized_keys_backup_active": self.key_manager.backup_active}
 
     def os_shield(self, enabled):
         ssh_state = self.ssh_policy.apply(enabled)
@@ -290,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Agent(HTTPServer):
     def verify_request(self, request, client_address):
-        request.settimeout(1)
+        request.settimeout(3)
         return client_address[0] == self.firewall.scope.monitor
 
 
@@ -320,7 +326,11 @@ def main():
                 firewall.binding(True)
             if ssh_audit:
                 ssh_audit.start()
-            print(f"TV2 Defense Agent · {scope.target}:18080 · Monitor {scope.monitor} · SSH Guard + Audit ON", flush=True)
+            print(
+                f"TV2 Defense Agent · {scope.target}:18080 · Monitor {scope.monitor} · "
+                f"SSH Guard + Audit ON · Keys {firewall.key_manager.path}",
+                flush=True,
+            )
             while not stop.is_set():
                 server.handle_request()
         finally:

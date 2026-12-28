@@ -26,6 +26,17 @@ ALLOWED_PUBKEY_TYPES = frozenset({
 DEFAULT_DROPIN_PATH = Path("/etc/ssh/sshd_config.d/99-pbl4-l2.conf")
 DEFAULT_SSHD_CONFIG = Path("/etc/ssh/sshd_config")
 STANDARD_LAB_PORTS = frozenset({22, 8000, 18000, 18080})
+DEMO_BACKDOOR_MARKERS = ("pbl4-demo-backdoor-key",)
+
+
+def _strip_demo_backdoor_lines(raw_bytes):
+    """Remove any leftover lab demo backdoor keys so baseline/restore is always clean."""
+    text = raw_bytes.decode("utf-8", errors="replace")
+    kept = [
+        line for line in text.splitlines(keepends=True)
+        if not any(marker in line for marker in DEMO_BACKDOOR_MARKERS)
+    ]
+    return "".join(kept).encode("utf-8")
 
 
 def run_sys(*args, check=True, timeout=2.0):
@@ -138,11 +149,12 @@ class AuthorizedKeysManager:
 
     def _capture_startup_snapshot(self):
         """Capture clean baseline at agent startup so even out-of-band SSH edits
-        (like an attacker planting a backdoor key) are 100% reverted on RESET LAB / Ctrl+C."""
+        (like an attacker planting a backdoor key) are 100% reverted on RESET LAB / Ctrl+C.
+        Any leftover demo backdoor markers are excluded from the clean baseline."""
         if self.path.exists():
             st = self.path.stat()
             self._original_existed = True
-            self._original_bytes = self.path.read_bytes()
+            self._original_bytes = _strip_demo_backdoor_lines(self.path.read_bytes())
             self._original_mode = st.st_mode & 0o777
             self.uid = st.st_uid
             self.gid = st.st_gid
@@ -530,7 +542,11 @@ class BackdoorScanner:
         return ports
 
     def _capture_snapshot(self):
-        keys = {k["fingerprint"] for k in self.key_manager.list_keys()}
+        keys = {
+            k["fingerprint"]
+            for k in self.key_manager.list_keys()
+            if not any(marker in (k.get("comment") or "") for marker in DEMO_BACKDOOR_MARKERS)
+        }
         tasks = self._read_scheduled_tasks()
         users, _ = self._read_users_and_sudoers()
         ports = self._read_listening_ports()

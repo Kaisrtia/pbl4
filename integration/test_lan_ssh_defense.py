@@ -93,6 +93,29 @@ class AuthorizedKeysLifecycleTests(unittest.TestCase):
         self.assertEqual(self.auth_path.read_text(encoding="utf-8"), self.original_text)
         self.assertNotIn("evil@hacker", self.auth_path.read_text(encoding="utf-8"))
 
+    def test_preexisting_demo_backdoor_key_detected_and_deleted_on_reset(self):
+        demo_bd = (
+            "ssh-ed25519 "
+            + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519" + b"X" * 36).decode("ascii")
+            + " pbl4-demo-backdoor-key"
+        )
+        # Simulate Machine 1 starting lan_defense.py when a leftover demo backdoor key is ALREADY in authorized_keys
+        self.auth_path.write_text(self.original_text + demo_bd + "\n", encoding="utf-8")
+        mgr = AuthorizedKeysManager(ssh_user="lab", authorized_keys_path=self.auth_path)
+        with patch.object(BackdoorScanner, "_read_listening_ports", return_value={22, 18000}):
+            scanner = BackdoorScanner(mgr)
+            report = scanner.scan()
+        self.assertEqual(report["status"], "SUSPICIOUS")
+        self.assertTrue(any(f["category"] == "authorized_keys" for f in report["findings"]))
+        self.assertTrue(mgr.backup_active)
+
+        # RESET LAB calls restore() -> demo backdoor key MUST be deleted from disk
+        res = mgr.restore()
+        self.assertTrue(res["restored"])
+        self.assertEqual(self.auth_path.read_text(encoding="utf-8"), self.original_text)
+        self.assertNotIn("pbl4-demo-backdoor-key", self.auth_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(mgr.list_keys()), 2)
+
 
 class SshPolicyManagerTests(unittest.TestCase):
     def setUp(self):
