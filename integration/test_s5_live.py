@@ -130,7 +130,10 @@ print(len(packets),flush=True)
             assert result['cleanup_pending'] is False, result
             assert not any(e['type'] == 'error' for e in events), events
             assert result['measurements']['send_calls_succeeded'] > 0, result
-            assert result['measurements']['restore_send_calls_succeeded'] == 6, result
+            restored = result['measurements']['restore_send_calls_by_endpoint']
+            assert restored['target'] == 6, result
+            assert restored['client'] in ((0, 6) if mode == 'cancelled' else (6,)), result
+            assert result['measurements']['restore_send_calls_succeeded'] == sum(restored.values()), result
             if mode == 'static_arp':
                 assert all(r.get('lladdr') == client['mac'] and 'PERMANENT' in r.get('state', []) for r in rows), rows
             else:

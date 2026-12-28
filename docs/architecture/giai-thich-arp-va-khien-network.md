@@ -1,5 +1,7 @@
 # Hiểu ARP Spoofing S2 và khiên Network L1 trong PBL4
 
+> Cập nhật 28/12/2026 — Worker đã được nâng cấp sang ARP hai chiều. Xem [luồng hai chiều và khôi phục](arp-hai-chieu.md) trước khi đọc tài liệu này. Các phần bên dưới mô tả snapshot ngày 27/12, bao gồm worker một chiều và giới hạn observer tại thời điểm đó. Khiên L1 trên Server vẫn chỉ bảo vệ binding Client tại Server.
+
 Tài liệu dành cho thành viên Máy 2 cần hiểu nguyên lý, luồng thực thi và giới hạn bằng chứng của dự án để giải thích khi demo hoặc bảo vệ đồ án.
 
 Đối chiếu ngày 27/12/2026 với working tree trên nhánh `develop-2`, commit nền `266b242`. Working tree đang có thay đổi local ở worker ARP, giao diện và kiểm thử. Phần PacketObserver và tab Loot dưới đây mô tả cả những thay đổi local đó. Vì vậy, một máy chỉ checkout commit nền có thể chưa có cùng chức năng.

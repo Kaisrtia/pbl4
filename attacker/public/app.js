@@ -59,7 +59,7 @@ const TARGET_FILE_SUGGESTIONS = [
 
 const DEFAULT_SCENARIOS = [
   { id: 'S1', layer: 'L2', name: 'SSH tới máy server', description: 'Kết nối SSH thật tới Target Server, đọc file theo tên hoặc đường dẫn tùy chọn qua SFTP và giữ phiên.', defaults: { hold_sec: 5, target_file: 'rd-confidential-hardware-blueprint.pdf' } },
-  { id: 'S2', layer: 'L1', name: 'ARP Spoofing (L2 MitM)', description: 'Đầu độc bảng ARP và khôi phục hai endpoint sau khi hoàn tất.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
+  { id: 'S2', layer: 'L1', name: 'ARP Spoofing (L2 MitM)', description: 'ARP hai chiều giữa Target và Client, khôi phục ánh xạ từng phía khi kết thúc hoặc dừng.', defaults: { duration_sec: 8, interval_sec: 2, observe: 1 } },
   { id: 'S3', layer: 'L3', name: 'DDoS tầng ứng dụng (L7)', description: 'Bắn đồng thời nhiều luồng HTTP nặng (GET /api/reports/analytics) kiểm chứng Khiên L3 Rate Limit & Auto-Block.', defaults: { concurrency: 6, duration_sec: 8, interval_ms: 200, iterations: 80000 } },
 ];
 

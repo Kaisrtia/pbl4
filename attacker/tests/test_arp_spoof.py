@@ -14,8 +14,8 @@ import common
 class ForwardingTests(unittest.TestCase):
     def test_round_trip_and_partial_setup_failure_restore_original_settings(self):
         for initial in ('0', '1'):
-            for fail in (False, True):
-                with self.subTest(initial=initial, fail=fail), tempfile.TemporaryDirectory() as tmp:
+            for fail_at in (None, 0, 2, 3):
+                with self.subTest(initial=initial, fail_at=fail_at), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
                     (root / 'ip_forward').write_text(initial)
                     for iface in ('all', 'default', 'eth0', 'other0'):
@@ -25,9 +25,15 @@ class ForwardingTests(unittest.TestCase):
                             (directory / key).write_text(value)
                     before = {str(p): p.read_text().strip() for p in root.rglob('*') if p.is_file()}
                     with patch.object(arp, 'SYSCTL', root), patch.object(arp, 'command') as command:
-                        forwarding = arp.Forwarding('eth0', '192.168.1.10', '192.168.1.30', '02:00:00:00:00:10', 'test')
-                        if fail:
-                            command.side_effect = [PermissionError(), Mock()]
+                        forwarding = arp.Forwarding('eth0', '192.168.1.10', '192.168.1.30', '02:00:00:00:00:10', '02:00:00:00:00:30', 'test')
+                        calls = []
+                        def invoke(*args):
+                            calls.append(args)
+                            if len(calls) - 1 == fail_at:
+                                raise PermissionError()
+                            return Mock()
+                        command.side_effect = invoke
+                        if fail_at is not None:
                             with self.assertRaises(PermissionError):
                                 forwarding.enable()
                         else:
@@ -36,6 +42,18 @@ class ForwardingTests(unittest.TestCase):
                             self.assertEqual((root / 'conf/eth0/send_redirects').read_text().strip(), '0')
                             self.assertEqual((root / 'conf/other0/forwarding').read_text().strip(), initial)
                         self.assertEqual(forwarding.restore(), [])
+                        inserted = [c[c.index('1') + 1:] for c in calls if '-I' in c]
+                        deleted = [c[c.index('FORWARD') + 1:] for c in calls if '-D' in c]
+                        self.assertEqual(deleted, list(reversed(inserted)))
+                        if fail_at is None:
+                            self.assertEqual(len(inserted), 2)
+                            for rule, src, dst, mac in zip(inserted,
+                                    ('192.168.1.10', '192.168.1.30'),
+                                    ('192.168.1.30', '192.168.1.10'),
+                                    ('02:00:00:00:00:10', '02:00:00:00:00:30')):
+                                self.assertEqual(rule[rule.index('-s') + 1], src)
+                                self.assertEqual(rule[rule.index('-d') + 1], dst)
+                                self.assertEqual(rule[rule.index('--mac-source') + 1], mac)
                     self.assertEqual(before, {str(p): p.read_text().strip() for p in root.rglob('*') if p.is_file()})
 
     def test_rejects_invalid_addresses_and_limits(self):
@@ -62,11 +80,17 @@ class ArpTests(unittest.TestCase):
     def tearDown(self):
         common.reset_stop()
 
-    def exercise(self, cancel=False, send_fail=False, restore_fail=False, setup_fail=False):
+    def exercise(self, cancel=False, send_fail=False, restore_fail=False, setup_fail=False,
+                 second_send_fail=False, restore_client_fail=False, cancel_between=False):
         packets = []
         def send(packet):
             packets.append(packet)
-            if (send_fail and len(packets) == 1) or (restore_fail and len(packets) > 1):
+            is_restore = packet[self.scapy.ARP].hwsrc != '02:00:00:00:00:20'
+            if cancel_between and len(packets) == 1:
+                common.request_stop(None, None)
+            if ((send_fail and len(packets) == 1) or (second_send_fail and len(packets) == 2)
+                    or (restore_fail and is_restore)
+                    or (restore_client_fail and is_restore and packet[self.scapy.ARP].pdst == '192.168.1.30')):
                 raise OSError('send failed')
         sender = Mock()
         sender.send.side_effect = send
@@ -74,6 +98,7 @@ class ArpTests(unittest.TestCase):
                 patch.object(arp, 'discover', side_effect=['02:00:00:00:00:10', '02:00:00:00:00:30']), \
                 patch.object(self.scapy.conf, 'L2socket', return_value=sender), \
                 patch.object(arp, 'Forwarding') as forwarding, patch.object(arp, 'event'), \
+                patch.object(arp.PacketObserver, 'start', return_value=False), \
                 patch.object(arp.time, 'sleep'), patch.object(arp, 'wait_stop') as wait, \
                 patch.object(arp.time, 'monotonic', side_effect=[0, 0, 0, 2]):
             forwarding.return_value.restore.return_value = []
@@ -91,15 +116,23 @@ class ArpTests(unittest.TestCase):
         for cancel, send_fail in ((False, False), (True, False), (False, True)):
             with self.subTest(cancel=cancel, send_fail=send_fail):
                 packets, out = self.exercise(cancel=cancel, send_fail=send_fail)
-                self.assertEqual(len(packets), 7)
+                self.assertEqual(len(packets), 7 if send_fail else 14)
+                poison_count = 1 if send_fail else 2
                 for i, packet in enumerate(packets):
-                    self.assertEqual(packet[self.scapy.Ether].dst, '02:00:00:00:00:10')
+                    to_target = packet[self.scapy.ARP].pdst == '192.168.1.10'
+                    destination_mac = '02:00:00:00:00:10' if to_target else '02:00:00:00:00:30'
+                    real_mac = '02:00:00:00:00:30' if to_target else '02:00:00:00:00:10'
+                    self.assertEqual(packet[self.scapy.Ether].dst, destination_mac)
+                    self.assertEqual(packet[self.scapy.ARP].hwdst, destination_mac)
                     self.assertEqual(packet[self.scapy.ARP].op, 2)
-                    self.assertEqual(packet[self.scapy.ARP].psrc, '192.168.1.30')
-                    self.assertEqual(packet[self.scapy.ARP].pdst, '192.168.1.10')
-                    self.assertEqual(packet[self.scapy.ARP].hwsrc, '02:00:00:00:00:20' if i == 0 else '02:00:00:00:00:30')
+                    self.assertEqual(packet[self.scapy.ARP].psrc, '192.168.1.30' if to_target else '192.168.1.10')
+                    self.assertEqual(packet[self.scapy.ARP].hwsrc, '02:00:00:00:00:20' if i < poison_count else real_mac)
                 self.assertFalse(out['cleanup_pending'])
                 self.assertFalse(out['measurements']['target_cache_verified'])
+                self.assertFalse(out['measurements']['client_cache_verified'])
+                self.assertEqual(out['measurements']['restore_send_calls_by_endpoint'],
+                                 {'target': 6, 'client': 0 if send_fail else 6})
+                common.reset_stop()
 
     def test_setup_failure_never_poisons_and_restore_failure_is_reported(self):
         packets, out = self.exercise(setup_fail=True)
@@ -107,7 +140,27 @@ class ArpTests(unittest.TestCase):
         self.assertEqual(out['outcome'], 'INCONCLUSIVE')
         _, out = self.exercise(restore_fail=True)
         self.assertTrue(out['cleanup_pending'])
-        self.assertIn('arp_restore', out['measurements']['cleanup_errors'])
+        self.assertIn('arp_restore_target', out['measurements']['cleanup_errors'])
+        self.assertIn('arp_restore_client', out['measurements']['cleanup_errors'])
+
+    def test_partial_send_and_per_endpoint_restore_failure(self):
+        packets, out = self.exercise(second_send_fail=True)
+        self.assertEqual(len(packets), 14)
+        self.assertEqual(out['measurements']['send_calls_by_endpoint'], {'target': 1, 'client': 0})
+        self.assertEqual(out['measurements']['restore_send_calls_by_endpoint'], {'target': 6, 'client': 6})
+        self.assertFalse(out['cleanup_pending'])
+        self.assertEqual(out['outcome'], 'INCONCLUSIVE')
+        _, out = self.exercise(restore_client_fail=True)
+        self.assertEqual(out['measurements']['restore_send_calls_by_endpoint'], {'target': 6, 'client': 0})
+        self.assertEqual(out['measurements']['cleanup_errors'], ['arp_restore_client'])
+        self.assertTrue(out['cleanup_pending'])
+
+    def test_stop_between_endpoints_restores_only_the_attempted_side(self):
+        packets, out = self.exercise(cancel_between=True)
+        self.assertEqual(len(packets), 7)
+        self.assertEqual(out['measurements']['restore_send_calls_by_endpoint'], {'target': 6, 'client': 0})
+        self.assertEqual(out['outcome'], 'INCONCLUSIVE')
+        self.assertFalse(out['cleanup_pending'])
 
     def test_mac_discovery_rejects_conflict_and_pinned_mismatch(self):
         s = self.scapy

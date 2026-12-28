@@ -34,7 +34,7 @@ export const hostScenarios = [
     layer: 'L1' as DefenseLayer,
     name: 'ARP Spoofing (L2 MitM)',
     script: 'arp_spoof.py',
-    description: 'ARP Reply thật tới Target, giả mạo IP Client. Chuyển tiếp IPv4 trên Attacker và gửi ARP khôi phục khi dừng.',
+    description: 'ARP hai chiều giữa Target và Client. Chuyển tiếp IPv4 trên Attacker, khôi phục ánh xạ từng phía khi kết thúc hoặc dừng.',
     defaults: { duration_sec: 8, interval_sec: 2, observe: 1 },
   },
 ] as const;
