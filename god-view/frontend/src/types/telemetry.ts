@@ -117,6 +117,16 @@ export interface L7AlertItem {
   detail?: string;
 }
 
+export interface L7RiskSummary {
+  client_ip: string;
+  risk_score: number;
+  score_threshold: number;
+  violation_count: number;
+  auto_blocked: boolean;
+  defense_action: string;
+  updated_at: string;
+}
+
 export interface OsL7State {
   pstree: ProcessNode[];
   reverse_shell: ReverseShellState;
@@ -126,6 +136,7 @@ export interface OsL7State {
     heavy_dos?: number;
     [key: string]: number | undefined;
   };
+  l7_risk?: L7RiskSummary | null;
 }
 
 export interface TelemetryLog {

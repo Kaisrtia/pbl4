@@ -90,6 +90,10 @@ export class L7IpBlockGuard implements CanActivate {
       metadata: {
         l7_ip_ban: true,
         l7_auto_blocked: updated.mode === 'AUTO',
+        l7_violation_count: updated.violation_count,
+        l7_risk_score:
+          updated.risk_score ?? this.ipBlocklistService.getScoreThreshold(),
+        l7_score_threshold: this.ipBlocklistService.getScoreThreshold(),
         l7_block_entry: updated,
       },
     });

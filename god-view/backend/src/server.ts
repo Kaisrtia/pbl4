@@ -416,6 +416,7 @@ function createCleanOsL7State(): OsAndL7AttackState {
     },
     l7_alerts: [],
     l7_counters: { heavy_dos_count: 0 },
+    l7_risk: null,
     last_updated: new Date().toISOString(),
   };
 }
@@ -541,6 +542,27 @@ function updateOsAndL7FromLog(log: TelemetryLog) {
     log.defense_action === 'blocked';
 
   osL7State.l7_counters.heavy_dos_count += 1;
+
+  const meta =
+    log.metadata && typeof log.metadata === 'object'
+      ? (log.metadata as Record<string, unknown>)
+      : null;
+  if (meta && typeof meta.l7_risk_score === 'number') {
+    osL7State.l7_risk = {
+      client_ip: log.client_ip || config.nodes.attacker,
+      risk_score: meta.l7_risk_score,
+      score_threshold:
+        typeof meta.l7_score_threshold === 'number' && meta.l7_score_threshold > 0
+          ? meta.l7_score_threshold
+          : 30,
+      violation_count:
+        typeof meta.l7_violation_count === 'number' ? meta.l7_violation_count : 1,
+      auto_blocked: Boolean(meta.l7_auto_blocked || meta.l7_ip_ban),
+      defense_action: String(log.defense_action || (blocked ? 'blocked' : 'allowed')),
+      updated_at: ts,
+    };
+  }
+
   appendL7Alert({
     timestamp: ts,
     category: 'HEAVY_DOS',

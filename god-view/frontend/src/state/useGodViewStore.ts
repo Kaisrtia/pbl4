@@ -110,6 +110,7 @@ const INITIAL_OS_L7: OsL7State = {
   reverse_shell: { active: false },
   l7_alerts: [],
   l7_counters: { heavy_dos_count: 0 },
+  l7_risk: null,
 };
 
 function normalizeNetworkState(raw?: Partial<NetworkState> | null): NetworkState {
@@ -148,6 +149,7 @@ function normalizeOsL7State(raw?: Partial<OsL7State> | null): OsL7State {
     reverse_shell: raw?.reverse_shell ? { ...raw.reverse_shell } : { active: false },
     l7_alerts: Array.isArray(raw?.l7_alerts) ? raw.l7_alerts : [],
     l7_counters: raw?.l7_counters ?? { heavy_dos_count: 0 },
+    l7_risk: raw?.l7_risk ?? null,
   };
 }
 
@@ -394,8 +396,9 @@ export function useGodViewStore() {
       setTrafficTimeline(seededTraffic);
     });
 
-    socket.on('GOD_VIEW_UPDATE', (payload: { log?: TelemetryLog; metrics?: SocketMetrics }) => {
+    socket.on('GOD_VIEW_UPDATE', (payload: { log?: TelemetryLog; metrics?: SocketMetrics; os_l7_state?: OsL7State }) => {
       if (payload?.metrics) setMetrics(payload.metrics);
+      if (payload?.os_l7_state) setOsL7State(normalizeOsL7State(payload.os_l7_state));
       if (payload?.log && isVisibleAttackTag(payload.log.attack_tag)) {
         const log = payload.log;
         currentSecPacketsRef.current += 1;

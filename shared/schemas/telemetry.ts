@@ -283,6 +283,19 @@ export interface L7AttackCounters {
 }
 
 /**
+ * Điểm phạt tích lũy L7 (Weighted Exponential Decay, ngưỡng mặc định 30 điểm)
+ */
+export interface L7RiskSummary {
+  client_ip: string;
+  risk_score: number;
+  score_threshold: number;
+  violation_count: number;
+  auto_blocked: boolean;
+  defense_action: string;
+  updated_at: string;
+}
+
+/**
  * Tổng hợp trạng thái giám sát HĐH (S1 SSH) & Tầng Ứng dụng L7 (S3 DDoS) trên God-View
  */
 export interface OsAndL7AttackState {
@@ -291,6 +304,7 @@ export interface OsAndL7AttackState {
   reverse_shell: ReverseShellStatus;
   l7_alerts: L7SecurityAlert[];
   l7_counters: L7AttackCounters;
+  l7_risk?: L7RiskSummary | null;
   last_updated: string;
 }
 

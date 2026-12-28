@@ -348,38 +348,97 @@ export function InspectorSidebar({
         )}
 
         {/* 4. L7 App DDoS Alerts */}
-        {activeCard === 'l7-alerts-card' && (
-          <div className="gv-section-box">
-            <div className="gv-section-title">
-              <span>L7 DDoS ALERTS · L3 S3</span>
-              <span className={`gv-badge ${hasDdos ? 'warn' : 'ok'}`}>
-                {osL7State.l7_counters?.heavy_dos_count ?? osL7State.l7_counters?.heavy_dos ?? l7Alerts.length}
-              </span>
-            </div>
-            <div className="alerts-list">
-              {l7Alerts.length === 0 ? (
-                <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                  Standby · Waiting for S3 App-layer DDoS
+        {activeCard === 'l7-alerts-card' && (() => {
+          const risk = osL7State.l7_risk;
+          const threshold = risk && risk.score_threshold > 0 ? risk.score_threshold : 30;
+          const score = risk ? risk.risk_score : null;
+          const pct = score !== null ? Math.min(100, Math.round((score / threshold) * 100)) : 0;
+          const scoreCls =
+            score === null
+              ? ''
+              : score >= threshold || risk?.auto_blocked
+                ? 'is-high'
+                : score >= threshold * 0.5
+                  ? 'is-elevated'
+                  : 'is-normal';
+          const isIpBanned = Boolean(
+            risk?.auto_blocked ||
+              (risk?.client_ip && activeBlocklist.some((b) => b.ip === risk.client_ip)),
+          );
+          const statusLabel = !risk
+            ? 'CLEAN'
+            : isIpBanned
+              ? 'BANNED'
+              : risk.defense_action === 'rate_limited'
+                ? 'LIMITED'
+                : score !== null && score >= threshold
+                  ? 'THRESHOLD'
+                  : 'WARNING';
+          const statusBadgeCls = !risk
+            ? 'ok'
+            : isIpBanned
+              ? 'danger'
+              : statusLabel === 'LIMITED' || statusLabel === 'THRESHOLD'
+                ? 'warn'
+                : 'warn';
+
+          return (
+            <div className="gv-section-box">
+              <div className="gv-section-title">
+                <span>L7 DDoS ALERTS · L3 S3</span>
+                <span className={`gv-badge ${hasDdos ? 'warn' : 'ok'}`}>
+                  {ddosCount}
+                </span>
+              </div>
+
+              <div className="arp-defense-summary">
+                <div className="arp-def-row arp-def-row-score">
+                  <div className="arp-def-head">
+                    <span className="arp-def-label">RISK SCORE</span>
+                    <span className={`arp-def-score ${scoreCls}`}>
+                      {score !== null ? `${score.toFixed(1)} / ${threshold}` : `-- / ${threshold}`}
+                    </span>
+                  </div>
+                  <div className="arp-def-track">
+                    <div className={`arp-def-bar ${scoreCls}`} style={{ width: `${pct}%` }} />
+                  </div>
                 </div>
-              ) : (
-                l7Alerts
-                  .slice(-25)
-                  .reverse()
-                  .map((al, idx) => (
-                    <div key={al.id || idx} className="insp-item-card is-danger">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                        <strong className="mono">{al.client_ip || '--'}</strong>
-                        <span className="gv-badge warn">{al.status_code || al.defense_action || 'ALERT'}</span>
+                <div className="arp-def-row">
+                  <div className="arp-def-col">
+                    <span className="arp-def-label">{risk?.client_ip || 'SOURCE'}</span>
+                    <span className="arp-def-meta">
+                      {risk ? `${risk.violation_count} hits · decay 15s` : 'Threshold 30 pts'}
+                    </span>
+                  </div>
+                  <span className={`gv-badge ${statusBadgeCls}`}>{statusLabel}</span>
+                </div>
+              </div>
+
+              <div className="alerts-list">
+                {l7Alerts.length === 0 ? (
+                  <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                    Standby · Waiting for S3 App-layer DDoS
+                  </div>
+                ) : (
+                  l7Alerts
+                    .slice(-25)
+                    .reverse()
+                    .map((al, idx) => (
+                      <div key={al.id || idx} className="insp-item-card is-danger">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                          <strong className="mono">{al.client_ip || '--'}</strong>
+                          <span className="gv-badge warn">{al.status_code || al.defense_action || 'ALERT'}</span>
+                        </div>
+                        <div className="mono" style={{ fontSize: 10, marginTop: 2 }}>
+                          {al.endpoint || '/api/reports/analytics'}
+                        </div>
                       </div>
-                      <div className="mono" style={{ fontSize: 10, marginTop: 2 }}>
-                        {al.endpoint || '/api/reports/analytics'}
-                      </div>
-                    </div>
-                  ))
-              )}
+                    ))
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Docked Correlation Incidents */}
         <div className="gv-section-box" style={{ marginTop: 'auto' }}>

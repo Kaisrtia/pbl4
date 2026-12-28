@@ -278,6 +278,8 @@ export class TelemetryInterceptor implements NestInterceptor {
               ? {
                   metadata: {
                     l7_violation_count: violationResult.violation_count,
+                    l7_risk_score: violationResult.risk_score,
+                    l7_score_threshold: violationResult.score_threshold,
                     l7_auto_blocked: violationResult.auto_blocked,
                     ...(violationResult.entry
                       ? { l7_block_entry: violationResult.entry }

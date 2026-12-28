@@ -173,9 +173,17 @@ describe('DynamicRateLimitGuard (Token Bucket)', () => {
     };
     const recordViolation = vi
       .fn()
-      .mockReturnValueOnce({ violation_count: 1, auto_blocked: false, entry: null })
+      .mockReturnValueOnce({
+        violation_count: 1,
+        risk_score: 11,
+        score_threshold: 30,
+        auto_blocked: false,
+        entry: null,
+      })
       .mockReturnValueOnce({
         violation_count: 3,
+        risk_score: 32.5,
+        score_threshold: 30,
         auto_blocked: true,
         entry: { ip: '10.0.0.99', mode: 'AUTO', reason: 'Auto-blocked' },
       });
@@ -210,6 +218,10 @@ describe('DynamicRateLimitGuard (Token Bucket)', () => {
         attack_tag: 'HEAVY_DOS',
         defense_action: 'rate_limited',
         rule_id: 'L7-DOS-001',
+        metadata: expect.objectContaining({
+          l7_risk_score: 11,
+          l7_score_threshold: 30,
+        }),
       }),
     );
 
@@ -225,7 +237,11 @@ describe('DynamicRateLimitGuard (Token Bucket)', () => {
       expect.objectContaining({
         status_code: HttpStatus.TOO_MANY_REQUESTS,
         defense_action: 'blocked',
-        metadata: expect.objectContaining({ l7_auto_blocked: true }),
+        metadata: expect.objectContaining({
+          l7_auto_blocked: true,
+          l7_risk_score: 32.5,
+          l7_score_threshold: 30,
+        }),
       }),
     );
 
