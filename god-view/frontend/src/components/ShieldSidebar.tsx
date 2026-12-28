@@ -139,21 +139,18 @@ export function ShieldSidebar({
                 {
                   id: 'l1' as const,
                   name: 'L1 · NETWORK',
-                  sub: 'Static ARP & iptables',
                   active: defense.l1_network,
                   statusText: defense.l1_network ? 'ACTIVE' : 'BYPASSED',
                 },
                 {
                   id: 'l2' as const,
                   name: 'L2 · OS KERNEL',
-                  sub: 'SSH Access Control',
                   active: defense.l2_os,
                   statusText: defense.l2_os ? 'ACTIVE' : 'BYPASSED',
                 },
                 {
                   id: 'l3' as const,
                   name: 'L3 · APP (L7)',
-                  sub: 'Rate Limit & IP Ban',
                   active: Boolean(defense.l3_app),
                   statusText:
                     defense.l3_app === null ? 'UNKNOWN' : defense.l3_app ? 'ACTIVE' : 'BYPASSED',
@@ -164,7 +161,7 @@ export function ShieldSidebar({
                 <div className="shield-row-meta">
                   <span className="shield-row-name">{layer.name}</span>
                   <span className="shield-row-sub">
-                    {layer.sub} · <strong>{layer.statusText}</strong>
+                    <strong>{layer.statusText}</strong>
                   </span>
                 </div>
                 <button

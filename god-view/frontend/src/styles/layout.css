@@ -1350,6 +1350,108 @@
   background: var(--danger-bg);
 }
 
+/* Compact OS Process Tree (pstree) */
+.pstree-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+}
+
+.pstree-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pstree-children {
+  margin-left: 11px;
+  padding-left: 8px;
+  border-left: 1.5px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pstree-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  font-size: 10.5px;
+  min-width: 0;
+}
+
+.pstree-row.is-danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  border-left: 2.5px solid var(--danger);
+}
+
+.pstree-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--safe);
+  flex-shrink: 0;
+}
+
+.pstree-dot.is-danger {
+  background: var(--danger);
+}
+
+.pstree-name {
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pstree-row.is-danger .pstree-name {
+  color: var(--danger-text);
+}
+
+.pstree-pid {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.pstree-user {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.pstree-cmd {
+  margin-left: 14px;
+  font-size: 9.5px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.incident-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
 /* ── MODALS & TOASTS ──────────────────────────────────────────────────────── */
 .gv-modal-backdrop {
   position: fixed;

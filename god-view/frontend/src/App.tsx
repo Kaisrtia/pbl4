@@ -263,6 +263,9 @@ export function App() {
           collapsed={rightCollapsed}
           onToggleCollapse={() => setRightCollapsed((v) => !v)}
           defenseL1Active={store.defense.l1_network}
+          sshSessionsCount={sshSessionsCount}
+          activeBlocklist={store.autoMitigation.active_blocklist}
+          onBlockIp={store.blockIp}
           networkState={store.networkState}
           osL7State={store.osL7State}
           incidents={store.incidents}
