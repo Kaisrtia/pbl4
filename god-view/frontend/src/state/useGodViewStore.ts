@@ -225,7 +225,9 @@ export function useGodViewStore() {
   const defenseRef = useRef(defense);
   const autoMitRef = useRef(autoMitigation);
   const arpScoreByIpRef = useRef<Map<string, number>>(new Map());
-  const l7RiskAnchorsRef = useRef<Map<string, { score: number; receivedAt: number }>>(new Map());
+  const l7RiskAnchorsRef = useRef<
+    Map<string, { sig: string; score: number; receivedAt: number }>
+  >(new Map());
   nodesRef.current = nodes;
   defenseRef.current = defense;
   autoMitRef.current = autoMitigation;
@@ -244,7 +246,11 @@ export function useGodViewStore() {
   const recordL7Risk = useCallback((os: OsL7State) => {
     const risk = os.l7_risk;
     if (!risk || !risk.client_ip) return;
+    const sig = `${risk.updated_at || ''}|${risk.violation_count}|${risk.risk_score}`;
+    const existing = l7RiskAnchorsRef.current.get(risk.client_ip);
+    if (existing && existing.sig === sig) return;
     l7RiskAnchorsRef.current.set(risk.client_ip, {
+      sig,
       score: risk.risk_score,
       receivedAt: Date.now(),
     });
@@ -322,17 +328,16 @@ export function useGodViewStore() {
         for (const ip of keys) {
           const anchor = l7RiskAnchorsRef.current.get(ip);
           let liveScore = 0;
+          let active = false;
           if (anchor) {
             const elapsedMs = Math.max(0, now - anchor.receivedAt);
-            if (elapsedMs > 30_000) {
-              l7RiskAnchorsRef.current.delete(ip);
-              liveScore = 0;
-            } else {
+            if (elapsedMs <= 30_000) {
+              active = true;
               liveScore = Math.round(anchor.score * Math.pow(0.5, elapsedMs / 15_000) * 10) / 10;
             }
           }
           const series = [...(prev[ip] ?? EMPTY_TIMELINE()).slice(1), liveScore];
-          if (l7RiskAnchorsRef.current.has(ip) || series.some((v) => v > 0)) {
+          if (active || series.some((v) => v > 0)) {
             next[ip] = series;
           }
         }
