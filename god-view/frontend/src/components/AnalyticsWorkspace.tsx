@@ -25,33 +25,45 @@ interface AnalyticsWorkspaceProps {
   trafficTimeline: TrafficActionBucket[];
   networkState: NetworkState;
   osL7State: OsL7State;
-  arpAnomalyTimeline: number[];
-  l7RiskTimeline: number[];
+  arpAnomalyTimelines: Record<string, number[]>;
+  l7RiskTimelines: Record<string, number[]>;
 }
 
-interface ScoreLineChartProps {
+const MULTI_LINE_PALETTE = [
+  { stroke: '#DC2626', fill: 'rgba(220, 38, 38, 0.10)' },
+  { stroke: '#2563EB', fill: 'rgba(37, 99, 235, 0.10)' },
+  { stroke: '#D97706', fill: 'rgba(217, 119, 6, 0.10)' },
+  { stroke: '#7C3AED', fill: 'rgba(124, 58, 237, 0.10)' },
+  { stroke: '#059669', fill: 'rgba(5, 150, 105, 0.10)' },
+  { stroke: '#0891B2', fill: 'rgba(8, 145, 178, 0.10)' },
+] as const;
+
+interface LineSeries {
+  id: string;
   values: number[];
+  stroke: string;
+  fill: string;
+}
+
+interface MultiLineScoreChartProps {
+  series: LineSeries[];
   maxY: number;
   thresholdY: number;
   thresholdLabel: string;
   unitLabel: string;
-  strokeColor: string;
-  fillColor: string;
   formatY: (v: number) => string;
   ariaLabel: string;
 }
 
-function ScoreLineChart({
-  values,
+function MultiLineScoreChart({
+  series,
   maxY,
   thresholdY,
   thresholdLabel,
   unitLabel,
-  strokeColor,
-  fillColor,
   formatY,
   ariaLabel,
-}: ScoreLineChartProps) {
+}: MultiLineScoreChartProps) {
   const w = 460;
   const h = 132;
   const padL = 46;
@@ -62,26 +74,12 @@ function ScoreLineChart({
   const plotH = h - padT - padB;
   const baseY = padT + plotH;
 
-  const series = values.length > 0 ? values : [0, 0];
-  const n = Math.max(2, series.length);
   const safeMax = Math.max(1e-6, maxY);
-
-  const pts = series.map((v, idx) => {
-    const x = padL + (plotW * idx) / (n - 1);
-    const clamped = Math.max(0, Math.min(safeMax, v));
-    const y = baseY - (clamped / safeMax) * plotH;
-    return { x, y };
-  });
-
-  const linePoints = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const areaPath =
-    pts.length > 0
-      ? `M ${pts[0].x.toFixed(1)} ${baseY} ` +
-        pts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') +
-        ` L ${pts[pts.length - 1].x.toFixed(1)} ${baseY} Z`
-      : '';
-  const lastPt = pts[pts.length - 1];
   const threshY = baseY - (Math.min(safeMax, thresholdY) / safeMax) * plotH;
+  const activeSeries: LineSeries[] =
+    series.length > 0
+      ? series
+      : [{ id: 'baseline', values: [0, 0], stroke: '#059669', fill: 'rgba(5, 150, 105, 0.08)' }];
 
   return (
     <svg
@@ -147,18 +145,49 @@ function ScoreLineChart({
         {thresholdLabel}
       </text>
 
-      {areaPath && <path d={areaPath} fill={fillColor} />}
-      {linePoints && (
-        <polyline
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth="2"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          points={linePoints}
-        />
-      )}
-      {lastPt && <circle cx={lastPt.x} cy={lastPt.y} r="3" fill={strokeColor} stroke="#FFFFFF" strokeWidth="1.5" />}
+      {activeSeries.map((s) => {
+        const vals = s.values.length > 0 ? s.values : [0, 0];
+        const n = Math.max(2, vals.length);
+        const pts = vals.map((v, idx) => {
+          const x = padL + (plotW * idx) / (n - 1);
+          const clamped = Math.max(0, Math.min(safeMax, v));
+          const y = baseY - (clamped / safeMax) * plotH;
+          return { x, y };
+        });
+        const linePoints = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+        const areaPath =
+          activeSeries.length === 1 && pts.length > 0
+            ? `M ${pts[0].x.toFixed(1)} ${baseY} ` +
+              pts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') +
+              ` L ${pts[pts.length - 1].x.toFixed(1)} ${baseY} Z`
+            : '';
+        const lastPt = pts[pts.length - 1];
+        return (
+          <g key={s.id}>
+            {areaPath && <path d={areaPath} fill={s.fill} />}
+            {linePoints && (
+              <polyline
+                fill="none"
+                stroke={s.stroke}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={linePoints}
+              />
+            )}
+            {lastPt && (
+              <circle
+                cx={lastPt.x}
+                cy={lastPt.y}
+                r="3"
+                fill={s.stroke}
+                stroke="#FFFFFF"
+                strokeWidth="1.5"
+              />
+            )}
+          </g>
+        );
+      })}
 
       <text x={padL} y={h - 5} fontSize="9" fontWeight="600" fill="#7D96C6" textAnchor="start" fontFamily="JetBrains Mono, monospace">
         -30s
@@ -188,8 +217,8 @@ export function AnalyticsWorkspace({
   trafficTimeline,
   networkState,
   osL7State,
-  arpAnomalyTimeline,
-  l7RiskTimeline,
+  arpAnomalyTimelines,
+  l7RiskTimelines,
 }: AnalyticsWorkspaceProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const analytics = useMemo(() => computeDemoLayerAnalytics(ruleStats, ruleHits), [ruleStats, ruleHits]);
@@ -305,19 +334,26 @@ export function AnalyticsWorkspace({
   const maxBar = Math.max(4, ...rows.map((r) => Math.max(r.exploited, r.blocked)));
 
   const arpDef = networkState.arp_defense;
-  const arpLatest =
-    arpAnomalyTimeline.length > 0 ? arpAnomalyTimeline[arpAnomalyTimeline.length - 1] : 0;
-  const arpBand =
-    arpDef?.anomaly_band ||
-    (arpLatest >= 0.5 ? 'HIGH' : arpLatest >= 0.25 ? 'ELEVATED' : 'NORMAL');
-  const arpStroke =
-    arpBand === 'HIGH' ? '#DC2626' : arpBand === 'ELEVATED' ? '#D97706' : '#059669';
-  const arpFill =
-    arpBand === 'HIGH'
-      ? 'rgba(220, 38, 38, 0.14)'
-      : arpBand === 'ELEVATED'
-        ? 'rgba(217, 119, 6, 0.14)'
-        : 'rgba(5, 150, 105, 0.12)';
+  const arpIps = Object.keys(arpAnomalyTimelines).sort();
+  const arpSeries: LineSeries[] = arpIps.map((ip, idx) => {
+    const vals = arpAnomalyTimelines[ip];
+    const latest = vals.length > 0 ? vals[vals.length - 1] : 0;
+    if (arpIps.length === 1) {
+      const band =
+        arpDef?.anomaly_band ||
+        (latest >= 0.5 ? 'HIGH' : latest >= 0.25 ? 'ELEVATED' : 'NORMAL');
+      const stroke = band === 'HIGH' ? '#DC2626' : band === 'ELEVATED' ? '#D97706' : '#059669';
+      const fill =
+        band === 'HIGH'
+          ? 'rgba(220, 38, 38, 0.14)'
+          : band === 'ELEVATED'
+            ? 'rgba(217, 119, 6, 0.14)'
+            : 'rgba(5, 150, 105, 0.12)';
+      return { id: ip, values: vals, stroke, fill };
+    }
+    const p = MULTI_LINE_PALETTE[idx % MULTI_LINE_PALETTE.length];
+    return { id: ip, values: vals, stroke: p.stroke, fill: p.fill };
+  });
   const arpServerState = arpDef
     ? String(arpDef.fsm_state || 'UNKNOWN').toUpperCase()
     : defense.l1_network
@@ -350,17 +386,29 @@ export function AnalyticsWorkspace({
 
   const l7Risk = osL7State.l7_risk;
   const l7Threshold = l7Risk && l7Risk.score_threshold > 0 ? l7Risk.score_threshold : 30;
-  const l7Latest = l7RiskTimeline.length > 0 ? l7RiskTimeline[l7RiskTimeline.length - 1] : 0;
-  const l7Peak = l7RiskTimeline.reduce((m, v) => Math.max(m, v), 0);
+  const l7Ips = Object.keys(l7RiskTimelines).sort();
+  const l7Series: LineSeries[] = l7Ips.map((ip, idx) => {
+    const vals = l7RiskTimelines[ip];
+    const latest = vals.length > 0 ? vals[vals.length - 1] : 0;
+    if (l7Ips.length === 1) {
+      const stroke =
+        latest >= l7Threshold ? '#DC2626' : latest >= l7Threshold * 0.5 ? '#D97706' : '#059669';
+      const fill =
+        latest >= l7Threshold
+          ? 'rgba(220, 38, 38, 0.14)'
+          : latest >= l7Threshold * 0.5
+            ? 'rgba(217, 119, 6, 0.14)'
+            : 'rgba(5, 150, 105, 0.12)';
+      return { id: ip, values: vals, stroke, fill };
+    }
+    const p = MULTI_LINE_PALETTE[idx % MULTI_LINE_PALETTE.length];
+    return { id: ip, values: vals, stroke: p.stroke, fill: p.fill };
+  });
+  const l7Peak = l7Series.reduce(
+    (maxVal, s) => s.values.reduce((m, v) => Math.max(m, v), maxVal),
+    0,
+  );
   const l7MaxY = Math.max(l7Threshold, Math.ceil(l7Peak / 10) * 10);
-  const l7Stroke =
-    l7Latest >= l7Threshold ? '#DC2626' : l7Latest >= l7Threshold * 0.5 ? '#D97706' : '#059669';
-  const l7Fill =
-    l7Latest >= l7Threshold
-      ? 'rgba(220, 38, 38, 0.14)'
-      : l7Latest >= l7Threshold * 0.5
-        ? 'rgba(217, 119, 6, 0.14)'
-        : 'rgba(5, 150, 105, 0.12)';
 
   return (
     <section className="gv-card" style={{ flex: 1 }} aria-label="Thống kê phòng thủ 3 lớp">
@@ -492,48 +540,80 @@ export function AnalyticsWorkspace({
           <div className="gv-chart-box">
             <div className="gv-section-title" style={{ flexWrap: 'wrap', gap: 6 }}>
               <span>L1 ARP ANOMALY (30s)</span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <span className={`gv-badge ${arpServerBadgeCls}`}>SERVER: {arpServerState}</span>
                 <span className={`gv-badge ${arpClientBadgeCls}`}>CLIENT: {arpClientRisk}</span>
-                <span className="mono" style={{ fontWeight: 700, color: arpStroke }}>
-                  {arpLatest.toFixed(2)}
-                </span>
+                {arpSeries.length === 0 ? (
+                  <span className="mono" style={{ fontWeight: 700, color: '#059669' }}>
+                    0.00
+                  </span>
+                ) : (
+                  arpSeries.map((s) => {
+                    const latest = s.values[s.values.length - 1] ?? 0;
+                    return (
+                      <span
+                        key={s.id}
+                        className="mono"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, color: s.stroke }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: s.stroke }}
+                        />
+                        <span>{s.id}: {latest.toFixed(2)}</span>
+                      </span>
+                    );
+                  })
+                )}
               </span>
             </div>
-            <ScoreLineChart
-              values={arpAnomalyTimeline}
+            <MultiLineScoreChart
+              series={arpSeries}
               maxY={1}
               thresholdY={0.5}
               thresholdLabel="HIGH 0.50"
               unitLabel="ANOMALY"
-              strokeColor={arpStroke}
-              fillColor={arpFill}
               formatY={(v) => v.toFixed(2)}
-              ariaLabel="Biểu đồ đường điểm bất thường ARP L1 trong 30 giây gần nhất"
+              ariaLabel="Biểu đồ đa đường điểm bất thường ARP L1 theo từng IP trong 30 giây gần nhất"
             />
           </div>
 
           <div className="gv-chart-box">
             <div className="gv-section-title" style={{ flexWrap: 'wrap', gap: 6 }}>
-              <span>
-                {l7Risk?.client_ip
-                  ? `L3 DDoS RISK · ${l7Risk.client_ip} (30s)`
-                  : 'L3 DDoS RISK SCORE (30s)'}
-              </span>
-              <span className="mono" style={{ fontWeight: 700, color: l7Stroke }}>
-                {l7Latest.toFixed(1)} / {l7Threshold}
+              <span>L3 DDoS RISK SCORE (30s)</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {l7Series.length === 0 ? (
+                  <span className="mono" style={{ fontWeight: 700, color: '#059669' }}>
+                    0.0 / {l7Threshold}
+                  </span>
+                ) : (
+                  l7Series.map((s) => {
+                    const latest = s.values[s.values.length - 1] ?? 0;
+                    return (
+                      <span
+                        key={s.id}
+                        className="mono"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, color: s.stroke }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: s.stroke }}
+                        />
+                        <span>{s.id}: {latest.toFixed(1)}/{l7Threshold}</span>
+                      </span>
+                    );
+                  })
+                )}
               </span>
             </div>
-            <ScoreLineChart
-              values={l7RiskTimeline}
+            <MultiLineScoreChart
+              series={l7Series}
               maxY={l7MaxY}
               thresholdY={l7Threshold}
               thresholdLabel={`BAN ${l7Threshold}`}
               unitLabel="RISK PTS"
-              strokeColor={l7Stroke}
-              fillColor={l7Fill}
               formatY={(v) => String(Math.round(v))}
-              ariaLabel="Biểu đồ đường điểm phạt DDoS L3 trong 30 giây gần nhất"
+              ariaLabel="Biểu đồ đa đường điểm phạt DDoS L3 theo từng IP trong 30 giây gần nhất"
             />
           </div>
         </div>

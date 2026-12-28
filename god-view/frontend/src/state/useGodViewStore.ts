@@ -210,8 +210,8 @@ export function useGodViewStore() {
   const [trafficTimeline, setTrafficTimeline] = useState<TrafficActionBucket[]>(
     EMPTY_TRAFFIC_TIMELINE,
   );
-  const [arpAnomalyTimeline, setArpAnomalyTimeline] = useState<number[]>(EMPTY_TIMELINE);
-  const [l7RiskTimeline, setL7RiskTimeline] = useState<number[]>(EMPTY_TIMELINE);
+  const [arpAnomalyTimelines, setArpAnomalyTimelines] = useState<Record<string, number[]>>({});
+  const [l7RiskTimelines, setL7RiskTimelines] = useState<Record<string, number[]>>({});
   const [warning, setWarning] = useState<WarningBannerState>({ visible: false, text: '' });
   const [resetToast, setResetToast] = useState<ResetToastState>({
     visible: false,
@@ -224,26 +224,31 @@ export function useGodViewStore() {
   const nodesRef = useRef(nodes);
   const defenseRef = useRef(defense);
   const autoMitRef = useRef(autoMitigation);
-  const networkStateRef = useRef(networkState);
-  const l7RiskAnchorRef = useRef<{ key: string; score: number; receivedAt: number } | null>(null);
+  const arpScoreByIpRef = useRef<Map<string, number>>(new Map());
+  const l7RiskAnchorsRef = useRef<Map<string, { score: number; receivedAt: number }>>(new Map());
   nodesRef.current = nodes;
   defenseRef.current = defense;
   autoMitRef.current = autoMitigation;
-  networkStateRef.current = networkState;
 
-  const l7Risk = osL7State.l7_risk;
-  const l7RiskKey = l7Risk
-    ? `${l7Risk.client_ip}|${l7Risk.risk_score}|${l7Risk.violation_count}|${l7Risk.updated_at || ''}`
-    : '';
-  if (!l7Risk) {
-    l7RiskAnchorRef.current = null;
-  } else if (l7RiskAnchorRef.current?.key !== l7RiskKey) {
-    l7RiskAnchorRef.current = {
-      key: l7RiskKey,
-      score: l7Risk.risk_score,
+  const recordArpScore = useCallback((net: NetworkState) => {
+    const ip = net.arp_defense?.monitored_ip || nodesRef.current.client || 'client';
+    const score =
+      typeof net.arp_defense?.anomaly_score === 'number'
+        ? Math.max(0, Math.min(1, net.arp_defense.anomaly_score))
+        : net.mitm_active
+          ? 1
+          : 0;
+    arpScoreByIpRef.current.set(ip, Math.round(score * 100) / 100);
+  }, []);
+
+  const recordL7Risk = useCallback((os: OsL7State) => {
+    const risk = os.l7_risk;
+    if (!risk || !risk.client_ip) return;
+    l7RiskAnchorsRef.current.set(risk.client_ip, {
+      score: risk.risk_score,
       receivedAt: Date.now(),
-    };
-  }
+    });
+  }, []);
 
   const packetSubscribersRef = useRef(new Set<(log: TelemetryLog) => void>());
   const currentSecPacketsRef = useRef(0);
@@ -298,25 +303,41 @@ export function useGodViewStore() {
       currentSecTrafficRef.current = EMPTY_TRAFFIC_BUCKET();
       setTrafficTimeline((prev) => [...prev.slice(1), trafficBucket]);
 
-      const net = networkStateRef.current;
-      const arpScore =
-        typeof net.arp_defense?.anomaly_score === 'number'
-          ? Math.max(0, Math.min(1, net.arp_defense.anomaly_score))
-          : net.mitm_active
-            ? 1
-            : 0;
-      setArpAnomalyTimeline((prev) => [...prev.slice(1), Math.round(arpScore * 100) / 100]);
+      setArpAnomalyTimelines((prev) => {
+        const keys = new Set<string>([...Object.keys(prev), ...arpScoreByIpRef.current.keys()]);
+        if (keys.size === 0) return prev;
+        const next: Record<string, number[]> = {};
+        for (const ip of keys) {
+          const val = arpScoreByIpRef.current.get(ip) ?? 0;
+          next[ip] = [...(prev[ip] ?? EMPTY_TIMELINE()).slice(1), val];
+        }
+        return next;
+      });
 
-      const anchor = l7RiskAnchorRef.current;
-      let liveL7Risk = 0;
-      if (anchor) {
-        const elapsedMs = Math.max(0, Date.now() - anchor.receivedAt);
-        liveL7Risk =
-          elapsedMs > 30_000
-            ? 0
-            : Math.round(anchor.score * Math.pow(0.5, elapsedMs / 15_000) * 10) / 10;
-      }
-      setL7RiskTimeline((prev) => [...prev.slice(1), liveL7Risk]);
+      const now = Date.now();
+      setL7RiskTimelines((prev) => {
+        const keys = new Set<string>([...Object.keys(prev), ...l7RiskAnchorsRef.current.keys()]);
+        if (keys.size === 0) return prev;
+        const next: Record<string, number[]> = {};
+        for (const ip of keys) {
+          const anchor = l7RiskAnchorsRef.current.get(ip);
+          let liveScore = 0;
+          if (anchor) {
+            const elapsedMs = Math.max(0, now - anchor.receivedAt);
+            if (elapsedMs > 30_000) {
+              l7RiskAnchorsRef.current.delete(ip);
+              liveScore = 0;
+            } else {
+              liveScore = Math.round(anchor.score * Math.pow(0.5, elapsedMs / 15_000) * 10) / 10;
+            }
+          }
+          const series = [...(prev[ip] ?? EMPTY_TIMELINE()).slice(1), liveScore];
+          if (l7RiskAnchorsRef.current.has(ip) || series.some((v) => v > 0)) {
+            next[ip] = series;
+          }
+        }
+        return next;
+      });
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
@@ -365,8 +386,16 @@ export function useGodViewStore() {
       }
       if (data.lan_heartbeat) setLanHeartbeat(data.lan_heartbeat as LanHeartbeatSnapshot);
       if (data.metrics) setMetrics(data.metrics as SocketMetrics);
-      if (data.network_state) setNetworkState(normalizeNetworkState(data.network_state as NetworkState));
-      if (data.os_l7_state) setOsL7State(normalizeOsL7State(data.os_l7_state as OsL7State));
+      if (data.network_state) {
+        const normNet = normalizeNetworkState(data.network_state as NetworkState);
+        setNetworkState(normNet);
+        recordArpScore(normNet);
+      }
+      if (data.os_l7_state) {
+        const normOs = normalizeOsL7State(data.os_l7_state as OsL7State);
+        setOsL7State(normOs);
+        recordL7Risk(normOs);
+      }
       if (data.ssh_security) setSshSecurity(normalizeSshSecurity(data.ssh_security as SshSecuritySnapshot));
 
       const snapshot = data.detection_snapshot as
@@ -437,7 +466,11 @@ export function useGodViewStore() {
 
     socket.on('GOD_VIEW_UPDATE', (payload: { log?: TelemetryLog; metrics?: SocketMetrics; os_l7_state?: OsL7State }) => {
       if (payload?.metrics) setMetrics(payload.metrics);
-      if (payload?.os_l7_state) setOsL7State(normalizeOsL7State(payload.os_l7_state));
+      if (payload?.os_l7_state) {
+        const normOs = normalizeOsL7State(payload.os_l7_state);
+        setOsL7State(normOs);
+        recordL7Risk(normOs);
+      }
       if (payload?.log && isVisibleAttackTag(payload.log.attack_tag)) {
         const log = payload.log;
         currentSecPacketsRef.current += 1;
@@ -492,12 +525,20 @@ export function useGodViewStore() {
 
     socket.on('NETWORK_STATE_UPDATE', (payload: { network_state?: NetworkState; metrics?: SocketMetrics }) => {
       if (payload?.metrics) setMetrics(payload.metrics);
-      if (payload?.network_state) setNetworkState(normalizeNetworkState(payload.network_state));
+      if (payload?.network_state) {
+        const normNet = normalizeNetworkState(payload.network_state);
+        setNetworkState(normNet);
+        recordArpScore(normNet);
+      }
     });
 
     socket.on('OS_L7_STATE_UPDATE', (payload: { os_l7_state?: OsL7State; metrics?: SocketMetrics }) => {
       if (payload?.metrics) setMetrics(payload.metrics);
-      if (payload?.os_l7_state) setOsL7State(normalizeOsL7State(payload.os_l7_state));
+      if (payload?.os_l7_state) {
+        const normOs = normalizeOsL7State(payload.os_l7_state);
+        setOsL7State(normOs);
+        recordL7Risk(normOs);
+      }
     });
 
     socket.on('DEFENSE_TOGGLED', (payload: { defense_l3_state?: boolean | null; defense_layers?: DefenseLayersState; ssh_security?: SshSecuritySnapshot }) => {
@@ -550,13 +591,18 @@ export function useGodViewStore() {
       setLogs([]);
       setTimeline(EMPTY_TIMELINE());
       setTrafficTimeline(EMPTY_TRAFFIC_TIMELINE());
-      l7RiskAnchorRef.current = null;
-      setArpAnomalyTimeline(EMPTY_TIMELINE());
-      setL7RiskTimeline(EMPTY_TIMELINE());
+      arpScoreByIpRef.current.clear();
+      l7RiskAnchorsRef.current.clear();
+      setArpAnomalyTimelines({});
+      setL7RiskTimelines({});
       setWarning({ visible: false, text: '' });
       setClearParticlesSignal((n) => n + 1);
       if (payload?.metrics) setMetrics(payload.metrics as SocketMetrics);
-      if (payload?.network_state) setNetworkState(normalizeNetworkState(payload.network_state as NetworkState));
+      if (payload?.network_state) {
+        const normNet = normalizeNetworkState(payload.network_state as NetworkState);
+        setNetworkState(normNet);
+        recordArpScore(normNet);
+      }
       if (payload?.os_l7_state) setOsL7State(normalizeOsL7State(payload.os_l7_state as OsL7State));
       if (payload?.defense_layers) {
         applyDefensePayload(payload.defense_l3_state as boolean | null, payload.defense_layers as DefenseLayersState);
@@ -591,7 +637,7 @@ export function useGodViewStore() {
       if (flushRafRef.current !== null) cancelAnimationFrame(flushRafRef.current);
       socket.disconnect();
     };
-  }, [applyDefensePayload, emitParticle, scheduleLogFlush, triggerWarning]);
+  }, [applyDefensePayload, emitParticle, recordArpScore, recordL7Risk, scheduleLogFlush, triggerWarning]);
 
   const toggleDefenseLayer = useCallback(async (layer: 'l1' | 'l2' | 'l3') => {
     setDefenseError('');
@@ -820,8 +866,8 @@ export function useGodViewStore() {
     detectedMonitorIps,
     timeline,
     trafficTimeline,
-    arpAnomalyTimeline,
-    l7RiskTimeline,
+    arpAnomalyTimelines,
+    l7RiskTimelines,
     warning,
     dismissWarning: () => setWarning((prev) => ({ ...prev, visible: false })),
     resetToast,

@@ -221,8 +221,8 @@ export function App() {
               trafficTimeline={store.trafficTimeline}
               networkState={store.networkState}
               osL7State={store.osL7State}
-              arpAnomalyTimeline={store.arpAnomalyTimeline}
-              l7RiskTimeline={store.l7RiskTimeline}
+              arpAnomalyTimelines={store.arpAnomalyTimelines}
+              l7RiskTimelines={store.l7RiskTimelines}
             />
           )}
 
