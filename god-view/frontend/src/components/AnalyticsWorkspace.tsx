@@ -40,10 +40,6 @@ export function AnalyticsWorkspace({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const analytics = useMemo(() => computeDemoLayerAnalytics(ruleStats, ruleHits), [ruleStats, ruleHits]);
 
-  const autoCount = autoMitigation.active_blocklist.filter((e) => e.source === 'AUTO_RULE').length;
-  const manualCount = autoMitigation.active_blocklist.length - autoCount;
-  const metrics = autoMitigation.metrics || {};
-
   useEffect(() => {
     const c = canvasRef.current;
     if (!c) return;
@@ -210,24 +206,6 @@ export function AnalyticsWorkspace({
             <div className="gv-kpi-val">{analytics.l3.total}</div>
             <div className="gv-kpi-sub">
               Blocked: {analytics.l3.blocked} · Exploited: {analytics.l3.exploited}
-            </div>
-          </div>
-          <div className="gv-kpi-card">
-            <div className="gv-kpi-label">BLOCK RATE &amp; BLOCKLIST</div>
-            <div className="gv-kpi-val" style={{ color: 'var(--cobalt)' }}>
-              {analytics.blockRatePct}%
-            </div>
-            <div className="gv-kpi-sub">
-              Banned: {autoMitigation.active_blocklist.length} (AUTO: {autoCount} · MANUAL: {manualCount})
-            </div>
-          </div>
-          <div className="gv-kpi-card">
-            <div className="gv-kpi-label">AUTO-MIT LATENCY</div>
-            <div className="gv-kpi-val">
-              {typeof metrics.last_reaction_ms === 'number' ? `${metrics.last_reaction_ms} ms` : '-- ms'}
-            </div>
-            <div className="gv-kpi-sub">
-              Avg: {typeof metrics.avg_reaction_ms === 'number' ? `${metrics.avg_reaction_ms} ms` : '-- ms'} · Actions: {metrics.total_auto_actions || 0}
             </div>
           </div>
         </div>
