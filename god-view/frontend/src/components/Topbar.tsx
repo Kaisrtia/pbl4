@@ -76,7 +76,6 @@ export function Topbar({
         <div>
           <h1 className="gv-title" translate="no">
             PROTOCOL <em>SIEM</em>
-            <span className="gv-badge cobalt">v2.0</span>
           </h1>
           <div className="gv-subtitle">NETWORK PROTOCOL ANALYZER &amp; TELEMETRY HUB</div>
         </div>
