@@ -710,7 +710,45 @@ function flushPerfFrame() {
       const p = (event && event.payload) || {};
       // Không bắn hạt animation ở bước 'result' (báo cáo kết thúc phiên từ Attacker -> God-View)
       // để tránh tạo hiệu ứng đợt tấn công thứ 2 giả sau khi S3 đã đóng FD và hoàn tất.
-      if (p.state === 'RUNNING' || p.type === 'progress') {
+      if (event.scenario === 'S2') {
+        if (p.stage === 'ARP_PACKET_CAPTURED' && Array.isArray(p.packets) && p.packets.length > 0) {
+          const dirBuckets = new Map();
+          for (const pkt of p.packets) {
+            if (!pkt || typeof pkt !== 'object') continue;
+            const dir = pkt.direction === 'target->client' ? 'target->client' : 'client->target';
+            const prev = dirBuckets.get(dir) || { count: 0, hasCreds: false };
+            prev.count += 1;
+            const rawText = `${pkt.preview || ''} ${pkt.info || ''}`;
+            if (/authorization:|bearer\s+|password[=:"\s]|passwd[=:"\s]|cookie:|set-cookie:/i.test(rawText)) {
+              prev.hasCreds = true;
+            }
+            dirBuckets.set(dir, prev);
+          }
+          for (const [direction, info] of dirBuckets.entries()) {
+            particleCandidates.push({
+              is_suspicious: false,
+              attack_tag: 'MITM_CAPTURED',
+              direction,
+              packet_count: info.count,
+              has_credentials: info.hasCreds,
+              client_ip: event.source_ip || state.nodes.attacker || '--.--.--.--',
+              endpoint: `[ATTACKER S2] ARP_PACKET_CAPTURED (${direction})`,
+            });
+          }
+        } else if (p.stage === 'ARP_REPLY_SENT' || (!p.stage && p.state === 'RUNNING')) {
+          particleCandidates.push({
+            is_suspicious: true,
+            attack_tag: 'ARP_SPOOF',
+            status_code: mappedLog
+              ? mappedLog.status_code
+              : p.result && p.result.outcome === 'BLOCKED'
+                ? 403
+                : 200,
+            client_ip: event.source_ip || state.nodes.attacker || '--.--.--.--',
+            endpoint: `[ATTACKER S2] ${p.stage || p.state || p.type || event.event_type}`,
+          });
+        }
+      } else if (p.state === 'RUNNING' || p.type === 'progress') {
         const mappedTag = scenarioTagMap[event.scenario] || 'ATTACK';
         particleCandidates.push({
           is_suspicious: true,
@@ -1773,9 +1811,21 @@ function spawnPacketParticles(log) {
   const hackerNode = document.getElementById('node-hacker');
   const { clientPos, serverPos, hackerPos } = layout;
 
+  if (log.attack_tag === 'MITM_CAPTURED') {
+    if (!state.defenseL1Active) {
+      spawnMitmBentParticles(clientPos, hackerPos, serverPos, {
+        direction: log.direction || 'client->target',
+        count: Math.max(1, Math.min(4, Number(log.packet_count) || 1)),
+        hasCredentials: Boolean(log.has_credentials),
+        capturedReal: true,
+      });
+    }
+    return;
+  }
+
   if (log.attack_tag === 'ARP_SPOOF') {
-    // Hacker phát gói ARP Reply giả mạo sang cả Client và Server
-    const targets = [clientPos, serverPos];
+    // Hacker phát gói ARP Reply giả mạo tới Target (chỉ bắn tới cả 2 đầu nếu target_scope === 'BOTH')
+    const targets = log.target_scope === 'BOTH' ? [clientPos, serverPos] : [serverPos];
     for (const tPos of targets) {
       for (let i = 0; i < 6; i++) {
         particles.push({
@@ -1802,29 +1852,6 @@ function spawnPacketParticles(log) {
       alpha: 1,
       color: state.defenseL1Active ? '#1D4ED8' : '#D97706',
     });
-    // Nếu Khiên Mạng L1 tắt -> luồng gói tin Client bị bẻ góc đi vòng qua Hacker -> Server
-    // Nếu Khiên Mạng L1 bật -> Static ARP bảo vệ luồng Client -> Server đi thẳng xanh ngọc bình thường!
-    if (!state.defenseL1Active) {
-      spawnMitmBentParticles(clientPos, hackerPos, serverPos);
-    } else {
-      for (let i = 0; i < 4; i++) {
-        particles.push({
-          x: clientPos.x,
-          y: clientPos.y + (Math.random() * 14 - 7),
-          targetX: serverPos.x,
-          targetY: serverPos.y + (Math.random() * 14 - 7),
-          startX: clientPos.x,
-          startY: clientPos.y,
-          progress: 0,
-          speed: 0.014 + Math.random() * 0.008,
-          type: 'NORMAL',
-          color: '#10B981',
-          size: 3.2,
-          tag: 'NORMAL',
-          spread: (Math.random() - 0.5) * 20,
-        });
-      }
-    }
     return;
   }
 
@@ -1902,7 +1929,11 @@ function spawnPacketParticles(log) {
     // Lưu lượng Client bình thường:
     // Nếu đang bị ARP Spoofing (MitM), gói tin bị bẻ góc đi vòng qua Node Hacker (Client -> Hacker -> Server)
     if (state.networkState.mitm_active && !state.defenseL1Active) {
-      spawnMitmBentParticles(clientPos, hackerPos, serverPos);
+      spawnMitmBentParticles(clientPos, hackerPos, serverPos, {
+        direction: 'client->target',
+        count: 3,
+        hasCredentials: Boolean(log.has_credentials),
+      });
     } else {
       // Đường truyền thẳng bình thường Client -> Server (Chấm tròn xanh ngọc #10B981)
       for (let i = 0; i < 4; i++) {
@@ -1931,19 +1962,26 @@ function spawnPacketParticles(log) {
  * Chặng 1: Client -> Hacker (màu xanh ngọc #10B981)
  * Chặng 2: Hacker -> Target Server (đổi sang màu cam #D97706 báo hiệu đã bị Sniff!)
  */
-function spawnMitmBentParticles(clientPos, hackerPos, serverPos) {
+function spawnMitmBentParticles(clientPos, hackerPos, serverPos, opts = {}) {
   if (state.defenseL1Active) return;
-  for (let i = 0; i < 5; i++) {
+  if (!opts.capturedReal && !state.networkState.mitm_active) return;
+  const isTargetToClient = opts.direction === 'target->client';
+  const startPos = isTargetToClient ? serverPos : clientPos;
+  const finalPos = isTargetToClient ? clientPos : serverPos;
+  const count = Math.max(1, Math.min(4, Number(opts.count) || 1));
+  for (let i = 0; i < count; i++) {
     particles.push({
-      x: clientPos.x,
-      y: clientPos.y,
-      startX: clientPos.x,
-      startY: clientPos.y,
+      x: startPos.x,
+      y: startPos.y,
+      startX: startPos.x,
+      startY: startPos.y,
       targetX: hackerPos.x,
       targetY: hackerPos.y,
-      finalTargetX: serverPos.x,
-      finalTargetY: serverPos.y,
+      finalTargetX: finalPos.x,
+      finalTargetY: finalPos.y,
       mitmRelay: true,
+      capturedReal: Boolean(opts.capturedReal),
+      hasCredentials: Boolean(opts.hasCredentials),
       leg: 1,
       progress: 0,
       speed: 0.016 + Math.random() * 0.01,
@@ -2375,7 +2413,7 @@ function updateAndDrawParticles() {
 
     if (p.progress >= 1) {
       if (p.mitmRelay && p.leg === 1) {
-        if (state.defenseL1Active || !state.networkState.mitm_active) {
+        if (state.defenseL1Active || (!state.networkState.mitm_active && !p.capturedReal)) {
           particles.splice(i, 1);
           continue;
         }
@@ -2386,7 +2424,7 @@ function updateAndDrawParticles() {
         p.targetX = p.finalTargetX;
         p.targetY = p.finalTargetY;
         p.color = '#F59E0B';
-        if (Math.random() > 0.55) {
+        if (p.hasCredentials) {
           floatingLabels.push({
             x: p.startX,
             y: p.startY - 22,
@@ -2681,14 +2719,16 @@ function initEventListeners() {
   const enableAllShieldsBtn = document.getElementById('btn-enable-all-shields');
   if (enableAllShieldsBtn) enableAllShieldsBtn.addEventListener('click', () => enableAllThreeShields());
 
-  // Nút Auto-scroll
+  // Nút Auto-scroll (đã ẩn khỏi UI nếu không tồn tại)
   const autoScrollBtn = document.getElementById('btn-toggle-autoscroll');
-  autoScrollBtn.addEventListener('click', () => {
-    state.autoScroll = !state.autoScroll;
-    autoScrollBtn.innerHTML = `${uiIcon(state.autoScroll ? 'play' : 'pause', 11)}<span>${state.autoScroll ? 'AUTO' : 'PAUSED'}</span>`;
-    autoScrollBtn.title = state.autoScroll ? 'Auto-scroll ON (click to pause)' : 'Auto-scroll PAUSED (click to resume)';
-    autoScrollBtn.classList.toggle('active', state.autoScroll);
-  });
+  if (autoScrollBtn) {
+    autoScrollBtn.addEventListener('click', () => {
+      state.autoScroll = !state.autoScroll;
+      autoScrollBtn.innerHTML = `${uiIcon(state.autoScroll ? 'play' : 'pause', 11)}<span>${state.autoScroll ? 'AUTO' : 'PAUSED'}</span>`;
+      autoScrollBtn.title = state.autoScroll ? 'Auto-scroll ON (click to pause)' : 'Auto-scroll PAUSED (click to resume)';
+      autoScrollBtn.classList.toggle('active', state.autoScroll);
+    });
+  }
 
   // Nút Clear Table (View Only)
   document.getElementById('btn-clear-table').addEventListener('click', () => {
@@ -4275,19 +4315,22 @@ function updateAutoMitigationUI(autoState) {
   const manualIpInput = document.getElementById('input-manual-block-ip');
 
   if (badge) {
-    badge.innerHTML = `${uiIcon(armed ? 'bot' : 'hand', 10)}<span>${armed ? 'AUTO' : 'MANUAL'}</span>`;
+    badge.innerHTML = `${uiIcon(armed ? 'zap' : 'hand', 10)}<span>${armed ? 'AUTO' : 'MANUAL'}</span>`;
     badge.title = armed ? 'Auto-mitigation armed' : 'Manual mitigation only — auto-defense disabled';
     badge.className = armed ? 'badge badge-shield pe-pill-icon' : 'badge badge-normal pe-pill-icon';
   }
-  if (btn) btn.classList.toggle('is-armed', armed);
+  if (btn) {
+    btn.classList.toggle('is-armed', armed);
+    btn.title = armed ? 'Auto-mitigation armed (click to switch to Manual)' : 'Manual mode (click to enable Auto-Mitigation)';
+  }
   if (btnText) {
-    btnText.innerHTML = `${uiIcon(armed ? 'zap' : 'zap-off', 12)}<span>AUTO-MIT: ${armed ? 'ON' : 'OFF'}</span>`;
+    btnText.innerHTML = `${uiIcon(armed ? 'zap' : 'hand', 12)}<span>${armed ? 'AUTO' : 'MANUAL'}</span>`;
     btnText.className = 'pe-btn-with-icon';
   }
   if (chkBlock) chkBlock.checked = Boolean(state.autoMitigation.auto_block_ip);
   if (chkShield) chkShield.checked = Boolean(state.autoMitigation.auto_enable_shield);
   if (manualIpInput && !manualIpInput.value && state.nodes.attacker && !state.nodes.attacker.includes('--')) {
-    manualIpInput.placeholder = `VD: ${state.nodes.attacker} (Máy 2 Attacker)`;
+    manualIpInput.placeholder = `IP (e.g. ${state.nodes.attacker})`;
   }
 
   renderActiveIpBlocklist();
@@ -4519,9 +4562,9 @@ function drawAnalyticsLayerChart(analytics) {
   if (!svg) return;
 
   const rows = [
-    { label: 'L1 · NET (S2 ARP)', exploited: analytics.l1.exploited, blocked: analytics.l1.blocked },
-    { label: 'L2 · OS (S1 SSH)', exploited: analytics.l2.exploited, blocked: analytics.l2.blocked },
-    { label: 'L3 · APP (S3 DDoS)', exploited: analytics.l3.exploited, blocked: analytics.l3.blocked },
+    { label: 'L1 · NET', exploited: analytics.l1.exploited, blocked: analytics.l1.blocked },
+    { label: 'L2 · OS', exploited: analytics.l2.exploited, blocked: analytics.l2.blocked },
+    { label: 'L3 · APP', exploited: analytics.l3.exploited, blocked: analytics.l3.blocked },
   ];
   const maxVal = Math.max(4, ...rows.map((r) => Math.max(r.exploited, r.blocked)));
   const chartX = 128;

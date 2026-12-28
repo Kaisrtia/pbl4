@@ -597,21 +597,21 @@ function extractSniffedInfoFromLog(log: TelemetryLog) {
           ? headers.authorization
           : undefined;
 
-  const isAuthEndpoint = log.endpoint.includes('login') || log.endpoint.includes('auth');
-  if (username || password || tokenPreview || isAuthEndpoint || log.attack_tag === 'ARP_SPOOF') {
-    const userVal = username || 'engineer_user';
-    const passVal = password || 'pass123';
-    const tokVal = tokenPreview || 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...';
+  if (username || password || tokenPreview) {
+    const previewParts = [`${log.method} ${log.endpoint} HTTP/1.1`];
+    if (username) previewParts.push(`user="${username}"`);
+    if (password) previewParts.push(`pass="${password}"`);
+    if (tokenPreview) previewParts.push(`token="${tokenPreview}"`);
     appendSniffedPacket({
       timestamp: typeof log.timestamp === 'string' ? log.timestamp : new Date().toISOString(),
       src_ip: config.nodes.client,
       dst_ip: config.nodes.target,
       method: log.method,
       endpoint: log.endpoint,
-      username: userVal,
-      password: passVal,
-      token_preview: tokVal,
-      raw_preview: `${log.method} ${log.endpoint} HTTP/1.1 | user="${userVal}" pass="${passVal}"`,
+      username,
+      password,
+      token_preview: tokenPreview,
+      raw_preview: previewParts.join(' | '),
     });
   }
 }
@@ -621,7 +621,6 @@ function updateSocketMetricsFromLog(log: TelemetryLog) {
   if (log.attack_tag === 'ARP_SPOOF') {
     if (!defense.l1Network) {
       poisonArpCache();
-      extractSniffedInfoFromLog(log);
     }
   } else if (log.attack_tag === 'HEAVY_DOS') {
     if (isSimulatedHost) {

@@ -25,10 +25,10 @@ const CAMERA_PRESETS = {
   target: { pos: new THREE.Vector3(-1.8, 7.6, 8.0), target: new THREE.Vector3(4.8, 1.0, -0.7), zoom: 1.48 },
 };
 
-const MAX_3D_PARTICLES = 180;
-const MAX_3D_SPARKS = 140;
-const MAX_3D_RIPPLES = 18;
-const MAX_3D_LABELS = 14;
+const MAX_3D_PARTICLES = 96;
+const MAX_3D_SPARKS = 80;
+const MAX_3D_RIPPLES = 16;
+const MAX_3D_LABELS = 12;
 
 function createGlowTexture(colorStr) {
   const c = document.createElement('canvas');
@@ -1124,14 +1124,27 @@ class CyberTopology3DEngine {
   clearParticles() {
     for (const p of this.particles) this._disposeParticleMesh(p);
     this.particles = [];
-    for (const s of this.sparks) this.sparkGroup.remove(s.mesh);
+    // Safety sweep: remove any orphaned meshes left in particleGroup
+    while (this.particleGroup.children.length > 0) {
+      this.particleGroup.remove(this.particleGroup.children[0]);
+    }
+    for (const s of this.sparks) {
+      this.sparkGroup.remove(s.mesh);
+      if (s.mat) s.mat.dispose();
+    }
     this.sparks = [];
+    while (this.sparkGroup.children.length > 0) {
+      this.sparkGroup.remove(this.sparkGroup.children[0]);
+    }
     for (const r of this.ripples) {
       this.rippleGroup.remove(r.mesh);
       r.mesh.geometry.dispose();
       r.mesh.material.dispose();
     }
     this.ripples = [];
+    while (this.rippleGroup.children.length > 0) {
+      this.rippleGroup.remove(this.rippleGroup.children[0]);
+    }
     for (const lbl of this.floatingLabels) {
       if (lbl.el && lbl.el.parentNode) lbl.el.parentNode.removeChild(lbl.el);
     }
@@ -1208,6 +1221,8 @@ class CyberTopology3DEngine {
       tag: opts.tag || 'NORMAL',
       color: opts.color,
       mitmRelay: Boolean(opts.mitmRelay),
+      capturedReal: Boolean(opts.capturedReal),
+      hasCredentials: Boolean(opts.hasCredentials),
       leg: opts.leg || 1,
       recoil: Boolean(opts.recoil),
     });
@@ -1264,10 +1279,11 @@ class CyberTopology3DEngine {
     this._spawnImpactRipple(worldPos, shieldLayerKey, colorHex);
 
     // 3D spark burst
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 6; i++) {
       if (this.sparks.length >= MAX_3D_SPARKS) {
         const old = this.sparks.shift();
         this.sparkGroup.remove(old.mesh);
+        if (old.mat) old.mat.dispose();
       }
       const mat = new THREE.MeshBasicMaterial({
         color: i % 2 === 0 ? colorHex : '#EF4444',
@@ -1311,17 +1327,22 @@ class CyberTopology3DEngine {
     }
   }
 
-  spawnMitmBentParticles() {
+  spawnMitmBentParticles(opts = {}) {
     const snap = this.hooks.getState();
     if (snap.defenseL1Active) return;
-    const cStart = NODE_POS.client.clone().add(new THREE.Vector3(0, 0.9, 0));
+    if (!opts.capturedReal && !snap.mitmActive) return;
+    const isTargetToClient = opts.direction === 'target->client';
+    const cPos = NODE_POS.client.clone().add(new THREE.Vector3(0, 0.9, 0));
     const hMid = NODE_POS.hacker.clone().add(new THREE.Vector3(0, 1.0, 0));
-    const sEnd = NODE_POS.server.clone().add(new THREE.Vector3(0, 1.25, 0));
-    for (let i = 0; i < 4; i++) {
+    const sPos = NODE_POS.server.clone().add(new THREE.Vector3(0, 1.25, 0));
+    const startPos = isTargetToClient ? sPos : cPos;
+    const finalPos = isTargetToClient ? cPos : sPos;
+    const count = Math.max(1, Math.min(4, Number(opts.count) || 1));
+    for (let i = 0; i < count; i++) {
       this._createParticleObj({
-        start: cStart,
+        start: startPos,
         end: hMid,
-        finalEnd: sEnd,
+        finalEnd: finalPos,
         arcHeight: 1.1 + Math.random() * 0.45,
         lateralSpread: (Math.random() - 0.5) * 0.6,
         speed: 0.92 + Math.random() * 0.4,
@@ -1330,6 +1351,8 @@ class CyberTopology3DEngine {
         color: '#10B981',
         scale: 0.92,
         mitmRelay: true,
+        capturedReal: Boolean(opts.capturedReal),
+        hasCredentials: Boolean(opts.hasCredentials),
         leg: 1,
       });
     }
@@ -1365,8 +1388,21 @@ class CyberTopology3DEngine {
     const hStart = NODE_POS.hacker.clone().add(new THREE.Vector3(0.4, 1.1, -0.2));
     const isAttack = Boolean(log.is_suspicious || (log.attack_tag && log.attack_tag !== 'NORMAL'));
 
+    if (log.attack_tag === 'MITM_CAPTURED') {
+      if (!snap.defenseL1Active) {
+        this.spawnMitmBentParticles({
+          direction: log.direction || 'client->target',
+          count: Math.max(1, Math.min(4, Number(log.packet_count) || 1)),
+          hasCredentials: Boolean(log.has_credentials),
+          capturedReal: true,
+        });
+      }
+      return;
+    }
+
     if (log.attack_tag === 'ARP_SPOOF') {
-      for (const target of [cStart, sEnd]) {
+      const targets = log.target_scope === 'BOTH' ? [cStart, sEnd] : [sEnd];
+      for (const target of targets) {
         for (let i = 0; i < 4; i++) {
           this._createParticleObj({
             start: hStart,
@@ -1386,9 +1422,6 @@ class CyberTopology3DEngine {
         snap.defenseL1Active ? 'ARP SPOOF → BLOCKED [L1]' : 'ARP REPLY: SPOOFED MAC!',
         snap.defenseL1Active ? '#1D4ED8' : '#D97706',
       );
-      if (!snap.defenseL1Active) {
-        this.spawnMitmBentParticles();
-      }
       return;
     }
 
@@ -1427,7 +1460,13 @@ class CyberTopology3DEngine {
     }
 
     if (isAttack) {
-      const count = log.attack_tag === 'HEAVY_DOS' ? 12 : 6;
+      const nowMs = performance.now();
+      if (log.attack_tag === 'HEAVY_DOS') {
+        // Throttle bursts during high-rate DDoS floods to avoid material/GC stalls
+        if (this._lastDosSpawnAt && nowMs - this._lastDosSpawnAt < 90) return;
+        this._lastDosSpawnAt = nowMs;
+      }
+      const count = log.attack_tag === 'HEAVY_DOS' ? 5 : 4;
       for (let i = 0; i < count; i++) {
         this._createParticleObj({
           start: hStart.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4)),
@@ -1443,7 +1482,11 @@ class CyberTopology3DEngine {
       }
       this.hooks.pulseHackerAlert();
     } else if (snap.mitmActive) {
-      this.spawnMitmBentParticles();
+      this.spawnMitmBentParticles({
+        direction: 'client->target',
+        count: 2,
+        hasCredentials: Boolean(log.has_credentials),
+      });
     } else {
       for (let i = 0; i < 3; i++) {
         this._createParticleObj({
@@ -1473,9 +1516,13 @@ class CyberTopology3DEngine {
 
       const dt = Math.min(this.clock.getDelta(), 0.05);
       this.elapsed += dt;
-      this._update(dt);
-      this.renderer.render(this.scene, this.camera);
-      this._syncHtmlOverlays();
+      try {
+        this._update(dt);
+        this.renderer.render(this.scene, this.camera);
+        this._syncHtmlOverlays();
+      } catch (err) {
+        console.error('[Topology3D] Frame error recovered:', err);
+      }
 
       this.frameCount += 1;
       const now = performance.now();
@@ -1631,14 +1678,24 @@ class CyberTopology3DEngine {
     }
 
     // 6. Update 3D Packet Particles & Shield Collisions
+    // Queue deflections and spawn them AFTER the loop so _createParticleObj()'s
+    // shift() never corrupts indices or orphans meshes in this.particleGroup.
     const serverCenter = new THREE.Vector3(NODE_POS.server.x, 0.1, NODE_POS.server.z);
+    const pendingDeflections = [];
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
+      p.age = (p.age || 0) + dt;
       p.progress += dt * p.speed;
+
+      if (p.age > 8) {
+        this._disposeParticleMesh(p);
+        this.particles.splice(i, 1);
+        continue;
+      }
 
       if (p.progress >= 1) {
         if (p.mitmRelay && p.leg === 1) {
-          if (!snap.mitmActive) {
+          if (snap.defenseL1Active || (!snap.mitmActive && !p.capturedReal)) {
             this._disposeParticleMesh(p);
             this.particles.splice(i, 1);
             continue;
@@ -1651,7 +1708,7 @@ class CyberTopology3DEngine {
           p.coreMat.color.set('#F59E0B');
           p.coreMat.emissive.set('#F59E0B');
           p.haloMat.map = this.glowTextures['#F59E0B'];
-          if (Math.random() > 0.55) {
+          if (p.hasCredentials) {
             this._spawnFloatingLabel(p.start.clone().add(new THREE.Vector3(0, 0.9, 0)), 'SNIFFED CREDENTIALS', '#D97706');
           }
           continue;
@@ -1687,7 +1744,13 @@ class CyberTopology3DEngine {
         if (match && SHIELD_SPECS[match.layer]) {
           const r = SHIELD_SPECS[match.layer].radius;
           if (pos.distanceTo(serverCenter) <= r) {
-            this._spawnShieldDeflection(pos.clone(), match.layer, match.color, match.label, p.start);
+            pendingDeflections.push({
+              pos: pos.clone(),
+              layer: match.layer,
+              color: match.color,
+              label: match.label,
+              origin: p.start.clone(),
+            });
             this._disposeParticleMesh(p);
             this.particles.splice(i, 1);
             continue;
@@ -1698,12 +1761,22 @@ class CyberTopology3DEngine {
       if (p.type === 'REVERSE_SHELL' && snap.defenseL2Active) {
         const match = this.hooks.resolveBlockingShieldLayer('REVERSE_SHELL');
         if (match && pos.distanceTo(serverCenter) >= SHIELD_SPECS.L2.radius) {
-          this._spawnShieldDeflection(pos.clone(), 'L2', match.color, match.label, serverCenter);
+          pendingDeflections.push({
+            pos: pos.clone(),
+            layer: 'L2',
+            color: match.color,
+            label: match.label,
+            origin: serverCenter.clone(),
+          });
           this._disposeParticleMesh(p);
           this.particles.splice(i, 1);
           continue;
         }
       }
+    }
+
+    for (const d of pendingDeflections) {
+      this._spawnShieldDeflection(d.pos, d.layer, d.color, d.label, d.origin);
     }
 
     // 7. Update 3D Sparks

@@ -222,44 +222,50 @@
               <span id="defense-btn-text" class="pe-btn-icon-slot"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></span>
             </button>
           </div>
-
-          <div class="l3-subflags-row" aria-label="Cờ con Khiên L7">
-            <button id="btn-subflag-ratelimit" class="subflag-chip">RateLimit (S3): <strong id="subflag-ratelimit-val">OFF</strong></button>
-          </div>
         </div>
 
         <p id="defense-error" role="status" aria-live="polite"></p>
 
         <div class="auto-mit-box" id="auto-mitigation-panel">
           <div class="auto-mit-head">
-            <div class="box-title">AUTO-MIT &amp; BLOCKLIST</div>
-            <span id="auto-mit-mode-badge" class="badge badge-normal">MANUAL</span>
+            <div class="box-title">AUTO-MIT</div>
           </div>
+
           <div class="auto-mit-controls">
-            <button type="button" id="btn-toggle-auto-mit" class="cyber-btn btn-sm btn-auto-mit">
-              <span id="auto-mit-btn-text">AUTO-MITIGATION: OFF</span>
+            <button type="button" id="btn-toggle-auto-mit" class="cyber-btn btn-sm btn-auto-mit" title="Toggle Auto-Mitigation" aria-label="Toggle Auto-Mitigation">
+              <span id="auto-mit-btn-text" class="pe-btn-with-icon">MANUAL</span>
             </button>
             <div class="auto-mit-subtoggles">
               <label class="auto-mit-check"><input type="checkbox" id="chk-auto-block-ip" checked /><span>Auto-Block</span></label>
               <label class="auto-mit-check"><input type="checkbox" id="chk-auto-enable-shield" checked /><span>Auto-Shield</span></label>
             </div>
           </div>
-          <form id="manual-block-form" class="blocklist-form">
-            <input type="text" id="input-manual-block-ip" class="pr-input blocklist-ip-input" placeholder="IP to block (e.g. 192.168.1.102)" required />
-            <select id="select-block-enforcement" class="pr-select" title="Lớp chặn IP">
-              <option value="BOTH">L1+L3</option>
-              <option value="L1_IPTABLES">L1 iptables</option>
-              <option value="L3_APP_BAN">L3 App</option>
-            </select>
-            <button type="submit" id="btn-manual-block-ip" class="cyber-btn btn-sm btn-danger pe-icon-btn" title="Block entered IP address on selected layers" aria-label="Block IP"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg></button>
-          </form>
-          <div id="blocklist-feedback" class="blocklist-feedback hidden"></div>
-          <div class="blocklist-header-row">
-            <span class="blocklist-sub-title">BLOCKLIST (<strong id="blocklist-count">0</strong>)</span>
-            <button type="button" id="btn-clear-blocklist" class="blocklist-clear-btn pe-icon-btn" title="Clear all blocked IPs from blocklist" aria-label="Clear blocklist"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></button>
-          </div>
-          <div id="active-ip-blocklist" class="blocklist-list" aria-live="polite">
-            <div class="blocklist-empty">No blocked IPs</div>
+
+          <div class="auto-mit-divider"></div>
+
+          <div class="blocklist-section">
+            <div class="blocklist-header-row">
+              <span class="blocklist-sub-title">BLOCKLIST (<strong id="blocklist-count">0</strong>)</span>
+              <button type="button" id="btn-clear-blocklist" class="blocklist-clear-btn pe-icon-btn" title="Clear all blocked IPs from blocklist" aria-label="Clear blocklist"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></button>
+            </div>
+
+            <form id="manual-block-form" class="blocklist-form">
+              <input type="text" id="input-manual-block-ip" class="pr-input blocklist-ip-input" placeholder="Enter IP to block..." required />
+              <div class="blocklist-form-actions">
+                <select id="select-block-enforcement" class="pr-select" title="Lớp chặn IP">
+                  <option value="BOTH">L1 + L3</option>
+                  <option value="L1_IPTABLES">L1 iptables</option>
+                  <option value="L3_APP_BAN">L3 App</option>
+                </select>
+                <button type="submit" id="btn-manual-block-ip" class="cyber-btn btn-sm btn-danger" title="Block entered IP address on selected layers" aria-label="Block IP">Block</button>
+              </div>
+            </form>
+
+            <div id="blocklist-feedback" class="blocklist-feedback hidden"></div>
+
+            <div id="active-ip-blocklist" class="blocklist-list" aria-live="polite">
+              <div class="blocklist-empty">No blocked IPs</div>
+            </div>
           </div>
         </div>
 
@@ -520,7 +526,6 @@
                   </optgroup>
                 </select>
               </div>
-              <button id="btn-toggle-autoscroll" class="cyber-btn btn-sm active pe-btn-with-icon" title="Toggle live packet flow auto-scroll"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg><span>AUTO</span></button>
               <button id="btn-clear-table" class="cyber-btn btn-sm pe-icon-btn" title="Clear and reset packet flow table" aria-label="Reset packet flow table"><svg class="pe-svg-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
             </div>
           </div>
@@ -545,14 +550,6 @@
               </tbody>
             </table>
           </div>
-
-          <details class="attack-events-card" id="attack-events-card">
-            <summary class="attack-events-summary">
-              <span class="card-title">ATTACKER · RUN EVENTS</span>
-              <span class="badge badge-shield inactive" id="attack-events-count-badge">0 EVENTS</span>
-            </summary>
-            <div id="attack-events" aria-live="polite">Standby · No attacker events.</div>
-          </details>
         </section>
       </div>
 
@@ -596,50 +593,6 @@
         </section>
 
         <div class="pr-main-grid">
-          <section class="card pr-packet-card">
-            <div class="card-header">
-              <div class="card-title">
-                LIVE PACKET INSPECTOR
-                <span id="pr-packet-count-badge" class="badge badge-normal">0 packets</span>
-              </div>
-              <div class="pr-controls">
-                <div class="pe-input-icon-wrap">
-                  <svg class="pe-input-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                  <input type="text" id="pr-packet-search" class="pr-input" placeholder="Tìm IP, Rule ID, Wireshark..." title="Search live packets by IP, rule ID, or payload" />
-                </div>
-                <select id="pr-filter-proto" class="pr-select" aria-label="Lọc giao thức">
-                  <option value="ALL">ALL PROTO</option>
-                  <option value="ARP">ARP (L2 · S2)</option>
-                  <option value="SSH">SSH (L4 · S1)</option>
-                  <option value="HTTP">HTTP (L7 · S3)</option>
-                </select>
-                <select id="pr-filter-verdict" class="pr-select" aria-label="Lọc trạng thái">
-                  <option value="ALL">ALL VERDICT</option>
-                  <option value="OBSERVED">OBSERVED</option>
-                  <option value="FLAGGED">FLAGGED</option>
-                  <option value="DROPPED">DROPPED</option>
-                </select>
-              </div>
-            </div>
-            <div class="pr-table-wrap">
-              <table class="packet-table pr-packet-table">
-                <thead>
-                  <tr>
-                    <th width="76">TIME</th>
-                    <th width="82">OSI / PROTO</th>
-                    <th width="160">SRC → DST</th>
-                    <th>FLAGS / PAYLOAD</th>
-                    <th width="84">VERDICT</th>
-                    <th width="135">RULE</th>
-                  </tr>
-                </thead>
-                <tbody id="pr-packet-tbody">
-                  <tr class="empty-row"><td colspan="6">Standby · Waiting for captured packets.</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
           <section class="card pr-alerts-card">
             <div class="card-header">
               <div class="card-title">
@@ -660,41 +613,6 @@
             </div>
           </section>
         </div>
-
-        <section class="card pr-catalog-card">
-          <div class="card-header">
-            <div class="card-title">
-              DETECTION RULES CATALOG
-              <span class="badge badge-shield" id="pr-catalog-summary-badge">EWMA + COOLDOWN</span>
-            </div>
-            <div class="pr-controls">
-              <select id="pr-filter-catalog-layer" class="pr-select" aria-label="Lọc danh mục luật">
-                <option value="ALL">ALL 3 LAYERS (3)</option>
-                <option value="L1_NETWORK">L1 · NETWORK (1)</option>
-                <option value="L2_OS">L2 · OS KERNEL (1)</option>
-                <option value="L3_APP">L3 · APP / L7 (1)</option>
-              </select>
-            </div>
-          </div>
-          <div class="pr-catalog-wrap">
-            <table class="packet-table pr-catalog-table">
-              <thead>
-                <tr>
-                  <th width="102">RULE ID</th>
-                  <th>RULE &amp; DETECTION LOGIC</th>
-                  <th width="104">LAYER</th>
-                  <th width="62">OSI</th>
-                  <th width="185">THRESHOLD</th>
-                  <th width="54">HITS</th>
-                  <th width="82">STATE</th>
-                </tr>
-              </thead>
-              <tbody id="pr-catalog-tbody">
-                <tr class="empty-row"><td colspan="7">Loading detection rules...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
       </div>
 
       <!-- CENTER VIEW 3: DEFENSE ANALYTICS -->
@@ -712,17 +630,17 @@
         <div class="analytics-body">
           <div class="analytics-kpi-grid">
             <div class="analytics-kpi-box kpi-l1">
-              <div class="akpi-label">L1 · NETWORK (S2 ARP)</div>
+              <div class="akpi-label">L1 · NETWORK</div>
               <div class="akpi-value" id="akpi-l1-total">0</div>
               <div class="akpi-sub" id="akpi-l1-sub">Blocked: 0 · Exploited: 0</div>
             </div>
             <div class="analytics-kpi-box kpi-l2">
-              <div class="akpi-label">L2 · OS KERNEL (S1 SSH)</div>
+              <div class="akpi-label">L2 · OS KERNEL</div>
               <div class="akpi-value" id="akpi-l2-total">0</div>
               <div class="akpi-sub" id="akpi-l2-sub">Blocked: 0 · Exploited: 0</div>
             </div>
             <div class="analytics-kpi-box kpi-l3">
-              <div class="akpi-label">L3 · APP L7 (S3 DDoS)</div>
+              <div class="akpi-label">L3 · APP L7</div>
               <div class="akpi-value" id="akpi-l3-total">0</div>
               <div class="akpi-sub" id="akpi-l3-sub">Blocked: 0 · Exploited: 0</div>
             </div>
@@ -793,7 +711,11 @@
             </div>
             <div class="w3-card-body">
               <div id="arp-poison-alert" class="arp-alert-box hidden">
-                <strong>SPOOF:</strong> <span id="arp-poison-detail"><code id="spoofed-mac-value">--</code></span>
+                <span class="arp-alert-heading">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+                  ARP POISONING DETECTED
+                </span>
+                <span id="arp-poison-detail"><code id="spoofed-mac-value">--</code></span>
               </div>
               <table class="arp-table" id="arp-cache-table">
                 <thead>
