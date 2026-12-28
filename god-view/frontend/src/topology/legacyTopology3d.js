@@ -14,9 +14,9 @@ const NODE_POS = {
 };
 
 const SHIELD_SPECS = {
-  L1: { radius: 3.35, color: 0x10b981, hex: '#10B981', label: 'L1', baseOpacity: 0.11, wireOpacity: 0.22, angle: Math.PI * 0.78 },
-  L2: { radius: 2.58, color: 0xd97706, hex: '#D97706', label: 'L2', baseOpacity: 0.13, wireOpacity: 0.24, angle: Math.PI * 0.96 },
-  L3: { radius: 1.88, color: 0x1d4ed8, hex: '#1D4ED8', label: 'L3', baseOpacity: 0.15, wireOpacity: 0.26, angle: Math.PI * 1.14 },
+  L1: { radius: 4.45, color: 0x10b981, hex: '#10B981', label: 'L1', baseOpacity: 0.11, wireOpacity: 0.22, angle: Math.PI * 0.78 },
+  L2: { radius: 3.80, color: 0xd97706, hex: '#D97706', label: 'L2', baseOpacity: 0.13, wireOpacity: 0.24, angle: Math.PI * 0.96 },
+  L3: { radius: 3.15, color: 0x1d4ed8, hex: '#1D4ED8', label: 'L3', baseOpacity: 0.15, wireOpacity: 0.26, angle: Math.PI * 1.14 },
 };
 
 const CAMERA_PRESETS = {
@@ -872,49 +872,13 @@ export class CyberTopology3DEngine {
     this.linkGroup = new THREE.Group();
     this.scene.add(this.linkGroup);
 
-    // 1. Normal mode conduits (Client <-> Target + curved Adversary -> Target)
+    // 1. Static normal conduits intentionally omitted for a cleaner stage
     this.normalLinksGroup = new THREE.Group();
     this.linkGroup.add(this.normalLinksGroup);
 
     const cPos = NODE_POS.client;
     const sPos = NODE_POS.server;
     const hPos = NODE_POS.hacker;
-
-    // Client -> Target primary fiber tube
-    const directCurveFwd = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(cPos.x + 1.35, 0.08, cPos.z - 0.14),
-      new THREE.Vector3((cPos.x + sPos.x) / 2, 0.08, (cPos.z + sPos.z) / 2 - 0.14),
-      new THREE.Vector3(sPos.x - 1.45, 0.08, sPos.z - 0.14),
-    ]);
-    const directFwdMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(directCurveFwd, 24, 0.045, 8, false),
-      new THREE.MeshStandardMaterial({ color: '#64748B', roughness: 0.4, metalness: 0.2 }),
-    );
-    this.normalLinksGroup.add(directFwdMesh);
-
-    // Target -> Client return fiber tube
-    const directCurveBack = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(sPos.x - 1.45, 0.06, sPos.z + 0.22),
-      new THREE.Vector3((cPos.x + sPos.x) / 2, 0.06, (cPos.z + sPos.z) / 2 + 0.22),
-      new THREE.Vector3(cPos.x + 1.35, 0.06, cPos.z + 0.22),
-    ]);
-    const directBackMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(directCurveBack, 24, 0.032, 8, false),
-      new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.5 }),
-    );
-    this.normalLinksGroup.add(directBackMesh);
-
-    // Adversary -> Target elbow conduit
-    const atkCurve = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(hPos.x + 1.25, 0.08, hPos.z - 0.45),
-      new THREE.Vector3(3.1, 0.08, 3.1),
-      new THREE.Vector3(sPos.x - 0.55, 0.08, sPos.z + 1.35),
-    );
-    const atkTube = new THREE.Mesh(
-      new THREE.TubeGeometry(atkCurve, 28, 0.04, 8, false),
-      new THREE.MeshStandardMaterial({ color: '#94A3B8', roughness: 0.45, metalness: 0.15 }),
-    );
-    this.normalLinksGroup.add(atkTube);
 
     // 2. MITM bent amber relay conduits (hidden unless S2 ARP Spoofing active & L1 OFF)
     this.mitmLinksGroup = new THREE.Group();
