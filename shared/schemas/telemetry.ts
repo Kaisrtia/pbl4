@@ -174,6 +174,51 @@ export interface ArpCacheEntry {
   iface: string;
   role: 'CLIENT' | 'TARGET_SERVER' | 'HACKER' | 'GATEWAY' | (string & {});
   spoofed: boolean;
+  nud_state?: string;
+  updated_at: string;
+}
+
+export type ArpFsmState =
+  | 'UNKNOWN'
+  | 'VERIFIED'
+  | 'SUSPICIOUS'
+  | 'CONFLICT'
+  | 'PROTECTED'
+  | 'RECOVERY';
+
+export type ArpOwnershipMode =
+  | 'DYNAMIC'
+  | 'ADMIN_STATIC'
+  | 'AGENT_MANUAL'
+  | 'AGENT_LEASE';
+
+export type ClientRiskLevel = 'NONE' | 'ELEVATED' | 'POSSIBLE_MITM';
+
+export interface ArpDefenseSnapshot {
+  version: 'v1' | 'v2' | 'v3' | (string & {});
+  monitored_ip: string;
+  iface: string;
+  fsm_state: ArpFsmState;
+  nud_state: string;
+  nud_lladdr?: string | null;
+  verified_mac?: string | null;
+  monitor_mac?: string | null;
+  mac_verified: boolean;
+  ownership: ArpOwnershipMode;
+  pinned: boolean;
+  lease_remaining_sec: number | null;
+  anomaly_score: number | null;
+  anomaly_band?: 'NORMAL' | 'ELEVATED' | 'HIGH' | null;
+  last_x_t?: number | null;
+  ewma_params?: {
+    tau_sec: number;
+    theta_clear: number;
+    theta_warn: number;
+    theta_high: number;
+  } | null;
+  client_risk: ClientRiskLevel;
+  last_conflict_mac?: string | null;
+  last_conflict_reason?: string;
   updated_at: string;
 }
 
@@ -200,6 +245,7 @@ export interface NetworkAttackState {
   mitm_active: boolean;
   arp_table: ArpCacheEntry[];
   sniffed_packets: SniffedPacket[];
+  arp_defense?: ArpDefenseSnapshot | null;
   last_updated: string;
 }
 

@@ -797,6 +797,28 @@
               <div class="card-badges"><span id="arp-status-badge" class="badge badge-normal">VERIFIED</span></div>
             </div>
             <div class="w3-card-body">
+              <div id="arp-defense-summary" class="arp-defense-summary">
+                <div class="arp-def-row arp-def-row-score">
+                  <div class="arp-def-head">
+                    <span class="arp-def-label">ANOMALY</span>
+                    <span id="arp-anomaly-value" class="arp-def-score">--</span>
+                  </div>
+                  <div class="arp-def-track">
+                    <div id="arp-anomaly-bar" class="arp-def-bar" style="width: 0%"></div>
+                  </div>
+                </div>
+                <div class="arp-def-row">
+                  <div class="arp-def-col">
+                    <span class="arp-def-label">SERVER</span>
+                    <span id="arp-server-meta" class="arp-def-meta">--</span>
+                  </div>
+                  <span id="arp-server-badge" class="badge badge-normal">UNKNOWN</span>
+                </div>
+                <div class="arp-def-row">
+                  <span class="arp-def-label">CLIENT RISK</span>
+                  <span id="arp-client-risk-badge" class="badge badge-muted">NONE</span>
+                </div>
+              </div>
               <div id="arp-poison-alert" class="arp-alert-box hidden">
                 <span class="arp-alert-heading">
                   <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>

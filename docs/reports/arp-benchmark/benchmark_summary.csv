@@ -1,0 +1,4 @@
+version,precision,recall,f1_score,fpr,mttd_ms,algo_latency_us,mitigation_latency_ms,availability_pct,cpu_us_per_event,peak_ram_kb,admin_static_violations
+V1,1.0,0.7241,0.84,0.0,0.0,6.49,,70.74,18.89,49.2,0
+V2,0.8131,1.0,0.8969,0.0476,0.0,8.0,5.0,100.0,20.08,43.11,0
+V3,1.0,1.0,1.0,0.0,0.0,10.02,5.0,100.0,22.97,45.27,0

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -29,13 +30,40 @@ def tcp_counts(proc):
     return counts
 
 
+def nud_states_by_ip():
+    """Read Linux NUD states from iproute2 when running against live /proc (best-effort)."""
+    try:
+        output = subprocess.check_output(
+            ["ip", "-j", "-s", "neigh", "show"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=0.45,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"},
+        )
+        rows = json.loads(output)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    states = {}
+    if isinstance(rows, list):
+        for row in rows:
+            dst = row.get("dst")
+            row_states = row.get("state") or []
+            if dst and row_states:
+                states[str(dst)] = str(row_states[0]).upper()
+    return states
+
+
 def neighbors(proc, roles, timestamp):
+    nud_map = nud_states_by_ip() if proc == Path("/proc") else {}
     entries = []
     for line in (proc / "net/arp").read_text().splitlines()[1:]:
         ip, hardware, flags, mac, _, iface = line.split()
         if int(hardware, 16) == 1 and int(flags, 16) & 2:
-            entries.append({"ip": ip, "mac": mac.lower(), "iface": iface,
-                            "role": roles.get(ip, "OTHER"), "updated_at": timestamp})
+            entry = {"ip": ip, "mac": mac.lower(), "iface": iface,
+                     "role": roles.get(ip, "OTHER"), "updated_at": timestamp}
+            if ip in nud_map:
+                entry["nud_state"] = nud_map[ip]
+            entries.append(entry)
     return entries
 
 

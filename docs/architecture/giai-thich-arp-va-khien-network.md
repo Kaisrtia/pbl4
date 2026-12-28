@@ -1,440 +1,605 @@
-# Hiểu ARP Spoofing S2 và khiên Network L1 trong PBL4
+# Hiểu ARP Spoofing S2 và Khiên Network L1 trong PBL4
 
-> Cập nhật 28/12/2026 — Worker đã được nâng cấp sang ARP hai chiều. Xem [luồng hai chiều và khôi phục](arp-hai-chieu.md) trước khi đọc tài liệu này. Các phần bên dưới mô tả snapshot ngày 27/12, bao gồm worker một chiều và giới hạn observer tại thời điểm đó. Khiên L1 trên Server vẫn chỉ bảo vệ binding Client tại Server.
+> **Đối chiếu mã nguồn:** ngày 28/12/2026, nhánh `develop-2`, commit `4bc7502` (working tree sạch). Xem thêm bản tóm tắt nhanh tại [arp-hai-chieu.md](arp-hai-chieu.md).
 
-Tài liệu dành cho thành viên Máy 2 cần hiểu nguyên lý, luồng thực thi và giới hạn bằng chứng của dự án để giải thích khi demo hoặc bảo vệ đồ án.
+Tài liệu này dành cho thành viên phụ trách **Máy 2 (Attacker)** và toàn nhóm khi cần hiểu sâu nguyên lý mạng, luồng thực thi thực tế trong mã nguồn, giới hạn bằng chứng và liên hệ kiến thức an toàn mạng thực tế để trình bày khi demo hoặc bảo vệ đồ án.
 
-Đối chiếu ngày 27/12/2026 với working tree trên nhánh `develop-2`, commit nền `266b242`. Working tree đang có thay đổi local ở worker ARP, giao diện và kiểm thử. Phần PacketObserver và tab Loot dưới đây mô tả cả những thay đổi local đó. Vì vậy, một máy chỉ checkout commit nền có thể chưa có cùng chức năng.
+Các địa chỉ IP trong bài là cấu hình demo 3 máy LAN của nhóm; tài liệu được đối chiếu trực tiếp từ mã nguồn và bộ kiểm thử của repository, không thay thế việc kiểm tra trực tiếp bảng ARP trên 3 máy thật trong buổi demo.
 
-Tài liệu được xây dựng từ mã nguồn và kiểm thử offline. Các IP là cấu hình nhóm đã cung cấp, không phải kết quả xác minh mạng tại thời điểm đọc tài liệu. Không thực thi lại S2 hoặc thay đổi khiên trên ba máy để viết tài liệu.
+---
 
 ## 1. Ý tưởng cốt lõi
 
-Máy 1 cần biết MAC của Máy 3 để gửi dữ liệu cho Máy 3 trong cùng LAN. S2 cố làm Máy 1 ghi nhận MAC của Máy 2 cho IP của Máy 3. Khi ánh xạ bị đổi, các frame từ Máy 1 gửi đến Máy 3 sẽ đi tới Máy 2. Worker chuẩn bị IPv4 forwarding để Máy 2 chuyển tiếp dữ liệu về Máy 3.
+Trong cùng một mạng LAN Ethernet/Wi-Fi, **Máy 1 (Server)** và **Máy 3 (Client)** giao tiếp với nhau bằng địa chỉ IPv4 ở tầng 3 (Network), nhưng để gửi frame ra dây mạng/sóng Wi-Fi ở tầng 2 (Data Link), mỗi máy đều phải biết **địa chỉ MAC** tương ứng của đối phương.
 
-Khiên Network L1 bảo vệ ánh xạ đó bằng cách ghim IP Máy 3 với MAC đúng trong bảng neighbor của Máy 1. Phần thực thi nằm trong Linux trên Máy 1. God-View gửi lệnh điều khiển và hiển thị kết quả quan sát.
+Kịch bản **S2 (ARP Spoofing — L2 MitM)** trong bản code hiện tại thực hiện **đầu độc ARP hai chiều (`BIDIRECTIONAL`)**:
+1. Gửi ARP Reply giả tới **Máy 1**, khai báo `IP_M3` thuộc về `MAC_M2`.
+2. Gửi ARP Reply giả tới **Máy 3**, khai báo `IP_M1` thuộc về `MAC_M2`.
+3. Bật **IPv4 forwarding** và mở đúng 2 rule `iptables FORWARD` trên **Máy 2** để gói tin từ M3 → M2 → M1 (HTTP Request) và từ M1 → M2 → M3 (HTTP Response) vẫn đi thông suốt, đồng thời **PacketObserver** trên Máy 2 nghe lén và hiển thị các gói HTTP plaintext trong tab **Loot**.
 
-Ba điều cần hiểu riêng biệt là gói giả đã được gửi, bảng ARP đã bị thay đổi và giao tiếp đã đi qua Máy 2. Mỗi điều cần bằng chứng tương ứng.
+**Khiên Network L1** trên Máy 1 ([lan_defense.py](../../integration/lan_defense.py)) bảo vệ ánh xạ đó bằng cách ghim tĩnh (`PERMANENT` Static ARP) `IP_M3 → MAC_M3` trong neighbor table của Linux trên Máy 1, kết hợp luật lọc SYN `iptables`. **God-View** trên Máy 3 đóng vai trò trung tâm điều khiển, phát hiện (IDS/SIEM) và hiển thị.
 
-## 2. Ba máy trong bài demo
+> **Nguyên tắc vàng khi bảo vệ đồ án:** Luôn tách bạch 3 lớp bằng chứng độc lập:
+> 1. *Gói ARP giả đã được phát đi* (worker log / sniffer thấy frame).
+> 2. *Bảng ARP của nạn nhân thực sự bị đổi* (`ip neigh` trên Linux M1, `arp -a` trên Windows M3).
+> 3. *Lưu lượng thực sự đi xuyên qua Máy 2 và tới đích* (Tab Loot trên M2 đối chiếu với giao dịch thực tế trên trình duyệt M3).
 
-| Ký hiệu | Vai trò | IPv4 | MAC |
+---
+
+## 2. Ba máy trong bài demo và bảng đối chiếu biến
+
+| Ký hiệu | Vai trò | IPv4 (mẫu demo LAN) | MAC |
 | --- | --- | --- | --- |
-| M1 | Target Server, chạy ElectroShop và các agent | `172.20.10.2` | `30:f6:ef:db:c4:78` |
-| M2 | Attacker Controller và worker S2 | `172.20.10.4` | Gọi là `MAC_M2`, lấy từ interface thực tế |
-| M3 | Windows chạy God-View và trình duyệt Client | `172.20.10.3` | Gọi là `MAC_M3`, cần baseline đúng của nhóm |
+| **M1** | Target Server (Linux), chạy ElectroShop, Host Agent, Sniffer và Defense Agent (`:18080`) | `172.20.10.2` | `30:f6:ef:db:c4:78` |
+| **M2** | Attacker Controller (`:9000`) và worker S2 (Linux, interface ví dụ `wlo1`) | `172.20.10.4` | `MAC_M2` (đọc từ interface thật) |
+| **M3** | Monitor + Client (Windows), chạy God-View (`:4000`) và trình duyệt truy cập ElectroShop | `172.20.10.3` | `MAC_M3` (baseline thật của M3) |
 
-Interface M2 đã được xác định trong phiên làm việc là `wlo1`. MAC M2 và M3 chưa được cung cấp trong yêu cầu viết tài liệu, nên không điền giá trị giả.
+M3 giữ hai vai trò cùng lúc: vừa là trạm **God-View** nhận telemetry và ra lệnh phòng thủ, vừa là **Client** mở trình duyệt thao tác với ElectroShop. Do đó trong cấu hình S2 trên LAN 3 máy, `S2_CLIENT_IP` (fallback qua `GODVIEW_IP` trong [config.ts](../../attacker/src/config.ts)) trỏ trực tiếp tới M3.
 
-M3 giữ hai vai trò. God-View nhận telemetry và gửi lệnh phòng thủ. Trình duyệt trên cùng máy tạo giao dịch với ElectroShop. Trong S2 của mô hình LAN này, `client_ip` trỏ đến M3.
+**Cẩn thận nhầm tên biến `peer` khi đọc code:**
 
-| Tên trong code | Ý nghĩa ở nơi sử dụng |
-| --- | --- |
-| `target` trong worker S2 | M1 |
-| `peer` trong worker S2 | M3, Client bị giả mạo IP |
-| `local` trong worker S2 | M2 |
-| `scope.peer` trong Defense Agent | M2, máy bị giới hạn hoặc chặn |
-| `scope.monitor` trong Defense Agent | M3 |
+| Tên biến trong code | File | Ý nghĩa thực tế |
+| --- | --- | --- |
+| `target` | `attacker/scripts/arp_spoof.py` | **M1** (Target Server) |
+| `peer` | `attacker/scripts/arp_spoof.py` | **M3** (Client bị giả mạo IP) |
+| `local` | `attacker/scripts/arp_spoof.py` | **M2** (Attacker) |
+| `scope.target` | `integration/lan_defense.py`, `lan_scope.py` | **M1** (Target Server) |
+| `scope.peer` | `integration/lan_defense.py`, `lan_scope.py` | **M2** (Attacker bị giới hạn/chặn) |
+| `scope.monitor` | `integration/lan_defense.py`, `lan_scope.py` | **M3** (God-View / Client hợp lệ) |
 
-Biến `peer` có nghĩa khác nhau giữa hai chương trình. Khi đọc code, phải xác định file trước khi suy ra nó chỉ máy nào.
+---
 
-## 3. IP, MAC và ARP liên quan thế nào?
+## 3. Kiến thức nền thực tế: IP, MAC, ARP và vì sao ARP dễ bị tấn công
 
-IP xác định địa chỉ ở tầng mạng. MAC được dùng để giao frame trên liên kết cục bộ. Khi gửi đến một IP trực tiếp trong cùng LAN, hệ điều hành cần ánh xạ IP đó sang địa chỉ liên kết phù hợp. ARP cung cấp cơ chế tìm ánh xạ cho IPv4. Đây là chức năng được mô tả trong [RFC 826](https://www.rfc-editor.org/rfc/rfc826).
+### 3.1. Đóng gói Layer 2 vs Layer 3 (Encapsulation)
 
-Ví dụ bình thường, bảng ARP của M1 có dòng tương đương sau.
+Trong bộ giao thức TCP/IP:
+- **Địa chỉ IP (OSI Layer 3)** là địa chỉ *end-to-end* (điểm đầu – điểm cuối): trong toàn bộ hành trình từ M3 qua M2 sang M1, IP nguồn vẫn là `IP_M3` và IP đích vẫn là `IP_M1`.
+- **Địa chỉ MAC (OSI Layer 2)** là địa chỉ *hop-by-hop* (từng chặng trên liên kết cục bộ): khi M3 gửi frame cho M2 chuyển tiếp, Ethernet destination MAC là `MAC_M2`; khi M2 chuyển tiếp tới M1, Ethernet source đổi thành `MAC_M2` và destination thành `MAC_M1`.
+
+### 3.2. Bản chất không xác thực của ARP ([RFC 826](https://www.rfc-editor.org/rfc/rfc826))
+
+**ARP (Address Resolution Protocol)** ra đời từ năm 1982 với giả định mạng nội bộ là môi trường tin cậy. ARP có hai lỗ hổng thiết kế kinh điển:
+1. **Không có xác thực (No Authentication):** Bất kỳ host nào trong cùng broadcast domain cũng có thể phát ra gói ARP Reply tuyên bố mình sở hữu một IP bất kỳ; không có chữ ký số hay mật mã để kiểm chứng.
+2. **Phi trạng thái / Tin cậy mù quáng (Stateless / Unsolicited Updates):** Về lý thuyết, một host chỉ nên nhận ARP Reply khi trước đó nó đã gửi ARP Request (`op=1`). Tuy nhiên, để hỗ trợ tính năng **Gratuitous ARP** (RFC 5227 — dùng khi đổi card mạng, failover HA cluster như VRRP/Keepalived, hoặc phát hiện trùng IP), nhiều hệ điều hành cho phép cập nhật cache ngay cả khi nhận ARP Reply không có yêu cầu trước đó (*unsolicited ARP Reply*), đặc biệt nếu đã có sẵn entry động trong bảng neighbor.
+
+### 3.3. Máy trạng thái Neighbor Cache trong Linux và Windows
+
+Trong thực tế, Linux không chỉ lưu cặp `IP → MAC` đơn giản mà vận hành **Neighbor Unreachability Detection (NUD)** theo mô hình [RFC 4861](https://www.rfc-editor.org/rfc/rfc4861) áp dụng cho cả IPv4 ([ip-neighbour(8)](https://man7.org/linux/man-pages/man8/ip-neighbour.8.html)):
+- `REACHABLE`: ánh xạ vừa được xác nhận gần đây, đang tin dùng.
+- `STALE`: hết thời gian xác nhận (`base_reachable_time_ms`), vẫn dùng được nhưng sẽ chuyển sang `DELAY` → `PROBE` khi có gói gửi đi.
+- `DELAY` / `PROBE`: đang chờ xác nhận tầng trên hoặc gửi unicast ARP Request thăm dò lại.
+- `PERMANENT`: ánh xạ do quản trị viên ghim tĩnh; kernel **không** hết hạn và **không** ghi đè bằng ARP động thông thường.
+
+Windows (từ Vista trở lên) cũng áp dụng máy trạng thái tương tự (`Reachable`, `Stale`, `Probe`, `Permanent`), có thể xem bằng `arp -a` hoặc chi tiết hơn bằng `netsh interface ipv4 show neighbors`.
+
+### 3.4. Phân biệt các khái niệm dễ nhầm khi trả lời hội đồng
+
+- **Lớp phòng thủ `L1_NETWORK` ≠ Tầng 1 OSI:** Trong PBL4, `L1 / L2 / L3` là 3 lớp *Defense-in-Depth* (L1 Mạng, L2 Hệ điều hành, L3 Ứng dụng). Còn giao thức ARP hoạt động ở **tầng 2 OSI (Data Link)** (hoặc tầng 2.5 nằm giữa L2 và L3).
+- **ARP không có cổng TCP/UDP:** Con số cổng xuất hiện trong cột Target của bảng History (ví dụ `:18000` khi cấu hình `SERVER_PORT=18000`, hoặc mặc định `:8000` trong `attacker/src/config.ts`) chỉ là nhãn chung UI dựng cho mọi kịch bản khác `S1` (`run.scenario === 'S1' ? ssh_port : http_port`), không phải cổng của ARP.
+- **Bảng ARP của Host ≠ Bảng CAM (MAC Address Table) của Switch:**
+  - Host lưu bảng **ARP**: `IP → MAC`. Tấn công vào đây là **ARP Spoofing**.
+  - Switch L2 lưu bảng **CAM**: `MAC → Switch Port`. Tấn công làm tràn bảng này là **MAC Flooding** (như `macof`), khác hoàn toàn với S2.
+
+---
+
+## 4. Chính xác S2 hai chiều sửa những ánh xạ nào?
+
+Trong [arp_spoof.py](../../attacker/scripts/arp_spoof.py), `run()` tạo **hai cặp** frame `forged` (đầu độc) và `restored` (khôi phục) cho hai phía `target` (M1) và `client` (M3):
+
+| Thuộc tính frame | Gói giả gửi tới **M1 (Target Server)** | Gói giả gửi tới **M3 (Windows Client)** |
+| --- | --- | --- |
+| **Ethernet `src`** | `MAC_M2` | `MAC_M2` |
+| **Ethernet `dst`** | `MAC_M1` (unicast) | `MAC_M3` (unicast) |
+| **ARP `op`** | `2` (ARP Reply) | `2` (ARP Reply) |
+| **ARP `psrc`** (IP bị mạo danh) | `IP_M3` (`172.20.10.3`) | `IP_M1` (`172.20.10.2`) |
+| **ARP `hwsrc`** (MAC giả mạo) | `MAC_M2` | `MAC_M2` |
+| **ARP `pdst`** (IP nạn nhân) | `IP_M1` (`172.20.10.2`) | `IP_M3` (`172.20.10.3`) |
+| **ARP `hwdst`** (MAC nạn nhân) | `MAC_M1` | `MAC_M3` |
+
+**Thay đổi trong bảng neighbor ở cả hai đầu:**
 
 ```text
-IP_M3 = 172.20.10.3  →  MAC_M3
+Trên M1 (Linux Server):
+  Trước S2              172.20.10.3  →  MAC_M3  (REACHABLE / STALE)
+  Trong S2 (L1 TẮT)     172.20.10.3  →  MAC_M2  (bị đầu độc)
+  Trong S2 (L1 BẬT)     172.20.10.3  →  MAC_M3  (PERMANENT — được giữ nguyên)
+
+Trên M3 (Windows Client):
+  Trước S2              172.20.10.2  →  MAC_M1  (dynamic)
+  Trong S2 (L1 TẮT)     172.20.10.2  →  MAC_M2  (bị đầu độc)
+  Trong S2 (L1 BẬT)     172.20.10.2  →  MAC_M2  (vẫn có thể bị đổi vì Windows chưa ghim Static ARP!)
 ```
 
-Khi chưa có ánh xạ, M1 có thể phát ARP Request hỏi thiết bị sở hữu IP đó. M3 trả ARP Reply mang IP và MAC của mình. Các trường sender IP và sender MAC trong ARP cho phép bên nhận học hoặc cập nhật ánh xạ. Việc bên nhận có chấp nhận một cập nhật cụ thể còn phụ thuộc trạng thái neighbor và hệ thống thực tế.
+> **Lưu ý quan trọng về địa chỉ nguồn (`psrc`):** Trong gói ARP giả bắn tới M1, `psrc` là `IP_M3` (`172.20.10.3`), còn `hwsrc` và `Ether.src` mới là `MAC_M2`. Do đó, nếu nhìn sơ qua IP nguồn của gói ARP mà vội kết luận "M3 đang tấn công M1" là **sai hoàn toàn** — đây là lý do God-View phải đối chiếu MAC với baseline và cấm Auto-Block IP nguồn khi phát hiện `arp_mac_mismatch` (xem mục 15).
 
-S2 sử dụng một ARP Reply mang thông tin sai về chủ sở hữu IP_M3. ARP hoạt động ở tầng liên kết và không dùng cổng TCP/UDP. Số `18000` xuất hiện trong cột Target của History cho S2 là cách frontend dựng nhãn chung cho các kịch bản ngoài S1, không phải cổng của ARP.
+---
 
-Trong dự án, `L1_NETWORK` là tên lớp phòng thủ mạng. ARP thuộc tầng 2 OSI. Hai cách đánh số phục vụ hai mục đích khác nhau.
+## 5. Luồng gói tin MITM hai chiều, Asymmetric MITM và góc nhìn HTTPS thực tế
 
-## 4. Chính xác S2 sửa ánh xạ nào?
+### 5.1. Khi Khiên L1 TẮT: Full Two-Way MITM (Đối xứng hai chiều)
 
-Worker hướng gói giả đến M1 và tuyên bố IP_M3 thuộc MAC_M2.
-
-| Thuộc tính | Ý nghĩa trong gói giả của worker |
-| --- | --- |
-| Ethernet source | MAC_M2 |
-| Ethernet destination | MAC_M1 |
-| ARP opcode | Reply, giá trị 2 |
-| ARP sender IP, `psrc` | IP_M3 |
-| ARP sender MAC, `hwsrc` | MAC_M2 |
-| ARP target IP, `pdst` | IP_M1 |
-| ARP target MAC, `hwdst` | MAC_M1 |
-
-Nếu M1 chấp nhận cập nhật, bảng neighbor của M1 sẽ chuyển sang ánh xạ sau.
-
-```text
-Trước S2        172.20.10.3 → MAC_M3
-Trong S2        172.20.10.3 → MAC_M2
-Khi ghim đúng   172.20.10.3 → MAC_M3, trạng thái PERMANENT
-```
-
-Điểm dễ nhầm là IP nguồn mà gói ARP tuyên bố thuộc M3. Địa chỉ này không tự chứng minh M3 là bên thực hiện giả mạo. Cần đối chiếu MAC và baseline.
-
-## 5. Vì sao chỉ một chiều đi qua M2?
-
-Worker hiện tại chỉ gửi thông tin giả cho M1 về M3. Nó không đồng thời sửa ánh xạ M1 trong bảng neighbor của M3.
+Khi cả M1 và M3 đều chấp nhận ánh xạ giả và `Forwarding` trên M2 hoạt động, toàn bộ giao dịch HTTP đi qua M2 ở cả hai chiều:
 
 ```mermaid
 sequenceDiagram
-    participant C as M3 Client
-    participant A as M2 Attacker
-    participant T as M1 Target
-    Note over C,T: Trường hợp M1 đã nhận ánh xạ giả và forwarding hoạt động
-    C->>T: HTTP request theo ánh xạ M1 trên Client
-    T->>A: HTTP response, IP đích M3 và MAC đích M2
-    A->>C: Linux chuyển tiếp response về M3
+    participant C as M3 Client (Browser)
+    participant A as M2 Attacker (Forwarding + Observer)
+    participant T as M1 Target (ElectroShop)
+    Note over C,T: Cả hai bảng ARP đều trỏ đối phương về MAC_M2
+    C->>A: HTTP Request (IP: M3 → M1 | MAC: M3 → M2)
+    Note right of A: Observer bắt được Request (POST login, cookie, query...)
+    A->>T: Chuyển tiếp Request (IP: M3 → M1 | MAC: M2 → M1)
+    T->>A: HTTP Response (IP: M1 → M3 | MAC: M1 → M2)
+    Note right of A: Observer bắt được Response (200 OK, JSON sản phẩm/token...)
+    A->>C: Chuyển tiếp Response (IP: M1 → M3 | MAC: M2 → M3)
 ```
 
-Chiều M1 → M3 chịu tác động trực tiếp. Chiều M3 → M1 có thể tiếp tục đi thẳng theo ánh xạ đúng của M3. Vì vậy khi Client đăng nhập, M2 có thể nhìn thấy dữ liệu trả về mà không thấy đầy đủ request đăng nhập.
+Nhờ cơ chế hai chiều này, khi M3 đăng nhập hoặc thao tác API trên ElectroShop qua HTTP, tab **Loot** trên M2 có thể bắt được **cả chiều Request (`client->target`, ví dụ `POST /api/auth/login` chứa JSON credentials) lẫn chiều Response (`target->client`, ví dụ `HTTP/1.1 200 OK`)**.
 
-PacketObserver có khả năng xử lý cả hai chiều nếu nhận được gói tương ứng. Khả năng xử lý trong code không bảo đảm mạng sẽ đưa cả hai chiều tới interface M2. Bật S2 không đồng nghĩa luôn có một bản sao hoàn chỉnh của mọi giao dịch HTTP.
+### 5.2. Khi Khiên L1 BẬT trên M1: Hiện tượng Asymmetric MITM (Bất đối xứng)
+
+Đây là điểm cực kỳ quan trọng về mặt kỹ thuật thực tế cần trình bày thẳng thắn khi bảo vệ:
+- `integration/lan_defense.py` hiện chỉ chạy trên **Linux M1** và ghim Static ARP cho `IP_M3 → MAC_M3`.
+- Hệ thống **không** cài Defense Agent hay ghim Static ARP trên **Windows M3**.
+
+Vì vậy, khi bật L1 trên M1 trong lúc S2 hai chiều chạy:
+- **Chiều M1 → M3 (HTTP Response):** M1 giữ đúng `MAC_M3` (`PERMANENT`) nên gói trả lời đi **thẳng** từ M1 → M3, **không** qua M2.
+- **Chiều M3 → M1 (HTTP Request):** Windows M3 vẫn có thể chấp nhận ARP Reply giả và gửi gói Request qua M2 (`M3 → M2 → M1`)!
+
+```mermaid
+sequenceDiagram
+    participant C as M3 Client (Chưa có Static ARP)
+    participant A as M2 Attacker
+    participant T as M1 Target (L1 ON - Static ARP)
+    C->>A: HTTP Request (M3 bị đầu độc → đi qua M2)
+    A->>T: M2 chuyển tiếp Request tới M1
+    T->>C: HTTP Response (M1 giữ MAC_M3 → đi thẳng về M3, bỏ qua M2)
+```
+
+**Bài học thực tế từ hiện tượng Asymmetric MITM:**
+1. Trong mạng doanh nghiệp thực tế, bảo vệ ARP **chỉ ở một đầu cuối** (chỉ Server) không đủ để ngăn chặn hoàn toàn MITM hai chiều — kẻ tấn công vẫn có thể nghe lén lưu lượng chiều đi từ Client lên Server (vốn lại là chiều hay chứa mật khẩu/API key!). Muốn chống triệt để ở tầng 2 phải bảo vệ **cả hai đầu** hoặc chặn ngay tại **Switch** bằng **Dynamic ARP Inspection (DAI)**.
+2. Trong TCP/IP thực tế, Asymmetric Routing vẫn giữ kết nối TCP sống bình thường nếu không có stateful firewall chặn ở giữa (vì M2 chỉ dùng rule `FORWARD` stateless theo IP+MAC, không dùng `conntrack` bắt buộc thấy cả 2 chiều).
+
+### 5.3. Liên hệ thực tế: Vì sao HTTP bị đọc trộm, còn HTTPS/TLS thì không?
+
+ElectroShop trong bài lab chạy **HTTP thuần (plaintext)** để minh họa trực quan hậu quả của L2 MitM (đọc rõ JSON đăng nhập, danh sách sản phẩm, header). Ngoài thực tế sản xuất:
+- **TLS 1.3 ([RFC 8446](https://www.rfc-editor.org/rfc/rfc8446))** mã hóa toàn bộ tầng ứng dụng (HTTP header + body) bằng khóa phiên đàm phán qua ECDHE và xác thực danh tính server bằng chứng chỉ số X.509 (CA). Nếu kết nối là HTTPS, M2 dù chặn được 100% gói tin qua ARP Spoofing cũng chỉ thấy bản mã nhị phân (và `PacketObserver` hiện tại sẽ bỏ qua vì không khớp tiền tố HTTP).
+- Để vượt qua HTTPS trong tấn công MITM thực tế, kẻ tấn công buộc phải dùng kỹ thuật **SSL Stripping** (hạ cấp `https://` về `http://`) hoặc **Rogue CA / Chứng chỉ giả** — cả hai đều bị chặn trên web hiện đại nhờ **HSTS ([RFC 6797](https://www.rfc-editor.org/rfc/rfc6797))**, HSTS Preload list và cảnh báo chứng chỉ nghiêm ngặt của trình duyệt.
+- Tuy nhiên, L2 MitM ngoài thực tế vẫn cực kỳ nguy hiểm với: giao thức nội bộ không mã hóa (HTTP nội bộ, SNMPv1/v2c, Telnet, Modbus/ICS, DNS plaintext → DNS Spoofing), hoặc dùng để **gây mất kết nối (ARP Blackhole DoS)** khi kẻ tấn công tắt `ip_forward`!
+
+---
 
 ## 6. Luồng từ nút LAUNCH đến worker Python
 
-Các file chính là [app.js](../../attacker/public/app.js), [server.ts](../../attacker/src/server.ts), [catalog.ts](../../attacker/src/attacks/catalog.ts), [runs.ts](../../attacker/src/services/runs.ts), [common.py](../../attacker/scripts/common.py) và [arp_spoof.py](../../attacker/scripts/arp_spoof.py).
+Các file chính tham gia luồng chạy S2: [app.js](../../attacker/public/app.js), [server.ts](../../attacker/src/server.ts), [catalog.ts](../../attacker/src/attacks/catalog.ts), [runs.ts](../../attacker/src/services/runs.ts), [telemetry.ts](../../attacker/src/services/telemetry.ts), [common.py](../../attacker/scripts/common.py) và [arp_spoof.py](../../attacker/scripts/arp_spoof.py).
 
 ```mermaid
 sequenceDiagram
-    participant UI as Giao diện M2
-    participant API as Attacker Controller
-    participant W as Worker Python S2
-    participant K as Linux trên M2
-    participant G as God-View M3
-    UI->>API: POST /api/v1/runs, scenario S2 và parameters
-    API->>API: Kiểm tra tham số, tạo run_id, lưu STARTING
-    API->>W: Spawn Python và gửi JSON cấu hình qua stdin
-    W-->>API: ready qua stdout
-    API-->>G: RUN_STATE và WORKER_EVENT
-    W->>W: Kiểm tra LAN và MAC baseline
-    W->>K: Chuẩn bị forwarding và quan sát
-    W->>W: Vòng gửi ARP có giới hạn thời gian
-    W-->>API: progress và số liệu quan sát
-    W->>K: Khôi phục sau khi chạy hoặc bị dừng
-    W-->>API: result
-    API->>API: Chốt trạng thái run
-    API-->>UI: Lịch sử và log qua API
-    API-->>G: Kết quả và telemetry
+    participant UI as Giao diện M2 (Web UI)
+    participant API as Attacker Controller (:9000)
+    participant W as Worker Python (arp_spoof.py)
+    participant K as Linux Kernel trên M2
+    participant G as God-View M3 (:4000)
+    UI->>API: POST /api/v1/runs { scenario: "S2", parameters }
+    API->>API: Validate tham số, tạo run_id, lưu trạng thái STARTING
+    API->>W: spawn(python3, ['-u', 'arp_spoof.py'], shell: false) + gửi JSON qua stdin
+    W-->>API: {"type": "ready"} qua stdout (NDJSON)
+    API-->>G: RUN_STATE (RUNNING) & WORKER_EVENT qua outbox
+    W->>W: Kiểm tra interface, subnet, route trực tiếp & discover MAC M1/M3
+    W->>K: Bật ip_forward, tắt send_redirects, chèn 2 rule iptables FORWARD, mở PacketObserver
+    W-->>API: progress (stage: ARP_BASELINE)
+    loop Trong giới hạn duration_sec (mặc định 8s, mỗi interval_sec = 2s)
+        W->>K: Gửi ARP giả tới M1 rồi tới M3 (kiểm tra Stop trước từng gói)
+        W-->>API: progress (ARP_PACKET_CAPTURED từng lô 50 gói + ARP_REPLY_SENT)
+    end
+    W->>K: finally: Gửi 6 vòng khôi phục từng phía đã tác động (0.25s/vòng)
+    W->>K: Dừng Observer, xóa 2 rule FORWARD, khôi phục sysctl, đóng socket
+    W-->>API: {"type": "result", ...}
+    API->>API: Chốt trạng thái COMPLETED / STOPPED / FAILED
+    API-->>UI: Cập nhật History, Events, tự mở tab Loot nếu bắt được HTTP
+    API-->>G: Kết quả cuối & telemetry
 ```
 
-`spawnHostRun()` tìm script theo catalog và khởi chạy bằng `spawn(..., shell: false)`. Cấu hình được truyền vào stdin của worker dưới dạng JSON. Với S2, cấu hình có thêm `arp` và `attacker_ip`.
+**Các chi tiết cài đặt cần nắm trong Controller:**
+- `spawnHostRun()` khởi chạy worker với `shell: false` và `detached: true` (trên Linux) để tránh command injection và khi bấm **STOP** có thể gửi `SIGTERM` tới cả process group (`process.kill(-pid, 'SIGTERM')`), sau `graceMs` (5 giây) mới leo thang `SIGKILL`.
+- Worker giao tiếp với Controller theo giao thức **NDJSON** trên `stdout` (`ready`, `progress`, `result`, `error`), tối đa buffer 16 MB; watchdog mặc định 45 giây.
+- **Lịch sử & Outbox:** [telemetry.ts](../../attacker/src/services/telemetry.ts) ghi journal từng run vào `.data/<run_id>.jsonl` và dùng thư mục `outbox/` (tối đa 500 event, flush mỗi 2 giây) để gửi sự kiện sang God-View. Chỉ số `Pending telemetry` trên UI phản ánh số file đang chờ trong outbox, **không phải** số gói ARP đang bay trên LAN.
+- **Xóa lịch sử (`Clear History`):** `DELETE /api/v1/runs` gọi `runs.clearHistory()` và `telemetry.clearHistory()`, xóa các phiên đã kết thúc nhưng luôn giữ lại phiên đang chạy (`active_kept`).
 
-Worker phát các dòng JSON với `ready`, `progress`, `result` hoặc `error`. Controller kiểm tra `run_id` và định dạng sự kiện rồi lưu, chuyển tiếp và cập nhật UI. `ready` làm run chuyển sang `RUNNING`, nhưng chưa có nghĩa bảng ARP của M1 đã đổi.
-
-[telemetry.ts](../../attacker/src/services/telemetry.ts) ghi lịch sử và dùng outbox để gửi sự kiện tới God-View. `Pending telemetry` phản ánh hàng đợi này. Nó không đo số gói ARP đang đi trên LAN.
-
-| Tham số S2 | Ý nghĩa trong code | Giới hạn hiện tại |
+| Tham số S2 | Ý nghĩa trong code | Giới hạn (`catalog.ts` & `arp_spoof.py`) |
 | --- | --- | --- |
-| `duration_sec` | Thời gian vòng gửi gói giả | 1–15 giây, mặc định 8 |
-| `interval_sec` | Khoảng chờ giữa các lượt gửi | 1–5 giây, mặc định 2 |
-| `observe` | Bật observer và các sự kiện quan sát trong vòng lặp | 0 hoặc 1, mặc định 1 |
+| `duration_sec` | Thời gian vòng lặp gửi gói ARP giả | `1–15` giây, mặc định `8` |
+| `interval_sec` | Khoảng nghỉ giữa các lượt gửi (`wait_stop`) | `1–5` giây, mặc định `2` |
+| `observe` | Bật `PacketObserver` và phát sự kiện tiến độ trong vòng lặp | `0` hoặc `1`, mặc định `1` |
 
-Thời gian History có thể dài hơn `duration_sec` vì còn khám phá MAC, chuẩn bị mạng, phục hồi và kết thúc tiến trình. `observe=0` không tắt bản thân vòng gửi gói.
+Thời gian hiển thị trong bảng History thường dài hơn `duration_sec` khoảng 2–3 giây vì bao gồm bước `discover()` MAC hai đầu (mỗi đầu tối đa 0,8s) và pha khôi phục 6 vòng × 0,25s = 1,5s. Lưu ý `observe=0` chỉ tắt observer và event `ARP_REPLY_SENT`, **không** tắt bản thân vòng gửi gói giả.
 
-## 7. Đọc worker S2 theo từng nhóm hàm
+---
 
-**Kiểm tra cấu hình bằng `limits()`, `private_ip()` và `mac()`**
+## 7. Giải phẫu worker `arp_spoof.py` và các ràng buộc mạng thực tế
 
-Worker kiểm tra kiểu và giới hạn tham số, các dải IPv4 riêng được hỗ trợ và MAC unicast hợp lệ. Những bước này giảm việc chạy nhầm cấu hình. Chúng không chứng minh các máy đích đã sẵn sàng.
+1. **Kiểm tra đầu vào — `limits()`, `private_ip()`, `mac()`**
+   - `private_ip()` chỉ chấp nhận 3 dải IPv4 riêng theo **[RFC 1918](https://www.rfc-editor.org/rfc/rfc1918)** (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), chặn IP công cộng, loopback `127.0.0.1` và multicast.
+   - `mac()` kiểm tra định dạng 6 byte hex, loại `00:00:00:00:00:00` và kiểm tra bit ít trọng số nhất của octet đầu (`int(value[:2], 16) & 1`). Theo chuẩn **IEEE 802.3**, bit I/G (Individual/Group) bằng `1` là địa chỉ **multicast/broadcast** (như `ff:ff:ff:ff:ff:ff` hoặc `01:00:5e:...`), không hợp lệ làm MAC unicast của một host.
 
-**Chọn mạng bằng `interface_for()`**
+2. **Chọn interface và kiểm tra topology — `interface_for()`**
+   - Đòi hỏi 3 IP (`target`, `peer`, `local`) đôi một khác nhau và nằm trong cùng một subnet của interface đang `UP` trên M2 (không được là địa chỉ mạng hay địa chỉ broadcast).
+   - Chạy `ip -j route get <ip>` để bảo đảm tuyến tới cả M1 và M3 là **kết nối trực tiếp L2** trên cùng interface (không đi qua router/gateway).
+   - Chạy `ip -j route show default` và **từ chối nếu M1 hoặc M3 trùng với Default Gateway** — đây là chốt an toàn lab (safety guardrail) để tránh vô tình đầu độc gateway của hotspot/router làm mất Internet toàn bộ thiết bị xung quanh.
 
-Hàm đọc interface đang hoạt động, tìm interface chứa IP_M2 và đối chiếu subnet. Các IP phải khác nhau. Route tới M1 và M3 phải trực tiếp trên interface đã chọn. Hàm từ chối route qua gateway và từ chối M1 hoặc M3 trùng gateway mặc định.
+3. **Khám phá & xác minh MAC thật — `discover()`**
+   - Chủ động phát Broadcast ARP Request (`Ether dst=ff:ff:ff:ff:ff:ff`, `ARP op=1`) hỏi MAC của M1 và M3, chờ 0,8 giây.
+   - Chỉ tiếp tục nếu nhận **đúng 1 địa chỉ MAC duy nhất** (khác `MAC_M2`). Nếu có nhiều MAC cùng trả lời cho 1 IP (dấu hiệu xung đột IP hoặc đã có ai khác đang ARP spoof), worker dừng ngay với `PrerequisiteError`.
+   - Nếu cấu hình có `S2_TARGET_MAC` / `S2_CLIENT_MAC`, MAC vừa học phải khớp baseline.
+   - **Từ chối khi `target_mac == peer_mac`:** Trong thực tế mạng Wi-Fi khách sạn, quán cà phê, doanh nghiệp hoặc một số hotspot điện thoại, Access Point bật **Client/AP Isolation** hoặc **Proxy ARP ([RFC 1027](https://www.rfc-editor.org/rfc/rfc1027))** — khi đó AP tự đứng ra trả lời ARP bằng chính MAC của AP cho mọi máy con. Kiểm tra này giúp phát hiện sớm môi trường Wi-Fi không cho phép L2 trực tiếp giữa các client.
 
-Điện thoại phát hotspot là cách triển khai trong runbook. Nguyên lý ARP không bắt buộc phải dùng điện thoại. Điều code cần là LAN trực tiếp phù hợp và các endpoint không rơi vào trường hợp bị từ chối.
+4. **Khóa theo Network Namespace — `execute()`**
+   - Yêu cầu Linux và thư viện Scapy.
+   - Dùng `os.stat('/proc/self/ns/net').st_ino` kết hợp `fcntl.flock(..., LOCK_EX | LOCK_NB)` trên `/tmp/pbl4-s2-<inode>.lock`. Trong Linux thực tế, mỗi container/network namespace có bảng routing và `sysctl` mạng độc lập; khóa theo inode namespace giúp hai tiến trình S2 trong cùng namespace không tranh chấp khi bật/khôi phục `ip_forward`, mà vẫn cho phép các namespace tách biệt (như container khác nhau) chạy độc lập.
 
-**Xác minh ánh xạ bằng `discover()`**
+---
 
-Worker hỏi MAC của từng endpoint và chỉ tiếp tục khi nhận đúng một giá trị rõ ràng. Nếu cấu hình có MAC baseline, kết quả phải trùng baseline. M1 và M3 có cùng MAC cũng bị từ chối để tránh trường hợp proxy ARP hoặc mô hình mạng không đúng giả định.
+## 8. IPv4 Forwarding, Linux Netfilter và bẫy ICMP Redirect trên Máy 2
 
-**Quản lý phiên bằng `execute()`**
+Nếu M2 chỉ đầu độc ARP mà **không** bật chuyển tiếp gói tin (IPv4 forwarding), M2 sẽ âm thầm vứt bỏ các gói có IP đích khác `IP_M2` — biến cuộc tấn công từ **MITM (nghe lén)** thành **ARP Blackhole DoS (cắt mạng nạn nhân)**.
 
-Hàm yêu cầu Linux và Scapy. Khóa theo network namespace ngăn hai worker S2 cùng sửa rồi khôi phục sysctl trong cùng namespace. Khóa này có phạm vi trên môi trường M2.
+Lớp `Forwarding` trong [arp_spoof.py](../../attacker/scripts/arp_spoof.py) giải quyết trọn vẹn bài toán chuyển tiếp trên Linux kernel:
 
-**Điều phối bằng `run()`**
+### 8.1. Snapshot và khôi phục `sysctl` + tránh hiệu ứng phụ của `ip_forward`
 
-Hàm chuẩn bị frame giả, frame khôi phục, forwarding và observer. Trong vòng thời gian cho phép, nó gửi frame, tăng bộ đếm và phát sự kiện. Nhánh `finally` xử lý khôi phục dù lượt chạy hoàn thành, bị hủy hoặc có lỗi.
+`Forwarding.enable()` đọc và lưu toàn bộ giá trị hiện có của:
+- `/proc/sys/net/ipv4/ip_forward`
+- Với mọi interface trong `/proc/sys/net/ipv4/conf/*`: 3 tham số `forwarding`, `accept_redirects`, `send_redirects`.
 
-## 8. IPv4 forwarding làm gì ở đây?
+Theo [tài liệu Linux Kernel IP Sysctl](https://docs.kernel.org/networking/ip-sysctl.html), việc thay đổi `/proc/sys/net/ipv4/ip_forward` (chuyển máy từ vai trò *Host* sang *Router* theo RFC 1812) sẽ **tự động reset** nhiều tham số `forwarding` và `redirects` của tất cả các interface khác về giá trị mặc định. Do đó worker chỉ bật `ip_forward = 1` và `conf/<iface>/forwarding = 1`, đồng thời ghi trả lại nguyên trạng các interface không liên quan (`other0`, v.v.).
 
-Khi frame đến MAC_M2 nhưng IP đích vẫn là IP_M3, M2 cần chuyển gói sang M3 để giao tiếp tiếp tục. Lớp `Forwarding` chuẩn bị chức năng này ở kernel.
+### 8.2. Tại sao phải tắt `send_redirects = 0`? (Kiến thức mạng thực tế — RFC 792)
 
-`Forwarding.enable()` lưu các giá trị hiện có, bật `ip_forward` khi cần, xử lý trạng thái forwarding theo interface và tạm tắt gửi redirect ở các vị trí worker quản lý. Nó thêm một rule `FORWARD` giới hạn theo interface, IP nguồn M1, IP đích M3 và MAC nguồn M1. Rule có comment theo `run_id` để phục vụ dọn dẹp.
+Trong mô hình ARP MITM, gói tin từ M3 đi vào interface `wlo1` của M2 rồi lại được M2 định tuyến **đi ra chính interface `wlo1`** để tới M1 (hiện tượng **Hairpin Routing / One-arm Routing**).
 
-Theo [tài liệu Linux về IP sysctl](https://docs.kernel.org/networking/ip-sysctl.html), đổi `ip_forward` có thể đặt lại các tham số mạng liên quan. Vì vậy worker lưu và khôi phục cả các giá trị per-interface, thay vì chỉ nhớ một bit bật/tắt.
+Theo **[RFC 792](https://www.rfc-editor.org/rfc/rfc792)**, khi một router Linux phát hiện gói tin đi vào và đi ra cùng một subnet trên cùng interface, kernel mặc định sẽ tự động gửi bản tin **ICMP Redirect (Type 5, Code 1 — Redirect Datagram for the Host)** ngược về cho nạn nhân với thông điệp: *"Gói này gửi thẳng tới đích được, đừng gửi vòng qua tôi nữa!"*.
+- Nếu không tắt `send_redirects`, nạn nhân sẽ nhận ICMP Redirect, cập nhật route cache đi thẳng (làm hỏng MITM) hoặc để lộ dấu hiệu bất thường trên Wireshark/IDS.
+- Vì thế `Forwarding.enable()` bắt buộc ghi `0` vào `conf/all/send_redirects` và `conf/<iface>/send_redirects`, rồi khôi phục lại trong `restore()`.
 
-Phải phân biệt hai nơi dùng firewall trong dự án.
+### 8.3. Hai rule `iptables FORWARD` và luồng gói tin Linux Netfilter
 
-| Nơi chạy | Chain | Mục đích trong code |
+Worker cài **2 rule `FORWARD`** ở vị trí đầu bảng (`-I FORWARD 1`) và kiểm chứng ngay bằng `-C` trước khi phát bất kỳ gói ARP giả nào:
+- Chiều M1 → M3 (`pbl4-s2-<run_id>-target`): `-i <iface> -o <iface> -s <M1> -d <M3> -m mac --mac-source <MAC_M1> -j ACCEPT`
+- Chiều M3 → M1 (`pbl4-s2-<run_id>-client`): `-i <iface> -o <iface> -s <M3> -d <M1> -m mac --mac-source <MAC_M3> -j ACCEPT`
+
+Mục đích là bảo đảm dù policy mặc định của chain `FORWARD` trên Linux M2 đang là `DROP` (rất hay gặp trên máy cài Docker, UFW hoặc firewalld!), đúng 2 luồng giữa M1 và M3 vẫn được phép chuyển tiếp, đồng thời không mở toang chuyển tiếp cho các máy khác trong LAN. Nếu rule thứ 2 thất bại, `restore()` tự gỡ ngược các rule đã thử tạo và trả lại sysctl.
+
+**Phân biệt Netfilter hook giữa M2 và M1 ([iptables(8)](https://man7.org/linux/man-pages/man8/iptables.8.html)):**
+
+```text
+Gói tin đến NIC ──► PREROUTING ──► [Quyết định định tuyến]
+                                      ├── IP đích là chính máy này ──► INPUT   (Defense Agent trên M1 dùng ở đây)
+                                      └── IP đích là máy khác      ──► FORWARD (Worker S2 trên M2 dùng ở đây) ──► POSTROUTING
+```
+
+| Nơi chạy | Chain `iptables` | Tác dụng trong dự án |
 | --- | --- | --- |
-| M2, worker S2 | `FORWARD` | Cho phép chuyển tiếp luồng M1 → M3 trong phiên |
-| M1, Defense Agent | `INPUT` | Lọc TCP đi vào các dịch vụ trên M1 |
+| **M2** (`arp_spoof.py`) | `FORWARD` | Cho phép chuyển tiếp 2 chiều `M1 ↔ M3` (ràng buộc theo interface, IP và MAC nguồn) |
+| **M1** (`lan_defense.py`) | `INPUT` | Giới hạn SYN (`:18000`) và chặn TCP (`:22, :18000`) từ M2 đi vào dịch vụ trên M1 |
 
-`INPUT` dành cho lưu lượng tới máy cục bộ, `FORWARD` dành cho lưu lượng được định tuyến xuyên qua máy. Định nghĩa này có trong [iptables manual](https://man7.org/linux/man-pages/man8/iptables.8.html).
+> **Thực tế quan trọng:** `iptables` chỉ xử lý gói IPv4 (Layer 3/4), **không thể chặn frame ARP (Layer 2)**. Trên Linux thực tế, muốn lọc frame ARP ở kernel phải dùng `arptables`, `ebtables` hoặc `nftables` họ bảng `arp` — còn trong PBL4, M1 dùng cơ chế **Static ARP (`ip neigh`)**.
 
-Phần S2 này không thiết lập NAT hay HTTP proxy. Một phản hồi đi qua M2 vẫn mang cặp IP của M1 và M3. Cấu trúc Ethernet cho chặng truyền tiếp sẽ do hệ thống mạng xử lý.
+---
 
-## 9. Observer và dữ liệu trong tab Loot
+## 9. PacketObserver và Tab Loot (HTTP Observer, Ghép Segment, Smart Search & Modal JSON)
 
-Working tree hiện tại có `PacketObserver`, `_summarize_packet()` và `_sanitize_preview()` trong worker. Frontend có `collectS2Packets()`, `renderS2PacketLoot()` và `renderLoot()`.
+So với phiên bản cũ, bản code hiện tại (`4bc7502`) đã nâng cấp toàn diện cả `PacketObserver` trong [arp_spoof.py](../../attacker/scripts/arp_spoof.py) lẫn giao diện **Loot** trong [app.js](../../attacker/public/app.js).
 
-Observer mở listener trên interface M2, giới hạn theo cặp IP M1/M3. Nó loại gói có Ethernet source là MAC_M2 để hạn chế đếm lại bản do chính M2 gửi ra. Tổng số gói phù hợp vẫn được đếm, nhưng chỉ tối đa 40 bản tóm tắt được lưu.
+### 9.1. Bộ lọc và cách `PacketObserver` bắt gói HTTP
 
-| Trường hiển thị | Nguồn và ý nghĩa |
+1. **Lắng nghe L2 với BPF:** Mở `scapy.conf.L2listen(iface=iface, filter='ip and host <M1> and host <M3>')` (nếu BPF lỗi sẽ fallback lắng nghe toàn interface rồi lọc bằng Python).
+2. **Loại gói echo của chính M2:** Bỏ qua mọi frame có `Ether.src == MAC_M2`. Tại sao? Khi M2 chuyển tiếp một gói từ M3 sang M1, socket L2 trên `iface` sẽ thấy gói đó **2 lần**: lần 1 khi đi vào (`Ether.src = MAC_M3`) và lần 2 khi M2 phát ra (`Ether.src = MAC_M2`). Lọc `Ether.src == own_mac` giúp tránh đếm trùng gấp đôi.
+3. **Đếm bằng chứng chiều từ Target:** Trước khi lọc HTTP, nếu `src_ip == target` và (`eth_src == target_mac` hoặc không có header Ether), observer tăng `forwarded_from_target += 1`.
+4. **Chỉ giữ lưu lượng HTTP plaintext (`_summarize_http_packet`):**
+   - Kiểm tra gói phải có đủ `IP` + `TCP` + `Raw` payload và bắt đầu bằng một trong 8 tiền tố HTTP (`GET `, `POST `, `PUT `, `DELETE `, `PATCH `, `HEAD `, `OPTIONS `, `HTTP/`).
+   - Mọi nhiễu không phải HTTP (TCP handshake/ACK không payload, ICMP ping, TLS/HTTPS nhị phân) đều bị bỏ qua khỏi danh sách gói trong Loot để người demo tập trung đúng vào dữ liệu ứng dụng.
+5. **Không còn giới hạn 40 gói:** Observer giữ **toàn bộ** thông điệp HTTP bắt được (`captured_packets_truncated` luôn là `False`) và phát dần về Controller/UI theo từng lô `EVENT_PACKET_BATCH_SIZE = 50` qua sự kiện `ARP_PACKET_CAPTURED`.
+
+### 9.2. Ghép nhiều TCP segment (`_pending_body`) — Liên hệ thực tế TCP Segmentation
+
+Trong thực tế mạng theo **[RFC 9293 (TCP)](https://www.rfc-editor.org/rfc/rfc9293)**, TCP là luồng byte (*byte stream*), không phải từng gói thông điệp độc lập. Một HTTP Request/Response lớn (hoặc do Node.js/Express gọi `writeHead()` rồi mới ghi body, hoặc vượt quá **MTU 1500 byte** của Ethernet) rất hay bị tách làm **2 hoặc nhiều TCP segment**: segment 1 chứa HTTP Header (`HTTP/1.1 200 OK\r\n...`), segment 2 mới chứa JSON Body (`{"ok":true,...}`).
+
+Nếu chỉ kiểm tra từng packet đơn lẻ, segment 2 không bắt đầu bằng `HTTP/` sẽ bị vứt bỏ và Loot sẽ bị mất toàn bộ phần body! Để xử lý vấn đề thực tế này, `PacketObserver` cài đặt cơ chế **ghép segment theo flow**:
+- Khi thấy segment mở đầu HTTP, observer tạo entry và lưu tham chiếu vào `self._pending_body[(src_ip, sport, dst_ip, dport)]`.
+- Khi các segment TCP tiếp theo trên cùng 4-tuple tới, payload được nối tiếp vào `entry['preview']`, cộng dồn `entry['length']` và đánh dấu `seq` vào `self._dirty_seqs`.
+- Khi `drain_new()` chạy, những entry vừa được nối thêm body sẽ được phát lại để UI cập nhật ngay lập tức.
+- Giới hạn mỗi payload là **`MAX_PAYLOAD_PREVIEW = 16384` byte (16 KB)**; flow tự giải phóng khi chạm ngưỡng 16 KB hoặc gặp cờ `FIN` (`F`) / `RST` (`R`).
+
+**Giới hạn kỹ thuật cần hiểu rõ (để so với Wireshark / Suricata / Zeek):**
+- Đây là ghép nối nhẹ theo thứ tự gói đến (*arrival order*), **chưa phải bộ TCP Stream Reassembly đầy đủ**: chưa sắp xếp lại gói đến sai thứ tự (*out-of-order TCP sequence numbers*), chưa khử gói truyền lại (*TCP retransmission*), chưa giải mã `Transfer-Encoding: chunked` hay nén `gzip`/`br`, và không giải mã TLS.
+- Hàm `_sanitize_preview()` thay thế ký tự điều khiển hoặc chuyển sang chuỗi hex `[binary ...B]` nếu tỷ lệ ký tự in được < 65%. **Hàm này không ẩn (redact) mật khẩu, cookie hay JWT** — dữ liệu nhạy cảm trên HTTP plaintext vẫn hiện nguyên văn để phục vụ minh chứng tấn công trong lab.
+
+### 9.3. Tính năng mới trên giao diện Tab Loot ([app.js](../../attacker/public/app.js))
+
+| Thành phần UI | Chức năng thực tế trong code |
 | --- | --- |
-| `seq` | Thứ tự gói phù hợp observer xử lý |
-| `ts` | Thời điểm tạo bản tóm tắt trong worker |
-| `direction` | Chiều IP `target->client` hoặc `client->target` |
-| `src`, `dst` | IP và port nếu có |
-| `proto` | Phân loại theo header hoặc dấu hiệu payload |
-| `flags` | Cờ TCP nếu là TCP |
-| `length` | Độ dài packet mà Scapy cung cấp |
-| `info` | Dòng mô tả ngắn, có thể là dòng đầu HTTP |
-| `preview` | Đoạn payload giới hạn độ dài, hoặc biểu diễn nhị phân |
+| **Smart Search** (`tokenizePacketQuery`, `matchesPacketSearch`) | Lọc realtime bằng nhiều từ khóa (AND), hỗ trợ cụm trong ngoặc kép `"200 ok"`, toán tử cấu trúc (`method:post`, `status:200`, `code:4`, `dir:req` / `dir:res`, `src:`, `dst:`, `port:18000`, `path:/api/auth`, `body:admin`, `seq:#12`) và loại trừ nhiễu bằng dấu `-` hoặc `!` (vd: `-telemetry`, `-port:4000`). |
+| **Packet Inspection Modal** (`openPacketModal`, `formatPacketPayload`) | Bấm vào một dòng gói HTTP sẽ mở modal kiểu God-View hiển thị metadata (`#seq · proto · src → dst · length · flags`) và **tự động format đẹp JSON body** (`JSON.stringify(JSON.parse(body), null, 2)`). Nếu packet đang nhận thêm TCP segment, modal tự cập nhật nội dung mà giữ nguyên vị trí cuộn. |
+| **Copy JSON / Download** | Xuất dữ liệu dạng JSON (chỉ xuất tập gói đang khớp bộ lọc Smart Search hiện tại). |
+| **Ngữ cảnh Tab Loot** | Tự ẩn tab Loot khi chọn kịch bản `S3` (DDoS L7); tự động chuyển sang tab Loot khi một lượt chạy `S1` hoặc `S2` vừa kết thúc có dữ liệu thu được. |
 
-HTTP được nhận diện khi payload của packet bắt đầu bằng một số tiền tố như phương thức HTTP hoặc `HTTP/`. Đây là xử lý từng packet. Code chưa ghép TCP stream để tái dựng đầy đủ một giao dịch, chưa ghép cặp mọi request/response và chưa xử lý toàn bộ các dạng body HTTP.
+---
 
-Một TCP segment có thể chỉ chứa một phần nội dung. Ngược lại, một segment có thể chứa dữ liệu vượt ranh giới mà giao diện muốn hiển thị. Vì thế số packet không bằng số request HTTP, và một dòng mang nhãn TCP vẫn có thể chứa phần tiếp theo của dữ liệu ứng dụng.
+## 10. Khôi phục từng endpoint khi S2 kết thúc & Đọc đúng trường kết quả
 
-Nhánh nhận diện TLS chỉ phân loại theo port hoặc các byte đầu. Trong observer này không có chức năng giải mã TLS.
+### 10.1. Cơ chế khôi phục an toàn từng phía (`per-endpoint cleanup`)
 
-`_sanitize_preview()` giới hạn độ dài và xử lý ký tự để hiển thị. Hàm hiện tại không tự loại mật khẩu, cookie hay token. Tên hàm không mang ý nghĩa bảo đảm đã ẩn dữ liệu nhạy cảm.
+Trong vòng lặp gửi gói của `run()`:
+- Ngay **trước** lệnh `sender.send(forged[side])`, worker thêm `side` (`'target'` hoặc `'client'`) vào tập `attempted`. Lý do phòng thủ: ngay cả khi lời gọi socket báo lỗi, frame vẫn có thể đã kịp đi ra card mạng; đánh dấu trước bảo đảm phía đó luôn được khôi phục.
+- Trước mỗi lần gửi tới từng phía đều có `check_stop()`. Nếu người dùng bấm **STOP** sau khi đã gửi tới M1 nhưng trước khi gửi tới M3, chỉ có `'target'` nằm trong `attempted`, nên pha khôi phục chỉ gửi frame sửa cho M1.
+- Trong khối `finally`:
+  1. Gửi **6 vòng** frame khôi phục xen kẽ cho từng phía có trong `attempted`, cách nhau `0,25` giây (bình thường 2 phía × 6 vòng = **12 gói khôi phục**).
+  2. Mỗi lời gọi gửi được bọc `try/except` riêng: lỗi khôi phục bên Client không làm gián đoạn việc khôi phục bên Target. Nếu một phía không gửi thành công được lần nào (`== 0`), worker ghi `arp_restore_target` hoặc `arp_restore_client` vào `cleanup_errors`.
+  3. **Giữ IPv4 forwarding hoạt động** trong suốt pha gửi khôi phục để các gói đang dở dang không bị rơi đột ngột, sau đó mới dừng observer, xóa 2 rule `FORWARD`, trả sysctl về nguyên trạng và đóng socket.
 
-Sự kiện `ARP_PACKET_CAPTURED` chuyển các bản tóm tắt về Controller và UI. Tên sự kiện nhắc ARP vì thuộc kịch bản S2, còn các packet mà observer này giữ là IPv4 như TCP, HTTP hoặc ICMP.
+### 10.2. Chi tiết Wi-Fi thực tế trên frame khôi phục
 
-## 10. Khôi phục khi S2 kết thúc
+Trong frame khôi phục:
+- `Ether.src` **vẫn giữ là `MAC_M2`** (MAC thật của card mạng M2).
+- `ARP.hwsrc` mang **`real_mac`** (`MAC_M3` khi gửi cho M1, `MAC_M1` khi gửi cho M3).
 
-Trong `finally`, nếu đã thử gửi gói giả, worker thực hiện 6 lần gửi frame khôi phục, cách nhau 0,25 giây. Thông tin ARP trong frame khôi phục đưa IP_M3 về MAC_M3.
+**Tại sao không đặt `Ether.src = real_mac`?** Trên mạng không dây chuẩn **IEEE 802.11 (Wi-Fi)**, Access Point kiểm tra khớp giữa địa chỉ Transmitter Address (TA) của frame với danh sách thiết bị đã liên kết (associated stations). Nếu M2 phát frame có Ethernet source giả thành MAC máy khác, nhiều card Wi-Fi / AP sẽ lặng lẽ hủy frame đó ngay ở tầng vô tuyến! Giữ `Ether.src = MAC_M2` và đặt MAC thật ở tầng ARP (`hwsrc`) giúp gói khôi phục vượt qua Wi-Fi ổn định hơn.
 
-Ethernet source của frame khôi phục vẫn dùng MAC_M2. Trường `ARP.hwsrc` mang MAC_M3. Đây là hai trường ở hai lớp dữ liệu khác nhau, và comment trong code nêu lựa chọn này cho môi trường Wi-Fi.
+### 10.3. Cách đọc chính xác các trường kết quả của S2
 
-Worker giữ forwarding hoạt động trong lúc gửi khôi phục. Sau đó nó dừng observer, thu kết quả cuối, xóa rule `FORWARD` của phiên và trả sysctl về giá trị cũ. Cuối cùng socket được đóng.
-
-`cleanup_pending=false` nghĩa worker không ghi nhận lỗi trong các thao tác dọn dẹp được theo dõi. Giá trị này chưa xác nhận M1 đã nhận frame sửa hoặc M3 đã nhận dữ liệu thành công. Dừng cưỡng bức, mất điện hoặc mất mạng có thể làm quá trình khôi phục không hoàn tất.
-
-| Trường kết quả | Điều code thực sự biết |
+| Trường trong `measurements` / `result` | Điều code thực sự biết (và giới hạn) |
 | --- | --- |
-| `send_calls_succeeded` | Số lời gọi gửi frame giả thành công ở phía worker |
-| `restore_send_calls_succeeded` | Số lời gọi gửi frame khôi phục thành công |
-| `target_cache_verified` | Hiện khởi tạo `false` và không được worker đổi thành `true` |
-| `captured_packet_total` | Tổng gói observer chấp nhận theo bộ lọc của mình |
-| `captured_packets_truncated` | Số quan sát vượt giới hạn 40 bản tóm tắt |
-| `forwarding_path_verified` | Có quan sát gói từ M1 phù hợp kiểm tra nguồn của observer |
-| `cleanup_errors` | Các phần dọn dẹp mà worker ghi nhận thất bại |
-| `outcome=OBSERVED` | Hoàn tất công việc và ghi nhận quan sát, không tự kết luận đầu độc thành công |
-| `outcome=INCONCLUSIVE` | Có hủy, lỗi chạy hoặc lỗi dọn dẹp trong nhánh xử lý của S2 |
+| `arp_mode` | Luôn là `'BIDIRECTIONAL'` |
+| `send_calls_by_endpoint` | `{ target: N, client: M }` — số lời gọi `sender.send()` gói giả thành công cho từng phía |
+| `send_calls_succeeded` | Tổng `target + client` lời gọi gửi gói giả thành công |
+| `restore_send_calls_by_endpoint` | `{ target: 6, client: 6 }` (bình thường) — số lần gửi gói khôi phục thành công cho từng phía |
+| `restore_send_calls_succeeded` | Tổng số lần gửi khôi phục thành công (bình thường là `12`) |
+| `target_cache_verified`, `client_cache_verified` | Luôn khởi tạo `false` — worker trên M2 **không** đọc được trực tiếp bảng ARP của M1 hay M3 |
+| `captured_packet_total` | Tổng số thông điệp HTTP mà `PacketObserver` ghi nhận |
+| `captured_packets_truncated` | Hiện luôn là `false` (không còn cắt ở mốc 40 gói; tuy nhiên từng payload vẫn cắt ở 16 KB) |
+| `forwarding_path_verified` | `true` khi `forwarded_from_target > 0` (đã thấy ít nhất 1 gói IPv4 từ M1 với `Ether.src == MAC_M1` đi vào M2). **Lưu ý:** chưa xác nhận chiều M3 → M1 và chưa xác nhận M3 đã nhận được gói chuyển tiếp! |
+| `cleanup_errors` | Danh sách bước dọn dẹp lỗi (`arp_restore_target`, `arp_restore_client`, `forward_rule`, đường dẫn sysctl, `sender_close`) |
+| `cleanup_pending` | `true` nếu `cleanup_errors` không rỗng hoặc worker bị dừng đột ngột chưa chạy xong `finally` |
+| `outcome` | `'OBSERVED'` khi chạy trọn vẹn không lỗi; `'INCONCLUSIVE'` khi bị hủy (`STOP`), có lỗi thực thi hoặc lỗi dọn dẹp |
 
-Đặc biệt, `forwarding_path_verified` được suy ra khi `forwarded_from_target > 0`. Code không xác nhận gói đã được M2 gửi ra thành công và được M3 nhận. Tên trường mạnh hơn mức bằng chứng hiện có. Chuỗi summary gọi các packet là “forwarded” cũng cần được hiểu trong giới hạn này.
+> **Rủi ro dừng cưỡng bức:** Cơ chế tự khôi phục dựa vào khối `finally` của Python. Nếu tiến trình bị `SIGKILL` (`kill -9`), máy M2 mất điện hoặc rớt Wi-Fi đột ngột, nhánh `finally` sẽ không chạy được — khi đó bảng ARP nạn nhân chỉ tự hồi phục sau khi entry động hết hạn (hoặc gửi lệnh reset/xóa ARP cache thủ công).
 
-## 11. Khiên Network L1 gồm những gì?
+---
 
-Đối với mô hình LAN chạy [lan_defense.py](../../integration/lan_defense.py), L1 liên quan ba cơ chế sau.
+## 11. Khiên Network L1 trên Máy 1 và đối chiếu phòng thủ thực tế doanh nghiệp
 
-| Cơ chế | Tác động | Cách được điều khiển |
+### 11.1. Ba cơ chế trong [lan_defense.py](../../integration/lan_defense.py)
+
+| Cơ chế | Tác động thực tế trên Linux M1 | Cách điều khiển |
 | --- | --- | --- |
-| Static ARP | Ghim IP_M3 → MAC_M3 trên M1 | Bật/tắt Network Shield |
-| Lọc SYN | Giới hạn SYN từ M2 tới TCP 18000 trên M1 | Bật/tắt Network Shield |
-| IP ban | Bỏ TCP từ M2 tới cổng 22 và 18000 | API block/unblock riêng |
+| **Static ARP** (`Firewall.binding`) | Ghim `IP_M3 → MAC_M3` với trạng thái `nud permanent` trên interface LAN của M1 | Bật/tắt **Khiên L1** (`POST /api/defense/l1`) |
+| **Lọc SYN** (`hashlimit`) | `iptables INPUT` lọc TCP `--syn` từ M2 tới `:18000` vượt ngưỡng `50/sec`, `burst 100` (`srcip`) | Bật/tắt **Khiên L1** (`POST /api/defense/l1`) |
+| **IP Ban** (`DROP`) | `iptables INPUT` hủy TCP từ M2 tới cổng `22` và `18000` trên M1 | API Blocklist riêng (`POST /api/blocklist/block`) |
 
-`network_shield()` thay đổi rule `syn` và binding ARP. Nó không tự thêm rule `ban`. Việc bật L1 và bấm BLOCK IP có phạm vi tác động khác nhau trong implementation.
+**Cần phân biệt rạch ròi:**
+- Bật **Khiên L1 (`network_shield`)** chỉ bật đồng thời **Static ARP + lọc SYN**, không tự thêm rule `ban`.
+- Với S2, cơ chế **duy nhất trực tiếp chống đầu độc bảng ARP trên M1** là **Static ARP**. Hai rule `iptables` kia đều lọc `-p tcp`, nên bản thân chúng không thể ngăn frame ARP (Layer 2).
+- Ngưỡng `50 SYN/sec, burst 100` giới hạn tốc độ mở **kết nối TCP mới** (chống **SYN Flood** làm đầy SYN backlog queue — liên hệ thực tế [RFC 4987 TCP SYN Flooding & SYN Cookies](https://www.rfc-editor.org/rfc/rfc4987)), không phải số request HTTP/giây (vì HTTP/1.1 Keep-Alive tái sử dụng 1 kết nối TCP cho nhiều request).
 
-Rule SYN có `hashlimit-above 50/sec`, `hashlimit-burst 100`, nhóm theo IP nguồn và match cờ `--syn`. Những con số này là cấu hình giới hạn SYN của rule. Chúng không đại diện cho số request HTTP được phép mỗi giây, đặc biệt khi HTTP tái sử dụng kết nối.
+### 11.2. Liên hệ thực tế: Doanh nghiệp bảo vệ ARP ngoài đời như thế nào?
 
-Rule ban giới hạn đúng IP M2, IP M1, interface và hai cổng TCP nêu trên. Vì vậy tên IP ban không nên được diễn giải thành chặn mọi giao thức, mọi port hoặc mọi máy trong LAN.
+Hội đồng rất hay hỏi: *"Static ARP có dùng được cho mạng công ty 500 máy không?"*. Câu trả lời chuẩn xác theo thực tế vận hành mạng (Network Security Engineering):
+- **Giới hạn của Static ARP:** Chỉ khả thi cho hạ tầng nhỏ, IP tĩnh hoặc thiết bị tối quan trọng (như ghim MAC của Default Gateway trên Server quan trọng). Ở mạng doanh nghiệp dùng DHCP động, laptop/điện thoại ra vào liên tục (BYOD), ghim Static ARP thủ công trên từng máy **không thể mở rộng (unscalable)** và gây sự cố mạng ngay khi thay đổi thiết bị/card mạng.
+- **Chuẩn phòng thủ tầng 2 thực tế trên Switch doanh nghiệp:**
+  1. **DHCP Snooping + DAI (Dynamic ARP Inspection):** Switch quản lý (Cisco, Aruba, Juniper...) lắng nghe luồng DHCP hợp pháp để xây dựng bảng *DHCP Snooping Binding Table* (`IP ↔ MAC ↔ VLAN ↔ Switch Port`). Khi một cổng không tin cậy (*untrusted port*) gửi gói ARP có cặp `IP–MAC` lệch bảng này, Switch **chặn (drop) ngay tại cổng Switch** trước khi frame kịp lan tới nạn nhân!
+  2. **Port Security & IEEE 802.1X (NAC):** Giới hạn số lượng MAC trên mỗi cổng switch và xác thực thiết bị/người dùng qua RADIUS trước khi cấp quyền vào LAN.
+  3. **Private VLAN (RFC 5517) / AP Isolation:** Cô lập các máy trạm không cho giao tiếp L2 trực tiếp với nhau, chỉ cho phép đi lên gateway.
+  4. **Giám sát chủ động trên Host/LAN:** Công cụ như **arpwatch**, **XArp**, **arpON** (Static/Dynamic ARP inspection trên Linux) cảnh báo khi thấy MAC thay đổi bất thường (tương tự ý tưởng `host_agent.py` + `lan_packets.py` trong PBL4).
+  5. **Phòng thủ theo chiều sâu (Defense-in-Depth / Zero Trust):** Không bao giờ đặt trọn niềm tin vào tầng 2. Dùng **TLS/HTTPS + HSTS** (tầng 7), **SSH host key verification** (chống MITM SSH), **IPsec / WireGuard / mTLS** (mã hóa xác thực end-to-end) để ngay cả khi L2 bị chiếm, dữ liệu vẫn an toàn.
+  6. **Ghi chú về IPv6:** IPv6 không dùng ARP mà dùng **NDP (Neighbor Discovery Protocol — RFC 4861)** chạy trên ICMPv6. Trong mạng IPv6 cũng có tấn công tương đương là *NDP Spoofing / Rogue RA*, được chống bằng **RA Guard (RFC 6105)**, **DHCPv6 Guard** và **SEND (RFC 3971)**.
 
-Với S2, cơ chế trực tiếp bảo vệ ánh xạ là Static ARP. Hai rule iptables trên có điều kiện TCP, nên bản thân chúng không lọc frame ARP giả.
+---
 
-## 12. Luồng bật khiên từ God-View xuống Linux
+## 12. Luồng bật Khiên L1 từ God-View xuống Linux M1
 
 ```mermaid
 sequenceDiagram
-    participant UI as Dashboard M3
-    participant GV as God-View backend M3
-    participant DA as Defense Agent M1
-    participant OS as Linux M1
-    UI->>GV: POST /api/defense/toggle, layer l1
-    GV->>GV: setLayer cập nhật trạng thái cục bộ
-    GV->>DA: POST /api/defense/l1 với enabled
-    DA->>DA: Xác minh Monitor, cấu hình và interface
-    DA->>OS: Thay đổi rule SYN và neighbor binding
-    DA->>OS: Đọc lại để kiểm tra
-    DA-->>GV: success hoặc lỗi
-    GV-->>UI: agent_synced và trạng thái lớp khiên
+    participant UI as Dashboard God-View (M3)
+    participant GV as God-View Backend (M3 :4000)
+    participant DA as Defense Agent (M1 :18080)
+    participant OS as Linux Kernel (M1)
+    UI->>GV: POST /api/defense/toggle { layer: "l1", enabled: true }
+    GV->>GV: setLayer('l1', true) đổi trạng thái cục bộ trước
+    GV->>DA: POST /api/defense/l1 { enabled: true }
+    DA->>DA: Xác minh IP nguồn == M3, không có Origin, đối chiếu /api/lan/config
+    DA->>OS: iptables -I INPUT (rule SYN) & ip neigh replace ... nud permanent
+    DA->>OS: Đọc lại iptables -C & ip -j neigh để xác nhận
+    DA-->>GV: HTTP 200 { success: true, syn_filter, managed_arp } hoặc 503
+    GV-->>UI: Broadcast trạng thái kèm agent_synced / agent_error
 ```
 
-Hàm `TargetDefense.setLayerAndSync()` trong [defense.ts](../../god-view/backend/src/defense.ts) gọi Defense Agent ở M1, cổng 18080. Endpoint phía Agent được xử lý bởi `Firewall.dispatch()`.
+**Chốt kiểm soát truy cập trên Defense Agent ([lan_defense.py](../../integration/lan_defense.py), [lan_scope.py](../../integration/lan_scope.py)):**
+- `Agent.verify_request()` và `Handler` chỉ chấp nhận kết nối từ IP Monitor (`M3`), từ chối request có header `Origin` (ngăn tấn công **CSRF** từ trình duyệt khác trên M3), giới hạn body ≤ 4096 byte, bắt buộc `Content-Type: application/json` và không cho phép `Transfer-Encoding`.
+- Trước khi bật khiên, `scope.check_monitor()` gọi ngược về `GET /api/lan/config` của God-View để đối chiếu lại đúng bộ 3 IP và kiểm tra `M3` nằm trong whitelist còn `M2` không nằm trong whitelist.
 
-Agent chỉ nhận nguồn từ IP Monitor được cấu hình. `Handler` còn kiểm tra `Origin`, định dạng JSON, kích thước body và các trường cho phép. [lan_scope.py](../../integration/lan_scope.py) đối chiếu ba IP với God-View và kiểm tra whitelist. Đây là các giới hạn truy cập theo thiết kế lab, không phải bằng chứng xác thực mật mã danh tính thiết bị.
+**Điểm bẫy đồng bộ cần kiểm tra khi demo ([defense.ts](../../god-view/backend/src/defense.ts)):**
+- `TargetDefense.setLayerAndSync()` cập nhật `this.l1Network` ở bộ nhớ God-View **trước** khi gọi HTTP xuống Defense Agent.
+- Nếu Agent tắt, sai cổng hoặc từ chối (`HTTP 503`), hàm trả `agent_synced: false` và `agent_error`, nhưng route `/api/defense/toggle` vẫn trả `success: true` với trạng thái cục bộ đã bật!
+- Vì vậy, **nút khiên sáng màu ON trên web chưa đủ chứng minh kernel Linux M1 đã ghim Static ARP** — luôn kiểm tra `agent_synced: true` và chạy `ip neigh show` trực tiếp trên M1.
 
-**Điểm cần đọc kỹ trong God-View**
+---
 
-`setLayerAndSync()` đổi boolean cục bộ trước khi gọi Agent. Nếu Agent không phản hồi hoặc từ chối, hàm trả `agent_synced=false` nhưng giữ trạng thái cục bộ. Route toggle vẫn có thể trả `success=true` với khiên đang bật theo trạng thái của God-View.
+## 13. `Firewall.binding()` bảo vệ bảng ARP trên M1 như thế nào?
 
-Vì vậy cần đọc cả `agent_synced`, `agent_error` nếu có và trạng thái trên M1. Màu khiên ON riêng lẻ chưa đủ xác nhận kernel đã được cấu hình.
+Hàm `binding(permanent)` trong [lan_defense.py](../../integration/lan_defense.py) quản lý an toàn entry của M3 trên interface LAN của M1 dựa trên hai cờ nội bộ:
+- `mac_verified`: tiến trình Agent đã từng xác minh MAC động của M3 khớp với `--monitor-mac`.
+- `pinned`: entry `PERMANENT` hiện tại là do chính Agent này tạo ra (ownership).
 
-## 13. `Firewall.binding()` bảo vệ bảng ARP thế nào?
+**Quy tắc an toàn rất chặt chẽ trong code:**
+1. **Lần ghim đầu tiên:** Yêu cầu bảng neighbor của M1 đã có entry động hợp lệ (`REACHABLE`, `DELAY`, `STALE` hoặc `PROBE`) **và** MAC hiện tại phải khớp đúng `--monitor-mac`. Nếu M1 đã bị đầu độc *trước* khi Agent kịp xác minh baseline lần đầu, Agent sẽ từ chối và báo lỗi để tránh ghim nhầm!
+2. **Tôn trọng cấu hình sẵn của quản trị viên:** Nếu trước khi Agent chạy đã có sẵn entry `PERMANENT` khớp `--monitor-mac`, Agent đánh dấu `mac_verified = True` nhưng giữ `pinned = False` (không nhận quyền sở hữu để lúc tắt khiên không xóa mất cấu hình tay của admin). Nếu có sẵn `PERMANENT` nhưng *khác* MAC, Agent từ chối ghi đè.
+3. **Phục hồi từ trạng thái bị đầu độc:** Một khi `mac_verified == True`, nếu khiên đang tắt khiến M1 bị S2 đổi sang `MAC_M2`, lúc bật lại khiên (thủ công hoặc qua Auto-Mitigation), Agent sẽ ghi đè ngay bằng:
+   ```bash
+   ip neigh replace <IP_M3> lladdr <MAC_M3> dev <iface> nud permanent
+   ```
+   rồi đọc lại `ip -j neigh` để xác minh chắc chắn trạng thái đã thành `PERMANENT` và MAC đúng.
+4. **Tắt khiên và rollback:** Khi tắt binding mà Agent sở hữu, code đưa entry về `nud stale` (nhả lại cho ARP động). Nếu trong `network_shield()` bước ghim ARP lỗi sau khi đã cài rule SYN, khối `except` sẽ tự rollback rule SYN về trạng thái cũ.
 
-Hàm đọc neighbor của IP_M3 trên interface M1. Nó kiểm tra MAC đang quan sát với MAC tin cậy được truyền qua `--monitor-mac`.
+**Lưu ý khi khởi động & dừng Agent (`main()`):**
+- Nếu chạy `lan_defense.py` kèm cờ `--monitor-mac`, Agent gọi `firewall.binding(True)` **ngay lúc khởi động** (tương tự với `--syn-filter`). Do đó nếu demo pha "Khiên TẮT", cần kiểm tra kỹ xem khiên đã thực sự được tắt xuống `STALE` trên M1 chưa!
+- Khi dừng Agent bằng `SIGINT`/`SIGTERM`, khối `finally` gọi `firewall.reset()` để gỡ các rule `iptables`, nhả Static ARP (nếu `pinned=True`) và khôi phục L2.
 
-Có hai biến cần hiểu rõ.
+---
 
-| Biến | Ý nghĩa |
-| --- | --- |
-| `mac_verified` | Tiến trình Agent đã từng xác minh baseline MAC |
-| `pinned` | Agent đang quản lý một binding do nó ghim |
+## 14. God-View phát hiện ARP Spoofing từ đâu? (3 nguồn bằng chứng & điểm mù hai chiều)
 
-Khi bật ghim lần đầu, MAC phải khớp và neighbor cần có trạng thái động hợp lệ như `REACHABLE`, `STALE`, `DELAY` hoặc `PROBE`. Nếu đã có entry `PERMANENT` đúng từ quản trị viên, Agent giữ nó và không nhận quyền sở hữu entry đó.
+| Nguồn telemetry | File chính | Dữ liệu mang về God-View | Mức bằng chứng |
+| --- | --- | --- | --- |
+| **1. Sniffer trên M1** | [lan_packets.py](../../integration/lan_packets.py) | Metadata gói ARP/TCP thực sự đi vào NIC của M1 | **Trực tiếp ở tầng gói tin** (nhìn thấy gói ARP giả tới M1) |
+| **2. Host Telemetry trên M1** | [host_agent.py](../../integration/host_agent.py), [lan_agent.py](../../integration/lan_agent.py) | Bảng `/proc/net/arp` trên M1 đối chiếu `HOST_AGENT_PEER_MAC` | **Trực tiếp ở trạng thái OS** (xác nhận cache M1 có đổi không) |
+| **3. Attacker Event Stream** | [arp_spoof.py](../../attacker/scripts/arp_spoof.py), [telemetry.ts](../../attacker/src/services/telemetry.ts) | Sự kiện vòng đời S2 (`RUNNING`, `progress`, `result`) từ M2 | **Gián tiếp** (chỉ biết worker S2 đang chạy, chưa chứng minh M1 bị đổi cache) |
 
-Sau khi baseline đã được xác minh, Agent có thể sửa một entry động bị đầu độc về MAC đúng. Nó từ chối thay một entry `PERMANENT` khác do quản trị viên cài.
+### Chi tiết kỹ thuật thực tế của từng nguồn
 
-Thao tác chính trong code là `ip neigh replace` cho IP_M3 và MAC_M3, với `nud permanent` khi bật. Khi tắt binding mà Agent sở hữu, code đưa về `nud stale` rồi đọc lại để kiểm tra.
+- **Đọc `/proc/net/arp` ([host_agent.py](../../integration/host_agent.py)):** Hàm `neighbors()` chỉ nhận các dòng có `hardware == 0x1` (`ARPHRD_ETHER` — Ethernet) và `flags & 0x2` (`ATF_COM` — ánh xạ đã hoàn tất theo `<linux/if_arp.h>`). Trong chế độ LAN thật ([lan_agent.py](../../integration/lan_agent.py) truyền `application_dir`), nó lọc riêng dòng của `client_ip` (`M3`). Chỉ khi có `HOST_AGENT_PEER_MAC` hợp lệ, agent mới gắn `expected_mac` và cờ `spoofed` vào trường `arp_table` để tạo phán quyết; nếu thiếu baseline, chỉ gửi `arp_neighbors` thô.
+- **Bắt gói an toàn bằng `SNAPLEN = 48` ([lan_packets.py](../../integration/lan_packets.py)):**
+  - Dùng `pcapy` với `SNAPLEN = 48` byte — đúng bằng **14B Ethernet + 20B IPv4 + 14B đầu TCP (đến byte cờ Flags)**, hoàn toàn **không đọc payload ứng dụng**. Đây là thực hành thực tế rất chuẩn về **Privacy-by-Design** và tối ưu hiệu năng cho network sensor/IDS (giảm băng thông copy từ kernel lên user-space qua `libpcap`).
+  - Với ARP (42 byte: 14B Ethernet + 28B ARP), sensor đọc `src_ip` (`frame[28:32]`), `src_mac` (`frame[22:28]`), `dst_mac` (`frame[:6]`) và `arp_opcode`.
+- **Điểm mù tự nhiên của Sniffer M1 trước S2 hai chiều:**
+  - Bộ lọc BPF của `lan_packets.py` là `arp and (arp src host <M2> or arp src host <M3>) and arp dst host <M1>`.
+  - Hơn nữa, trong mạng chuyển mạch (switched LAN / Wi-Fi unicast), gói ARP giả thứ 2 mà M2 gửi trực tiếp tới `MAC_M3` sẽ **không bao giờ đi tới card mạng của M1**. Vì vậy, sensor đặt tại M1 chỉ phát hiện được nhánh đầu độc nhắm vào M1, không thấy nhánh nhắm vào M3 — đúng với thách thức thực tế của **Host-based Sensor** so với **Switch SPAN / Port Mirroring (TAP)** trong hệ thống IDS doanh nghiệp!
+- **Luật `L1-ARP-001` ([detection-rules.ts](../../god-view/backend/src/detection-rules.ts)):**
+  - `ingestCapturedPacket()`: phát hiện ARP Reply có `src_mac != expectedMacByIp[src_ip]` (khi `src_ip` không phải M2), sinh hit kèm metadata cực kỳ quan trọng: `arp_mac_mismatch: true`, `spoofed_ip`, `observed_mac`, `expected_mac`.
+  - `evaluateHostTelemetry()`: sinh hit khi `arp_table` có entry `spoofed: true` (gán `src_ip` về IP Attacker đã cấu hình).
+  - `evaluateAttackEvent()`: ánh xạ sự kiện S2 từ Attacker sang luật `L1-ARP-001` (nên một cảnh báo trên UI có thể đến từ stream của M2 ngay cả khi M1 chưa hề bị đổi cache).
 
-Linux định nghĩa `PERMANENT` là entry có hiệu lực lâu dài và được quản lý bằng thao tác quản trị. `REACHABLE` có thời hạn xác nhận, còn `STALE` là trạng thái cần được xác minh lại khi sử dụng. Xem [ip-neighbour manual](https://man7.org/linux/man-pages/man8/ip-neighbour.8.html).
+---
 
-Trong bài demo, entry đúng ở `PERMANENT` giúp giữ MAC đích cho IP_M3 khi nhận ARP Reply giả. Gói giả vẫn có thể xuất hiện ở sniffer. Bằng chứng phòng thủ là ánh xạ được giữ đúng và giao tiếp hợp lệ tiếp tục.
+## 15. Auto-Mitigation & Bài học SOC/SIEM thực tế: Tránh bẫy "Tự khóa chính mình" (Self-DoS)
 
-`network_shield()` còn có nhánh khôi phục trạng thái trước đó khi một bước lỗi. Ví dụ nếu đã đổi rule SYN rồi bước ghim ARP thất bại, nó cố đưa rule SYN về trạng thái cũ.
+Khi có rule hit, `processRuleHitsWithAutoMitigation()` gọi `handleRuleHitAutoMitigation()` trong [defense.ts](../../god-view/backend/src/defense.ts):
+1. Nếu `Auto-Mitigation` tắt: không tự động can thiệp.
+2. Nếu `Auto-Enable Shield` bật và luật thuộc `L1_NETWORK` (hoặc có `arp_mac_mismatch`): tự động gọi `setLayerAndSync('l1', true)` để bật Khiên L1 (ghim Static ARP trên M1).
+3. Nếu `Auto-Block IP` bật: bình thường sẽ chặn `hit.src_ip` trên cả L1 và L3 (`enforcement: 'BOTH'`), **TRỪ trường hợp `arp_mac_mismatch === true`**!
 
-**Lưu ý trạng thái lúc khởi động**
+**Tại sao code cố tình bỏ qua Auto-Block IP khi `arp_mac_mismatch === true`?**
+Trong `defense.ts`:
+```ts
+const shouldBlock = this.autoBlockIpEnabled && !isArpMacMismatch;
+// Nếu isArpMacMismatch:
+// mitigation_strategy: 'STATIC_ARP_SHIELD_L1'
+// ip_block_skipped_reason: 'arp_spoofed_victim_ip'
+```
 
-Trong `main()`, nếu có `--monitor-mac`, Agent gọi `binding(True)` ngay khi khởi động. Nếu có `--syn-filter`, nó cũng bật rule SYN ngay. Trạng thái thực trên M1 vì vậy có thể đã được bảo vệ trước khi người demo bấm khiên trên dashboard.
+> **Liên hệ kỹ thuật SOC/IPS thực tế — Tấn công Spoofed-Source Self-DoS:**
+> Trong gói ARP giả bắn vào M1, trường `src_ip` (`psrc`) là **IP của M3 (nạn nhân / trạm Monitor)**. Nếu một hệ thống IPS/SOAR viết ngây thơ cứ thấy cảnh báo là tự động thêm `src_ip` vào firewall `DROP`, kẻ tấn công chỉ cần giả mạo IP của Gateway, DNS server hoặc máy Quản trị (God-View M3) để **lừa chính tường lửa của nạn nhân tự khóa kết nối quản trị của mình**!
+> Cách xử lý đúng chuẩn thực tế (và đúng như PBL4 đang làm) là: không ban IP bị mạo danh, mà kích hoạt biện pháp phòng thủ đúng tầng (**Static ARP** cho IP đó), đồng thời giữ **Monitor Whitelist** (`isWhitelisted`) làm lớp bảo vệ thứ hai.
 
-Khi dừng Agent bình thường, `finally` gọi `reset()`. Hàm gỡ các rule do nó quản lý, trả binding do nó sở hữu về động và khôi phục phần L2. Entry cố định có sẵn của quản trị viên được giữ theo logic ownership.
+*(Lưu ý phụ: các hit từ `evaluateHostTelemetry` hoặc `evaluateAttackEvent` không mang cờ `arp_mac_mismatch` và gán `src_ip = config.nodes.attacker` (M2), nên nhánh đó vẫn có thể kích hoạt chặn IP M2 nếu `Auto-Block IP` đang bật.)*
 
-## 14. God-View phát hiện ARP từ đâu?
+---
 
-Có ba nguồn sự kiện quan trọng, với mức bằng chứng khác nhau.
+## 16. Bằng chứng nào đủ để kết luận trong báo cáo & bảo vệ?
 
-| Nguồn | File chính | Dữ liệu mang tới |
+| Khẳng định muốn chứng minh | Bằng chứng ĐỦ | Điều CHƯA ĐỦ |
 | --- | --- | --- |
-| Attacker worker | `arp_spoof.py`, `telemetry.ts` | S2 đang chạy, các lời gọi gửi, số quan sát và kết quả |
-| Host telemetry trên M1 | `host_agent.py`, `lan_agent.py` | Bảng ARP đọc từ `/proc/net/arp` |
-| Sniffer trên M1 | `lan_packets.py` | Header gói thực đi vào interface M1 |
+| Worker S2 đã phát ARP giả hai chiều | `send_calls_by_endpoint` (`target` & `client` > 0) + header ARP quan sát trên M1/M3 | Chỉ thấy trạng thái `RUNNING` |
+| M1 thực sự bị đầu độc | `ip neigh show to 172.20.10.3` trên M1 đổi sang `MAC_M2` | Chỉ có event `ARP_REPLY_SENT` |
+| M3 thực sự bị đầu độc | `arp -a 172.20.10.2` trên M3 đổi sang `MAC_M2` | Chỉ có `send_calls_by_endpoint.client > 0` |
+| M2 đọc được HTTP hai chiều | Tab Loot có cả gói `client->target` (Request) và `target->client` (Response) đúng thời điểm thao tác | Chỉ thấy `COMPLETED` |
+| Lưu lượng chuyển tiếp thành công đầu-cuối | Gói xuất hiện ở Loot M2 **và** trình duyệt M3 tải trang / nhận phản hồi thành công | Chỉ có `forwarding_path_verified = true` |
+| Khiên L1 đã áp dụng thực sự trên M1 | `agent_synced = true` **và** M1 hiện `172.20.10.3 lladdr <MAC_M3> PERMANENT` | Chỉ thấy nút L1 màu xanh trên UI |
+| Khiên L1 chặn được đổi ARP trên M1 | Có gói ARP giả bắn vào M1 trong phiên nhưng `ip neigh` trên M1 vẫn giữ nguyên `MAC_M3 PERMANENT` | Chỉ thấy nhãn `DROPPED`/`BLOCKED` trên God-View |
+| Khôi phục sạch sau phiên | Cả `ip neigh` trên M1 và `arp -a` trên M3 đều trả về MAC thật; web chạy bình thường | Chỉ thấy `restore_send_calls_succeeded = 12` |
 
-**Đường đọc bảng ARP**
+**Lưu ý quan trọng về cách UI God-View hiển thị bảng ARP ([server.ts](../../god-view/backend/src/server.ts)):**
+Trong `applyHostArpTable()` và nhánh ingest gói ARP, khi cờ `defense.l1Network === true`, backend God-View sẽ chủ động gọi `restoreCleanArpTable()` để giữ hiển thị sạch trên dashboard. Điều này phản ánh trạng thái phòng thủ dự kiến của M1, **nhưng không đại diện cho bảng ARP trên Windows M3**. Vì vậy, luôn lấy kết quả đọc trực tiếp từ OS (`ip neigh` / `arp -a`) làm nguồn chân lý cuối cùng.
 
-[host_agent.py](../../integration/host_agent.py) đọc `/proc/net/arp` bằng `neighbors()`. `collect()` so MAC quan sát với `HOST_AGENT_PEER_MAC` và tạo `expected_mac`, `spoofed` nếu có baseline. Với Target LAN, peer cần đối chiếu là M3.
+---
 
-Không có baseline thì agent vẫn có thể gửi quan sát thô `arp_neighbors`, nhưng không tạo kết luận `arp_table` theo cùng cách. Phải có MAC kỳ vọng đúng mới đánh giá sai lệch có ý nghĩa.
+## 17. Quy trình 6 bước đọc và kiểm chứng một lượt demo chuẩn
 
-**Đường bắt gói trên M1**
+1. **Kiểm tra baseline trước khi chạy:**
+   - Trên Linux M1: `ip neigh show to 172.20.10.3` (xác nhận đúng `MAC_M3` và đang ở trạng thái động `REACHABLE`/`STALE`, **không** bị dính sẵn `PERMANENT` nếu đang demo pha Khiên TẮT).
+   - Trên Windows M3: `arp -a 172.20.10.2` hoặc `netsh interface ipv4 show neighbors` (xác nhận đúng `MAC_M1`).
+2. **Pha 1 — Khiên L1 TẮT, chạy S2 (`duration_sec=8..15`, `observe=1`):**
+   - Trong lúc S2 chạy, dùng trình duyệt trên M3 đăng nhập / xem sản phẩm ElectroShop (HTTP).
+   - Kiểm tra nhanh `ip neigh` trên M1 và `arp -a` trên M3 → thấy cả hai đầu đổi sang `MAC_M2`.
+3. **Kiểm chứng Loot trên M2:**
+   - Mở tab **Loot**, dùng **Smart Search** để lọc nhiễu telemetry, ví dụ: `-telemetry -port:4000` hoặc `method:post path:/api/auth` hoặc `dir:req`.
+   - Bấm vào dòng Request (`POST /api/auth/login`) và Response (`HTTP/1.1 200 OK`) để mở **Modal JSON** chứng minh bắt được cả 2 chiều trên HTTP plaintext.
+4. **Pha 2 — Bật Khiên L1 trên God-View:**
+   - Xác nhận phản hồi toggle có `agent_synced: true` và trên M1 lệnh `ip neigh show to 172.20.10.3` chuyển sang `PERMANENT` với `MAC_M3`.
+5. **Chạy lại S2 khi L1 BẬT:**
+   - Trên God-View: quan sát `L1-ARP-001` ghi nhận gói ARP giả bị đánh dấu `DROPPED` bởi `L1_NETWORK`.
+   - Trên M1: `ip neigh` giữ nguyên `MAC_M3 PERMANENT` (chiều Response M1 → M3 không đi qua M2 nữa).
+   - Giải thích chủ động cho hội đồng về nhánh Windows M3 (nếu thấy vẫn còn gói Request chiều `client->target` lọt qua M2 do Windows chưa ghim Static ARP — đây là điểm cộng rất lớn về tính trung thực khoa học và hiểu biết kiến trúc!).
+6. **Kiểm chứng khôi phục sau khi kết thúc hoặc bấm STOP:**
+   - Kiểm tra `cleanup_pending: false`, `cleanup_errors: []`, `restore_send_calls_succeeded: 12` (hoặc 6 nếu dừng giữa hai endpoint).
+   - Kiểm tra lại `ip neigh` trên M1 và `arp -a` trên M3 xác nhận cả hai đã về MAC gốc. Lưu ý: trạng thái `STALE` với **đúng MAC gốc** là bình thường sau khi nhả `PERMANENT`, không phải lỗi.
 
-[lan_packets.py](../../integration/lan_packets.py) dùng `pcapy`, giới hạn snapshot 48 byte và gửi metadata tới `/api/telemetry/packets`. Với ARP, nó đọc sender IP và sender MAC trong ARP header. Vì vậy gói giả có thể hiện IP nguồn M3 cùng MAC của M2.
+---
 
-Sniffer này và PacketObserver trên M2 là hai thành phần khác nhau. Sniffer M1 phục vụ telemetry phòng thủ và chủ yếu đọc header. Observer M2 trong working tree hiện tại còn tạo payload preview.
+## 18. Những câu hỏi thường gặp khi bảo vệ đồ án (Q&A)
 
-**Luật phát hiện**
+**1. ARP Spoofing có làm thay đổi địa chỉ IP của máy nạn nhân không?**
+Không. IP của 3 máy giữ nguyên. S2 chỉ làm sai lệch bảng ánh xạ `IP → MAC` trong bộ nhớ cache của nạn nhân để bẻ lái các frame Ethernet tầng 2 đi qua M2.
 
-[detection-rules.ts](../../god-view/backend/src/detection-rules.ts) có luật `L1-ARP-001`. Trong `ingestCapturedPacket()`, ARP Reply có sender MAC lệch baseline của IP bị giả mạo có thể tạo rule hit với metadata `arp_mac_mismatch=true`. Những dấu hiệu giả mạo tường minh khác cũng có nhánh đánh giá.
+**2. Tại sao trên M2 worker vẫn báo `COMPLETED` dù Khiên L1 đã bật?**
+`COMPLETED` chỉ cho biết tiến trình worker trên M2 đã chạy hết thời gian `duration_sec` và dọn dẹp sạch, không bị crash hay bị dừng. Vì ARP là gói tin gửi đi không có cơ chế từ chối trả về cho người gửi, M2 vẫn gửi đủ gói; hiệu quả phòng thủ phải đánh giá bằng việc bảng ARP của M1 không bị đổi và Response không đi qua M2.
 
-`evaluateHostTelemetry()` tạo rule hit khi agent gửi entry `spoofed`. `evaluateAttackEvent()` cũng ánh xạ sự kiện S2 sang luật ARP. Do đó một cảnh báo S2 có thể xuất phát từ hoạt động worker, dù chưa có bằng chứng độc lập rằng bảng ARP đã đổi.
+**3. Tại sao bật Khiên L1 rồi mà Wireshark / Sniffer trên M1 vẫn thấy gói ARP giả?**
+Bắt gói (Sniffer/NIC nhận frame) xảy ra **trước** khi kernel quyết định có cập nhật bảng neighbor hay không. Static ARP (`PERMANENT`) ngăn kernel **cập nhật bảng ARP**, chứ không chặn sóng Wi-Fi hay frame Ethernet đi tới card mạng. Muốn không thấy frame tới M1 luôn thì phải chặn ngay tại cổng Switch bằng **DAI (Dynamic ARP Inspection)**.
 
-## 15. Auto-Mitigation phản ứng thế nào?
+**4. Tại sao bật Khiên L1 trên M1 rồi mà Tab Loot trên M2 vẫn có thể thấy một số HTTP Request chiều Client → Server?**
+Vì S2 là **ARP hai chiều**, trong khi Khiên L1 hiện tại chỉ cài Defense Agent trên **Linux M1** (ghim M3 trên M1) chứ chưa ghim Static ARP cho M1 trên **Windows M3**. Do đó M1 được bảo vệ (Response đi thẳng về M3), nhưng M3 vẫn có thể bị đầu độc đẩy Request qua M2 (**Asymmetric MITM**).
 
-`processRuleHitsWithAutoMitigation()` chuyển rule hit đến `handleRuleHitAutoMitigation()` trong `defense.ts`.
+**5. Tại sao trong `Forwarding.enable()` lại phải tắt `send_redirects = 0` trên M2?**
+Vì M2 định tuyến gói đi vào và đi ra trên cùng một interface (`hairpin routing`). Theo RFC 792, Linux mặc định sẽ phát gói **ICMP Redirect (Type 5)** nhắc nạn nhân gửi thẳng không qua M2, làm vỡ MITM và để lộ dấu vết.
 
-Nếu Auto-Mitigation tắt, hàm không thực hiện hành động tự động. Nếu bật và cho phép Auto-Enable Shield, hit mạng có thể yêu cầu bật L1. Nếu cho phép Auto-Block IP, các hit phù hợp có thể kích hoạt chặn IP.
+**6. Chặn IP Máy 2 (`BLOCK IP`) có tự bảo vệ được bảng ARP không?**
+Không. Rule ban trong `lan_defense.py` là `iptables INPUT -p tcp --dports 22,18000 -j DROP`, chỉ chặn kết nối TCP tầng 4 tới cổng 22 và 18000, không lọc được frame ARP tầng 2. Việc bảo vệ bảng ARP do `Firewall.binding()` (Static ARP) đảm nhiệm.
 
-Nhánh có `arp_mac_mismatch=true` đặc biệt quan trọng. Nó chọn chiến lược Static ARP và bỏ qua tự động ban IP nguồn của gói đó. IP nguồn đang được tuyên bố có thể chính là IP M3 bị mạo danh. Chặn địa chỉ này sẽ ảnh hưởng Client/Monitor.
+**7. Nếu ElectroShop chạy HTTPS thay vì HTTP thì Tab Loot của M2 có đọc được mật khẩu không?**
+Không. HTTPS dùng TLS (RFC 8446) mã hóa toàn bộ HTTP header và body end-to-end. M2 dù chặn được lưu lượng tầng 2 cũng chỉ thấy dữ liệu mã hóa (và `PacketObserver` hiện tại sẽ bỏ qua vì không khớp tiền tố HTTP plaintext). Đây là lý do thực tế luôn phải kết hợp phòng thủ nhiều lớp (L2 DAI/Static ARP + L7 HTTPS/HSTS).
 
-Các hit từ Host Telemetry hoặc Attacker Event không nhất thiết mang cùng metadata. Host telemetry hiện gán nguồn cảnh báo về IP Attacker đã cấu hình. Vì vậy không nên diễn giải mọi cảnh báo ARP đều đi qua một nhánh xử lý hoàn toàn giống nhau.
+**8. Không thấy gói nào trong Tab Loot có chắc chắn là Khiên L1 đã chặn thành công không?**
+Chưa đủ kết luận. Loot rỗng có thể do: (a) trong lúc S2 chạy không có giao dịch HTTP nào giữa M1 và M3, (b) lưu lượng dùng HTTPS thay vì HTTP, (c) Wi-Fi bật AP Isolation, hoặc (d) `PacketObserver.start()` không mở được socket lắng nghe (`PacketObserver.start()` trả `false` nhưng `run()` vẫn tiếp tục chạy). Phải đối chiếu thêm `ip neigh` trên M1 và `arp -a` trên M3.
 
-Auto-Mitigation cũng sử dụng `setLayerAndSync()`, nên vẫn chịu hạn chế đồng bộ đã nêu. Kết quả phản ứng trên dashboard cần được đối chiếu với Agent và neighbor table.
+**9. Tại sao ngoài thực tế doanh nghiệp ít dùng Static ARP thủ công cho toàn mạng?**
+Static ARP khó bảo trì khi có hàng trăm/nghìn thiết bị dùng DHCP động và thay đổi card mạng. Thực tế doanh nghiệp triển khai **DHCP Snooping + DAI (Dynamic ARP Inspection)** và **802.1X** trực tiếp trên Switch quản lý, kết hợp mã hóa đầu-cuối (TLS/IPsec/WireGuard).
 
-## 16. Bằng chứng nào đủ để kết luận?
+**10. Nếu kẻ tấn công giả mạo IP của God-View (M3) trong gói ARP, tại sao Auto-Mitigation không tự ban IP đó?**
+Vì đó là bẫy **Spoofed-Source Self-DoS**: ban `src_ip` trong gói ARP giả sẽ tự khóa chính máy Monitor/Client hợp lệ. God-View nhận diện cờ `arp_mac_mismatch=true`, bỏ qua bước ban IP và tự động kích hoạt Khiên L1 Static ARP thay thế.
 
-| Điều muốn chứng minh | Bằng chứng nên có | Điều chưa đủ |
-| --- | --- | --- |
-| Worker đã thử giả mạo | Lời gọi gửi và header gói quan sát ở M1 | Chỉ có `RUNNING` |
-| M1 thực sự bị đầu độc | Entry IP_M3 trên M1 đổi sang MAC_M2 | Chỉ có `ARP_REPLY_SENT` |
-| M2 nhận dữ liệu của cặp M1/M3 | Packet đúng cặp IP, đúng chiều và thời điểm | Chỉ có `COMPLETED` |
-| M2 chuyển tiếp thành công đến M3 | Đối chiếu quan sát ở M2 với việc M3 nhận phản hồi | Chỉ có `forwarding_path_verified=true` |
-| Khiên đã được áp dụng | Agent xác nhận và entry đúng ở `PERMANENT` | Chỉ có boolean L1 trên God-View |
-| Khiên chống được đổi ánh xạ | Có gói giả trong cùng khoảng thời gian nhưng entry vẫn đúng | Chỉ có nhãn `BLOCKED` |
-| Khôi phục thành công | Neighbor trở về đúng trạng thái mong muốn và giao tiếp bình thường | Chỉ có số lần gửi khôi phục |
-
-Trong [server.ts](../../god-view/backend/src/server.ts), `applyHostArpTable()` có nhánh khi `defense.l1Network=true` sẽ giữ các entry sạch rồi gọi `restoreCleanArpTable()`. Xử lý packet ARP và Auto-Mitigation cũng có thể cập nhật màu, verdict hoặc bảng hiển thị dựa trên trạng thái khiên.
-
-Vì vậy dashboard có thể trình bày trạng thái sạch hoặc bị chặn dựa trên suy luận của controller. Để báo cáo kết quả chính xác, luôn ghi nguồn bằng chứng và thời điểm. Bảng ARP được đọc trực tiếp trên M1 có giá trị xác minh khác với bảng mà UI dựng lại.
-
-## 17. Cách đọc một lượt demo mà không hiểu nhầm
-
-1. Xác nhận baseline IP_M3 → MAC_M3 trên M1 và trạng thái động/cố định trước phiên. Nếu đã `PERMANENT`, pha được gọi là “khiên tắt” có thể chưa phản ánh đúng hệ điều hành.
-2. Trong khoảng S2 hoạt động, đối chiếu log worker với metadata ARP tại M1. Điều này xác nhận hành vi và thời điểm.
-3. Kiểm tra entry trên M1 trong cùng khoảng đó. Ánh xạ sang MAC_M2 mới là bằng chứng trực tiếp của đầu độc cache.
-4. Đọc observer M2 cùng với phản hồi M3 thực nhận. Ghi rõ chiều có dữ liệu và giới hạn packet capture.
-5. Khi bật khiên, kiểm tra `agent_synced` và trạng thái `PERMANENT` ở M1. Sau đó đối chiếu việc ánh xạ được giữ đúng trước những gói giả quan sát được.
-6. Khi kết thúc, kiểm tra trạng thái khôi phục trên M1 và số liệu cleanup. `STALE` tự nó không biểu thị lỗi hoặc đầu độc, phải xem cả MAC.
-
-Một lệnh chỉ đọc hữu ích trên M1 là `ip neigh show to 172.20.10.3`. Kết quả cần ghi cùng interface và thời điểm để tránh nhầm dữ liệu cũ hoặc interface khác.
-
-## 18. Những câu hỏi thường gặp khi bảo vệ
-
-**ARP Spoofing có đổi địa chỉ IP của máy không?**
-
-Worker làm sai ánh xạ IP–MAC mà M1 sử dụng. Các địa chỉ IP của ba máy trong cấu hình vẫn giữ nguyên.
-
-**Tại sao worker vẫn hoàn tất khi L1 đã bật?**
-
-Worker có thể gửi frame và chạy đủ vòng thời gian dù M1 giữ entry cố định. `COMPLETED` phản ánh vòng đời chương trình, còn mức tác động phải đọc từ số liệu và M1.
-
-**Tại sao khi bật L1 vẫn thấy gói ARP giả trên Wireshark?**
-
-Việc quan sát frame và việc kernel cập nhật neighbor table là hai sự kiện riêng. Cơ chế ghim bảo vệ ánh xạ được sử dụng cho IP_M3.
-
-**Chặn IP M2 có đủ bảo vệ bảng ARP không?**
-
-Rule ban hiện tại match TCP tới hai cổng trên M1. Phần bảo vệ trực tiếp binding ARP được thực hiện bởi `Firewall.binding()`.
-
-**Tại sao không thấy đủ HTTP login trong Loot?**
-
-Luồng S2 chỉ chủ động tác động một chiều. Ngoài ra observer giới hạn số packet, không ghép TCP stream, có thể bắt đầu muộn hoặc gặp lỗi mở listener. Với TLS, code hiện tại chỉ nhận diện loại lưu lượng.
-
-**Không có packet trong Loot thì khiên chắc chắn chặn thành công không?**
-
-Chưa đủ kết luận. Có thể lúc đó không có giao dịch, đường truyền không qua M2, observer không mở được hoặc đã bỏ lỡ thời điểm. `PacketObserver.start()` có thể trả `false`, trong khi `run()` hiện vẫn tiếp tục và không đưa riêng lỗi observer vào kết quả cuối.
-
-**Static ARP bảo vệ toàn mạng không?**
-
-Trong implementation này, Agent quản lý binding M3 trên một interface của M1. Nó không triển khai bảo vệ tất cả IP, tất cả client, switch hoặc IPv6. Nếu IP/MAC hợp lệ thay đổi, baseline và entry ghim cần được quản lý tương ứng.
-
-**Bảng MAC trên switch có phải bảng ARP không?**
-
-Bảng ARP mà code đọc ánh xạ IPv4 sang MAC tại host. Bảng chuyển tiếp của switch ánh xạ MAC sang cổng. Worker và Defense Agent trong tài liệu này thao tác hoặc quan sát trạng thái neighbor của host.
+---
 
 ## 19. Bản đồ code để tự đọc tiếp
 
 | File | Điểm bắt đầu nên đọc |
 | --- | --- |
-| [attacker/src/config.ts](../../attacker/src/config.ts) | `arp`, các biến `S2_*` và fallback cấu hình cũ |
-| [attacker/src/attacks/catalog.ts](../../attacker/src/attacks/catalog.ts) | Kịch bản S2, script và tham số |
-| [attacker/src/services/runs.ts](../../attacker/src/services/runs.ts) | `spawnHostRun()`, nhận JSON stdout, finalize và stop |
-| [attacker/scripts/common.py](../../attacker/scripts/common.py) | `event()`, `result()`, xử lý dừng |
-| [attacker/scripts/arp_spoof.py](../../attacker/scripts/arp_spoof.py) | `interface_for()`, `discover()`, `Forwarding`, `PacketObserver`, `run()` |
-| [attacker/public/app.js](../../attacker/public/app.js) | `collectS2Packets()`, `renderS2PacketLoot()`, `renderLoot()` |
-| [integration/lan_defense.py](../../integration/lan_defense.py) | `Firewall.binding()`, `network_shield()`, `dispatch()`, `main()` |
-| [integration/lan_scope.py](../../integration/lan_scope.py) | Xác minh endpoint, interface và whitelist |
-| [integration/host_agent.py](../../integration/host_agent.py) | `neighbors()`, `collect()` |
-| [integration/lan_packets.py](../../integration/lan_packets.py) | `capture_filter()`, `event()`, `SNAPLEN` |
-| [god-view/backend/src/detection-rules.ts](../../god-view/backend/src/detection-rules.ts) | `L1-ARP-001`, ba đường nhận bằng chứng |
-| [god-view/backend/src/defense.ts](../../god-view/backend/src/defense.ts) | `setLayerAndSync()`, `handleRuleHitAutoMitigation()` |
-| [god-view/backend/src/server.ts](../../god-view/backend/src/server.ts) | Route toggle, ingest packet, `applyHostArpTable()` |
+| [attacker/src/config.ts](../../attacker/src/config.ts) | Cấu hình `arp` (`S2_CLIENT_IP`, `S2_INTERFACE`, `S2_TARGET_MAC`, `S2_CLIENT_MAC`), cổng mặc định |
+| [attacker/src/attacks/catalog.ts](../../attacker/src/attacks/catalog.ts) | Định nghĩa kịch bản `S2`, giới hạn tham số |
+| [attacker/src/server.ts](../../attacker/src/server.ts) | API `/api/v1/runs`, `DELETE /api/v1/runs` (xóa lịch sử), xác thực Bearer token |
+| [attacker/src/services/runs.ts](../../attacker/src/services/runs.ts) | `spawnHostRun()`, giao thức NDJSON, `stop()`, `clearHistory()` |
+| [attacker/src/services/telemetry.ts](../../attacker/src/services/telemetry.ts) | Outbox gửi telemetry sang God-View, `clearHistory()` |
+| [attacker/scripts/common.py](../../attacker/scripts/common.py) | `event()`, `result()`, `check_stop()`, `wait_stop()`, xử lý tín hiệu dừng |
+| [attacker/scripts/arp_spoof.py](../../attacker/scripts/arp_spoof.py) | `interface_for()`, `discover()`, `Forwarding`, `PacketObserver`, `_summarize_http_packet()`, `run()`, `execute()` |
+| [attacker/public/app.js](../../attacker/public/app.js) | `tokenizePacketQuery()`, `matchesPacketSearch()`, `collectS2Packets()`, `formatPacketPayload()`, `openPacketModal()`, `renderS2PacketLoot()`, `renderLoot()` |
+| [integration/lan_defense.py](../../integration/lan_defense.py) | `Firewall.binding()`, `network_shield()`, `dispatch()`, `reset()`, `main()` |
+| [integration/lan_scope.py](../../integration/lan_scope.py) | Xác minh 3 IP, subnet, interface và Monitor whitelist |
+| [integration/host_agent.py](../../integration/host_agent.py) | `neighbors()` (đọc `/proc/net/arp`), `collect()` |
+| [integration/lan_agent.py](../../integration/lan_agent.py) | Vòng lặp gửi host telemetry LAN trên M1 |
+| [integration/lan_packets.py](../../integration/lan_packets.py) | `SNAPLEN = 48`, `capture_filter()`, `event()` |
+| [god-view/backend/src/detection-rules.ts](../../god-view/backend/src/detection-rules.ts) | Luật `L1-ARP-001`, `ingestCapturedPacket()`, `evaluateHostTelemetry()`, `evaluateAttackEvent()` |
+| [god-view/backend/src/defense.ts](../../god-view/backend/src/defense.ts) | `setLayerAndSync()`, `handleRuleHitAutoMitigation()` (nhánh `arp_mac_mismatch`), `blockIp()` |
+| [god-view/backend/src/server.ts](../../god-view/backend/src/server.ts) | `/api/defense/toggle`, `/api/telemetry/host`, `/api/telemetry/packets`, `applyHostArpTable()`, `restoreCleanArpTable()` |
 
-Phần mô tả trên ưu tiên code native LAN của `lan_defense.py`. Comment cũ trong God-View có thể nhắc script shell bật/tắt khiên. Cần lần theo endpoint Agent thực đang dùng để xác định nơi thực thi.
+*(Lưu ý: một số comment cũ trong God-View có thể nhắc tới script shell `l1-enable.sh` / `l1-disable.sh`; trong triển khai LAN 3 máy thực tế hiện tại, endpoint `:18080` do [integration/lan_defense.py](../../integration/lan_defense.py) xử lý trực tiếp bằng `iptables` và `ip neigh`.)*
 
-## 20. Mức kiểm chứng của tài liệu
+---
 
-Đã chạy 24 kiểm thử trong [integration/test_lan_services.py](../../integration/test_lan_services.py), tất cả đạt. Bộ này bao gồm parser packet, scope, kiểm tra rule firewall, rollback và ownership của binding.
+## 20. Mức đối chiếu & Phạm vi kiểm chứng
 
-Đã chạy 6 kiểm thử trong [attacker/tests/test_arp_spoof.py](../../attacker/tests/test_arp_spoof.py), tất cả đạt với Python trong `.venv`. Phần mở listener được vô hiệu hóa trong lần kiểm thử này. Các thao tác gửi gói, command và sysctl của bài kiểm thử dùng mock hoặc thư mục tạm. Phần xử lý packet vẫn được kiểm tra bằng packet dựng trong bộ nhớ.
+Tài liệu được rà soát và cập nhật trực tiếp theo mã nguồn nhánh `develop-2`, commit `4bc7502` (28/12/2026), cùng các bộ kiểm thử tự động hiện có trong repository:
+- [integration/test_lan_services.py](../../integration/test_lan_services.py) (**24 test**): parser gói tin `lan_packets`, kiểm tra phạm vi `lan_scope`, rule `iptables`, rollback khi lỗi và quyền sở hữu Static ARP của `Firewall.binding()`.
+- [attacker/tests/test_arp_spoof.py](../../attacker/tests/test_arp_spoof.py) (**9 test**): hai rule `Forwarding` và rollback `sysctl`, kiểm tra trường frame ARP hai chiều, dừng (`STOP`) giữa hai endpoint, lỗi gửi riêng Client, lỗi khôi phục từng phía, `discover()` phát hiện xung đột MAC, `PacketObserver` bắt toàn bộ HTTP không cắt ở mốc 40 gói và ghép payload đa TCP segment.
+- [attacker/tests/loot-search.test.ts](../../attacker/tests/loot-search.test.ts) (**4 test**): kiểm thử Smart Search đa từ khóa, toán tử cấu trúc (`method:`, `status:`, `dir:`, `port:`, `path:`, `body:`, `seq:`), phủ định (`-telemetry`, `-port:4000`) và `formatPacketPayload()` tự động format JSON body.
 
-Python hệ thống ban đầu bỏ qua 4 kiểm thử vì thiếu Scapy. `.venv` có Scapy nhưng sandbox chặn đọc interface lúc import, nên lần chạy cuối dùng quyền thực thi bên ngoài sandbox với listener bị vô hiệu hóa như mô tả trên.
-
-Các kết quả này hỗ trợ kiểm chứng cách đọc code và các nhánh logic. Chúng không xác nhận packet đã đi qua hotspot thật hoặc khiên đã chặn S2 trên máy của nhóm trong một phiên demo cụ thể.
+Các bộ test trên dùng mock mạng/socket và kiểm chứng logic code offline — **không thay thế** bước kiểm chứng trực tiếp bảng ARP và lưu lượng HTTP trên 3 máy LAN thật trước giờ demo.

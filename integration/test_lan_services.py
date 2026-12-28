@@ -1,7 +1,9 @@
 import json
+from pathlib import Path
 import socket
 import struct
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -76,6 +78,29 @@ class Packets(unittest.TestCase):
         self.assertIsNone(event(LAB, 'eth0', HEADER, packet))
         self.assertEqual(event(LAB, 'eth0', HEADER, packet, arp_client_ip='192.168.9.40')['src_ip'], '192.168.9.40')
         self.assertIn('arp src host 192.168.9.40', capture_filter(LAB, arp_client_ip='192.168.9.40'))
+
+    def test_arp_separates_eth_src_from_hwsrc_and_captures_outgoing_request(self):
+        reply = bytearray(42)
+        reply[6:12] = bytes.fromhex("020000000020")  # eth_src = attacker
+        reply[12:22] = bytes.fromhex("0806 0001 0800 0604 0002")
+        reply[22:28] = bytes.fromhex("020000000030")  # arp_hwsrc = monitor
+        reply[28:32] = socket.inet_aton(LAB.monitor)
+        reply[38:42] = socket.inet_aton(LAB.target)
+        row = event(LAB, "eth0", HEADER, reply)
+        self.assertEqual(row["src_mac"], "02:00:00:00:00:30")
+        self.assertEqual(row["metadata"]["eth_src"], "02:00:00:00:00:20")
+        self.assertTrue(row["metadata"]["eth_arp_mismatch"])
+        self.assertFalse(row["metadata"]["from_local_server"])
+
+        req = bytearray(42)
+        req[6:12] = bytes.fromhex("020000000010")
+        req[12:22] = bytes.fromhex("0806 0001 0800 0604 0001")
+        req[22:28] = bytes.fromhex("020000000010")
+        req[28:32] = socket.inet_aton(LAB.target)
+        req[38:42] = socket.inet_aton(LAB.monitor)
+        req_row = event(LAB, "eth0", HEADER, req)
+        self.assertEqual(req_row["arp_opcode"], "REQUEST")
+        self.assertTrue(req_row["metadata"]["from_local_server"])
 
     @patch("lan_packets.http.client.HTTPConnection")
     def test_server_accepting_only_part_is_not_success(self, connection):
@@ -207,6 +232,63 @@ class Defense(unittest.TestCase):
         self.assertTrue(self.fw.pinned)
         self.assertIn(self.fw.mac, command.call_args.args)
         self.assertIn('permanent', command.call_args.args)
+
+    @patch('lan_defense.command')
+    def test_internal_arp_event_auto_pins_with_lease_and_reconciles_crash(self, command):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "leases.json"
+            fw = Firewall(
+                LAB, "lab0", "02:00:00:00:00:30",
+                arp_mode="v3", lease_ttl_sec=15.0, auto_protect=True, state_file=str(state_file),
+            )
+            with patch.object(fw, "neighbor", return_value={"lladdr": "02:00:00:00:00:30", "state": ["REACHABLE"]}):
+                fw.reconcile_startup()
+            self.assertTrue(fw.mac_verified)
+            self.assertEqual(fw.arp_engine.fsm_state, "VERIFIED")
+
+            with patch.object(fw, "neighbor", return_value={"lladdr": "02:00:00:00:00:30", "state": ["PERMANENT"]}):
+                code, res = fw.dispatch("POST", "/api/internal/arp-event", {
+                    "arp_opcode": "REPLY",
+                    "src_ip": LAB.monitor,
+                    "dst_ip": LAB.target,
+                    "src_mac": "02:00:00:00:00:20",
+                    "eth_src": "02:00:00:00:00:20",
+                })
+            self.assertEqual(code, 200)
+            self.assertEqual(res["action"], "PIN_PERMANENT")
+            self.assertEqual(res["arp_defense"]["fsm_state"], "PROTECTED")
+            self.assertEqual(res["arp_defense"]["ownership"], "AGENT_LEASE")
+            self.assertTrue(state_file.exists())
+
+            # Simulate restart after crash while lease is still active
+            fw2 = Firewall(
+                LAB, "lab0", "02:00:00:00:00:30",
+                arp_mode="v3", lease_ttl_sec=15.0, auto_protect=True, state_file=str(state_file),
+            )
+            with patch.object(fw2, "neighbor", return_value={"lladdr": "02:00:00:00:00:30", "state": ["PERMANENT"]}):
+                snap = fw2.reconcile_startup()
+            self.assertTrue(fw2.pinned)
+            self.assertEqual(snap["fsm_state"], "PROTECTED")
+            self.assertEqual(snap["ownership"], "AGENT_LEASE")
+
+    @patch('lan_defense.command')
+    def test_default_mode_does_not_silently_auto_pin_when_l1_is_off(self, command):
+        fw = Firewall(LAB, "lab0", "02:00:00:00:00:30", arp_mode="v3")
+        with patch.object(fw, "neighbor", return_value={"lladdr": "02:00:00:00:00:30", "state": ["REACHABLE"]}):
+            fw.reconcile_startup()
+        code, res = fw.dispatch("POST", "/api/internal/arp-event", {
+            "arp_opcode": "REPLY",
+            "src_ip": LAB.monitor,
+            "dst_ip": LAB.target,
+            "src_mac": "02:00:00:00:00:20",
+            "eth_src": "02:00:00:00:00:20",
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(res["action"], "ALERT_ONLY")
+        self.assertEqual(res["arp_defense"]["fsm_state"], "CONFLICT")
+        self.assertEqual(res["arp_defense"]["client_risk"], "POSSIBLE_MITM")
+        self.assertFalse(fw.pinned)
+        command.assert_not_called()
 
     def test_reset_checks_every_resource_on_partial_failure(self):
         with patch.object(self.fw, "change", side_effect=[subprocess.TimeoutExpired("test", 1), False]) as change:

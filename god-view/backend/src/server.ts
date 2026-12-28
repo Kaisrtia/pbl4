@@ -11,6 +11,10 @@ import type { LanConfigPatch } from './lan-config';
 import type {
   TelemetryLog,
   ArpCacheEntry,
+  ArpDefenseSnapshot,
+  ArpFsmState,
+  ArpOwnershipMode,
+  ClientRiskLevel,
   SniffedPacket,
   NetworkAttackState,
   ProcessTreeNode,
@@ -335,6 +339,7 @@ const networkState: NetworkAttackState = {
   mitm_active: false,
   arp_table: createCleanArpTable(),
   sniffed_packets: [],
+  arp_defense: null,
   last_updated: new Date().toISOString(),
 };
 
@@ -364,6 +369,7 @@ function resetNetworkState() {
   networkState.mitm_active = false;
   networkState.arp_table = createCleanArpTable();
   networkState.sniffed_packets = [];
+  networkState.arp_defense = null;
   networkState.last_updated = new Date().toISOString();
 }
 
@@ -1630,6 +1636,93 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
     rule_stats: detectionEngine.getRuleStats(),
     errors: errors.length > 0 ? errors : undefined,
   });
+});
+
+const VALID_ARP_FSM_STATES = new Set<ArpFsmState>([
+  'UNKNOWN',
+  'VERIFIED',
+  'SUSPICIOUS',
+  'CONFLICT',
+  'PROTECTED',
+  'RECOVERY',
+]);
+
+const VALID_ARP_OWNERSHIP = new Set<ArpOwnershipMode>([
+  'DYNAMIC',
+  'ADMIN_STATIC',
+  'AGENT_MANUAL',
+  'AGENT_LEASE',
+]);
+
+const VALID_CLIENT_RISK = new Set<ClientRiskLevel>([
+  'NONE',
+  'ELEVATED',
+  'POSSIBLE_MITM',
+]);
+
+// Dedicated M1 Server-side ARP Defense Telemetry (isolated from Attacker Controller stream)
+app.post('/api/telemetry/arp-defense', (req: Request, res: Response) => {
+  if (isResettingLab) {
+    res.status(200).json({ success: true, ignored_during_reset: true });
+    return;
+  }
+  const raw = (req.body?.arp_defense ?? req.body) as Record<string, unknown> | null;
+  if (!raw || typeof raw !== 'object') {
+    res.status(400).json({ success: false, message: 'Missing arp_defense payload.' });
+    return;
+  }
+  const fsmState = String(raw.fsm_state || '').toUpperCase() as ArpFsmState;
+  const clientRisk = String(raw.client_risk || 'NONE').toUpperCase() as ClientRiskLevel;
+  const ownership = String(raw.ownership || 'DYNAMIC').toUpperCase() as ArpOwnershipMode;
+  if (!VALID_ARP_FSM_STATES.has(fsmState) || !VALID_CLIENT_RISK.has(clientRisk)) {
+    res.status(400).json({ success: false, message: 'Invalid arp_defense state fields.' });
+    return;
+  }
+  const rawScore = raw.anomaly_score;
+  const anomalyScore =
+    typeof rawScore === 'number' && Number.isFinite(rawScore)
+      ? Math.max(0, Math.min(1, Number(rawScore.toFixed(4))))
+      : null;
+  const rawLease = raw.lease_remaining_sec;
+  const leaseRemainingSec =
+    typeof rawLease === 'number' && Number.isFinite(rawLease)
+      ? Math.max(0, Number(rawLease.toFixed(2)))
+      : null;
+
+  const nowIso = typeof raw.updated_at === 'string' && raw.updated_at ? raw.updated_at : new Date().toISOString();
+  const snapshot: ArpDefenseSnapshot = {
+    version: typeof raw.version === 'string' && raw.version ? raw.version : 'v3',
+    monitored_ip: typeof raw.monitored_ip === 'string' ? raw.monitored_ip : config.nodes.client,
+    iface: typeof raw.iface === 'string' ? raw.iface : 'eth0',
+    fsm_state: fsmState,
+    nud_state: typeof raw.nud_state === 'string' && raw.nud_state ? raw.nud_state.toUpperCase() : 'NONE',
+    nud_lladdr: typeof raw.nud_lladdr === 'string' ? raw.nud_lladdr : null,
+    verified_mac: typeof raw.verified_mac === 'string' ? raw.verified_mac : null,
+    monitor_mac: typeof raw.monitor_mac === 'string' ? raw.monitor_mac : null,
+    mac_verified: Boolean(raw.mac_verified),
+    ownership: VALID_ARP_OWNERSHIP.has(ownership) ? ownership : 'DYNAMIC',
+    pinned: Boolean(raw.pinned),
+    lease_remaining_sec: leaseRemainingSec,
+    anomaly_score: anomalyScore,
+    anomaly_band:
+      raw.anomaly_band === 'NORMAL' || raw.anomaly_band === 'ELEVATED' || raw.anomaly_band === 'HIGH'
+        ? raw.anomaly_band
+        : null,
+    last_x_t: typeof raw.last_x_t === 'number' && Number.isFinite(raw.last_x_t) ? raw.last_x_t : null,
+    ewma_params:
+      raw.ewma_params && typeof raw.ewma_params === 'object'
+        ? (raw.ewma_params as ArpDefenseSnapshot['ewma_params'])
+        : null,
+    client_risk: clientRisk,
+    last_conflict_mac: typeof raw.last_conflict_mac === 'string' ? raw.last_conflict_mac : null,
+    last_conflict_reason: typeof raw.last_conflict_reason === 'string' ? raw.last_conflict_reason : '',
+    updated_at: nowIso,
+  };
+
+  networkState.arp_defense = snapshot;
+  networkState.last_updated = nowIso;
+  io.emit('NETWORK_STATE_UPDATE', { network_state: networkState, metrics: socketMetrics });
+  res.status(200).json({ success: true, arp_defense: snapshot });
 });
 
 app.get('/api/telemetry/packets', (req: Request, res: Response) => {

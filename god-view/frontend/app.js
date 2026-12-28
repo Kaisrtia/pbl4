@@ -164,6 +164,7 @@ const state = {
     mitm_active: false,
     arp_table: [],
     sniffed_packets: [],
+    arp_defense: null,
   },
   osL7State: {
     pstree: [
@@ -1117,8 +1118,78 @@ function updateNetworkStateUI(netState) {
     hackerStatus.textContent = formatAttackerStatusLabel();
   }
 
+  renderArpDefenseSummary(state.networkState.arp_defense);
   renderArpCacheTable(state.networkState.arp_table, state.networkState.mitm_active);
   renderMitmSnifferWindow(state.networkState.sniffed_packets, state.networkState.mitm_active);
+}
+
+function renderArpDefenseSummary(arpDefense) {
+  const scoreEl = document.getElementById('arp-anomaly-value');
+  const barEl = document.getElementById('arp-anomaly-bar');
+  const serverMetaEl = document.getElementById('arp-server-meta');
+  const serverBadgeEl = document.getElementById('arp-server-badge');
+  const clientBadgeEl = document.getElementById('arp-client-risk-badge');
+  if (!scoreEl || !barEl || !serverMetaEl || !serverBadgeEl || !clientBadgeEl) return;
+
+  if (!arpDefense || typeof arpDefense !== 'object') {
+    scoreEl.textContent = '--';
+    scoreEl.className = 'arp-def-score';
+    barEl.style.width = '0%';
+    barEl.className = 'arp-def-bar';
+    const fallbackState = state.defenseL1Active ? 'PROTECTED' : (state.networkState.mitm_active ? 'CONFLICT' : 'VERIFIED');
+    serverMetaEl.textContent = state.defenseL1Active ? 'PERMANENT' : 'DYNAMIC';
+    serverBadgeEl.textContent = fallbackState;
+    serverBadgeEl.className =
+      fallbackState === 'PROTECTED'
+        ? 'badge badge-shield'
+        : fallbackState === 'CONFLICT'
+          ? 'badge badge-attack'
+          : 'badge badge-normal';
+    const fallbackRisk = state.networkState.mitm_active ? 'POSSIBLE MITM' : 'NONE';
+    clientBadgeEl.textContent = fallbackRisk;
+    clientBadgeEl.className = fallbackRisk === 'NONE' ? 'badge badge-muted' : 'badge badge-warn';
+    return;
+  }
+
+  const score = typeof arpDefense.anomaly_score === 'number' ? arpDefense.anomaly_score : null;
+  if (score === null) {
+    scoreEl.textContent = '--';
+    scoreEl.className = 'arp-def-score';
+    barEl.style.width = '0%';
+    barEl.className = 'arp-def-bar';
+  } else {
+    const clamped = Math.max(0, Math.min(1, score));
+    const band = arpDefense.anomaly_band || (clamped >= 0.5 ? 'HIGH' : clamped >= 0.25 ? 'ELEVATED' : 'NORMAL');
+    const levelCls = band === 'HIGH' ? 'is-high' : band === 'ELEVATED' ? 'is-elevated' : 'is-normal';
+    scoreEl.textContent = clamped.toFixed(2);
+    scoreEl.className = `arp-def-score ${levelCls}`;
+    barEl.style.width = `${Math.round(clamped * 100)}%`;
+    barEl.className = `arp-def-bar ${levelCls}`;
+  }
+
+  const fsm = String(arpDefense.fsm_state || 'UNKNOWN').toUpperCase();
+  const nud = String(arpDefense.nud_state || 'NONE').toUpperCase();
+  const ownership = String(arpDefense.ownership || 'DYNAMIC').toUpperCase();
+  const lease = typeof arpDefense.lease_remaining_sec === 'number' ? `${Math.ceil(arpDefense.lease_remaining_sec)}s` : '';
+  const metaParts = [nud];
+  if (lease) metaParts.push(lease);
+  else if (ownership && ownership !== 'DYNAMIC') metaParts.push(ownership);
+  else metaParts.push('DYNAMIC');
+  serverMetaEl.textContent = metaParts.join(' · ');
+
+  serverBadgeEl.textContent = fsm;
+  if (fsm === 'PROTECTED') serverBadgeEl.className = 'badge badge-shield';
+  else if (fsm === 'CONFLICT') serverBadgeEl.className = 'badge badge-attack';
+  else if (fsm === 'SUSPICIOUS' || fsm === 'RECOVERY') serverBadgeEl.className = 'badge badge-warn';
+  else if (fsm === 'VERIFIED') serverBadgeEl.className = 'badge badge-normal';
+  else serverBadgeEl.className = 'badge badge-muted';
+
+  const riskRaw = String(arpDefense.client_risk || 'NONE').toUpperCase();
+  const riskLabel = riskRaw === 'POSSIBLE_MITM' ? 'POSSIBLE MITM' : riskRaw;
+  clientBadgeEl.textContent = riskLabel;
+  if (riskRaw === 'POSSIBLE_MITM') clientBadgeEl.className = 'badge badge-warn';
+  else if (riskRaw === 'ELEVATED') clientBadgeEl.className = 'badge badge-warn';
+  else clientBadgeEl.className = 'badge badge-muted';
 }
 
 function renderArpCacheTable(arpTable, mitmActive) {
