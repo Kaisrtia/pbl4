@@ -24,9 +24,12 @@ hostkey = Path('/etc/ssh/ssh_host_ed25519_key.pub').read_text().split()
 # Trust the host key generated locally, without a network keyscan.
 known = secrets / 'known_hosts'
 known.write_text(os.environ['SERVER_IP'] + ' ' + ' '.join(hostkey[:2]) + '\n')
-Path('/etc/ssh/sshd_config').write_text('''Port 22
+Path('/etc/ssh/sshd_config.d').mkdir(parents=True, exist_ok=True)
+Path('/etc/ssh/sshd_config').write_text('''Include /etc/ssh/sshd_config.d/*.conf
+Port 22
 ListenAddress 0.0.0.0
 HostKey /etc/ssh/ssh_host_ed25519_key
+LogLevel VERBOSE
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
@@ -34,7 +37,7 @@ PermitRootLogin no
 AllowUsers lab
 UsePAM no
 PidFile /run/sshd.pid
-Subsystem sftp internal-sftp
+Subsystem sftp internal-sftp -l INFO
 ''')
 children = []
 stopping = False

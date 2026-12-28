@@ -11,6 +11,8 @@ import time
 from lan_agent import MONITOR_ERRORS
 from lan_scope import arguments, from_args
 from lan_limits import TargetLimits
+from lan_ssh_defense import AuthorizedKeysManager, BackdoorScanner, SshPolicyManager, find_peer_ssh_pids
+from lan_ssh_audit import SshAuditStreamer
 
 ERRORS = MONITOR_ERRORS + (subprocess.SubprocessError,)
 
@@ -21,9 +23,12 @@ def command(*args, check=True):
 
 
 class Firewall:
-    def __init__(self, scope, iface, monitor_mac=None):
+    def __init__(self, scope, iface, monitor_mac=None, ssh_user=None):
         self.scope, self.iface = scope, iface
         self.limits = TargetLimits()
+        self.key_manager = AuthorizedKeysManager(ssh_user=ssh_user)
+        self.ssh_policy = SshPolicyManager(scope, iface)
+        self.backdoor_scanner = BackdoorScanner(self.key_manager)
         match = ("-i", iface, "-s", scope.peer, "-d", scope.target, "-p", "tcp")
         self.rules = {
             "ban": (*match, "-m", "multiport", "--dports", "22,18000",
@@ -132,15 +137,78 @@ class Firewall:
             self.limits.apply(False)
         except ERRORS:
             failed.append("l2")
+        try:
+            self.ssh_policy.apply(False)
+        except ERRORS:
+            failed.append("ssh_policy")
+        try:
+            self.key_manager.restore()
+            self.backdoor_scanner.refresh_baseline()
+        except ERRORS:
+            failed.append("authorized_keys")
         elapsed = time.monotonic() - start
         return {"success": not failed and elapsed < 3, "failed": failed,
                 "duration_ms": round(elapsed * 1000, 2), "scope": "target-tv2"}
+
+    def os_shield(self, enabled):
+        ssh_state = self.ssh_policy.apply(enabled)
+        limits_state = {}
+        try:
+            limits_state = self.limits.apply(enabled)
+        except ERRORS:
+            # TargetLimits applies only to ElectroShop Node.js; never block real SSH L2 enforcement if Node isn't running.
+            limits_state = {}
+        return {**limits_state, **ssh_state}
+
+    def contain_ssh(self):
+        self.scope.check_monitor()
+        if self.scope.interface() != self.iface:
+            raise RuntimeError("Interface đã đổi")
+        blocked = self.change("ban", True)
+        ssh_state = self.ssh_policy.apply(True)
+        return {"blocked": blocked, **ssh_state}
 
     def dispatch(self, method, path, body):
         if method == "GET" and path == "/health":
             return 200, {"success": True, "status": "ok", "scope": "target-tv2", "blocked": self.installed("ban"),
                          "syn_filter": self.installed("syn"), "managed_arp": self.pinned,
-                         "managed_l2": self.limits.saved is not None}
+                         "managed_l2": self.limits.saved is not None or self.ssh_policy.active,
+                         "ssh_policy_active": self.ssh_policy.active,
+                         "ssh_policy_mode": self.ssh_policy.mode,
+                         "authorized_keys_backup_active": self.key_manager.backup_active}
+        if method == "GET" and path == "/api/ssh/status":
+            return 200, {
+                "success": True,
+                "ssh_user": self.key_manager.username,
+                "authorized_keys_path": str(self.key_manager.path),
+                "authorized_keys": self.key_manager.list_keys(),
+                "authorized_keys_backup_active": self.key_manager.backup_active,
+                "ssh_policy_active": self.ssh_policy.active,
+                "ssh_policy_mode": self.ssh_policy.mode,
+                "active_peer_pids": find_peer_ssh_pids(self.scope.peer),
+                "blocked": self.installed("ban"),
+            }
+        if method == "POST" and path == "/api/ssh/contain":
+            state = self.contain_ssh()
+            return 200, {"success": True, **state}
+        if method == "POST" and path == "/api/ssh/keys/revoke":
+            fp = body.get("fingerprint")
+            if not isinstance(fp, str) or not fp.startswith("SHA256:"):
+                return 400, {"success": False, "message": "Fingerprint không hợp lệ (cần SHA256:...)"}
+            self.scope.check_monitor()
+            res = self.key_manager.revoke_by_fingerprint(fp)
+            killed = self.ssh_policy.kill_active_sessions()
+            return 200, {"success": True, **res, "killed_pids": killed}
+        if method == "POST" and path == "/api/ssh/keys/add":
+            raw_pub = body.get("public_key")
+            try:
+                res = self.key_manager.add_public_key(raw_pub)
+            except ValueError as err:
+                return 400, {"success": False, "message": str(err)}
+            return 200, {"success": True, **res}
+        if method == "POST" and path == "/api/ssh/backdoor-scan":
+            report = self.backdoor_scanner.scan()
+            return 200, {"success": True, "report": report}
         if method == "POST" and path in ("/api/defense/l1", "/api/defense/l2"):
             if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
                 return 400, {"success": False}
@@ -150,7 +218,7 @@ class Firewall:
                 if self.scope.interface() != self.iface:
                     raise RuntimeError("Interface đã đổi")
             layer = path.rsplit("/", 1)[1]
-            state = self.network_shield(enabled) if layer == "l1" else self.limits.apply(enabled)
+            state = self.network_shield(enabled) if layer == "l1" else self.os_shield(enabled)
             return 200, {"success": True, "layer": layer, "enabled": enabled, **state}
         if method == "POST" and path == "/api/reset":
             if body != {"source": "god-view-1-touch-reset"}:
@@ -222,13 +290,18 @@ def main():
     parser = arguments(__doc__)
     parser.add_argument("--syn-filter", action="store_true")
     parser.add_argument("--monitor-mac", type=str.lower, help="Ghim ARP Máy 3 nếu MAC động đã khớp")
+    parser.add_argument("--ssh-user", type=str, default=None, help="User Linux sở hữu authorized_keys cần bảo vệ")
+    parser.add_argument("--no-ssh-audit", action="store_true", help="Tắt luồng đọc log SSH Fingerprint/command nền")
     args = parser.parse_args()
     scope = from_args(args)
     scope.check_monitor()
-    firewall = Firewall(scope, scope.interface(), args.monitor_mac)
+    firewall = Firewall(scope, scope.interface(), args.monitor_mac, ssh_user=args.ssh_user)
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
+    ssh_audit = None
+    if not args.no_ssh_audit:
+        ssh_audit = SshAuditStreamer(scope.monitor, scope.port, stop)
     with Agent((scope.target, 18080), Handler) as server:
         server.timeout = 0.2
         server.firewall = firewall
@@ -237,10 +310,14 @@ def main():
             firewall.change("syn", args.syn_filter)
             if args.monitor_mac:
                 firewall.binding(True)
-            print(f"TV2 Defense Agent · {scope.target}:18080 · Monitor {scope.monitor}", flush=True)
+            if ssh_audit:
+                ssh_audit.start()
+            print(f"TV2 Defense Agent · {scope.target}:18080 · Monitor {scope.monitor} · SSH Guard + Audit ON", flush=True)
             while not stop.is_set():
                 server.handle_request()
         finally:
+            if ssh_audit:
+                ssh_audit.stop()
             result = firewall.reset()
             print(json.dumps(result), flush=True)
             if not result["success"]:

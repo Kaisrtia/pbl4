@@ -218,7 +218,124 @@ export interface AutoMitigationState {
 }
 
 // ==============================================================================
-// 5. RUNTIME TYPE GUARDS
+// 5. SSH LEAKED-KEY DETECTION, KEY LIFECYCLE & BACKDOOR SCAN SCHEMAS
+// ==============================================================================
+
+export type SshAnomalyReason =
+  | 'NON_WHITELIST_IP'
+  | 'OFF_HOURS'
+  | 'AUTOMATED_CLIENT'
+  | 'CONCURRENT_IP'
+  | 'SFTP_EXFIL'
+  | 'SUSPICIOUS_EXEC';
+
+export type SshAuditEventType =
+  | 'AUTH_ACCEPTED'
+  | 'AUTH_FAILED'
+  | 'SESSION_OPENED'
+  | 'SESSION_CLOSED'
+  | 'COMMAND_EXEC'
+  | 'SFTP_ACCESS'
+  | 'CLIENT_BANNER';
+
+export interface SshAuditEvent {
+  schema_version?: SchemaVersionV2;
+  event_id?: string;
+  timestamp: string;
+  event_type: SshAuditEventType;
+  src_ip: string;
+  src_port?: number | null;
+  user: string;
+  fingerprint?: string | null;
+  key_type?: string | null;
+  client_banner?: string | null;
+  pid?: number | null;
+  session_id?: string | null;
+  command?: string | null;
+  file_path?: string | null;
+  raw_line?: string | null;
+}
+
+export interface SshSessionCommandEntry {
+  timestamp: string;
+  kind: 'auth' | 'exec' | 'sftp' | 'shell' | 'banner' | 'system';
+  command: string;
+  file_path?: string | null;
+  pid?: number | null;
+}
+
+export interface SshTrackedSession {
+  session_id: string;
+  src_ip: string;
+  user: string;
+  fingerprint: string | null;
+  key_type: string | null;
+  client_banner: string | null;
+  pid: number | null;
+  started_at: string;
+  last_seen_at: string;
+  active: boolean;
+  whitelisted: boolean;
+  suspicious: boolean;
+  anomalies: SshAnomalyReason[];
+  commands: SshSessionCommandEntry[];
+  contained: boolean;
+  key_revoked: boolean;
+}
+
+export interface AuthorizedKeySummary {
+  fingerprint: string;
+  key_type: string;
+  comment: string;
+  index: number;
+}
+
+export interface BackdoorFinding {
+  category: 'authorized_keys' | 'scheduled_tasks' | 'users_and_sudoers' | 'listening_ports';
+  severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  summary: string;
+  detail: string;
+}
+
+export interface BackdoorScanReport {
+  scanned_at: string;
+  status: 'CLEAN' | 'SUSPICIOUS';
+  checks: {
+    authorized_keys: { status: 'CLEAN' | 'SUSPICIOUS'; count: number; added: number };
+    scheduled_tasks: { status: 'CLEAN' | 'SUSPICIOUS'; count: number; added: number };
+    users_and_sudoers: { status: 'CLEAN' | 'SUSPICIOUS'; count: number; added: number };
+    listening_ports: { status: 'CLEAN' | 'SUSPICIOUS'; count: number; added: number };
+  };
+  findings: BackdoorFinding[];
+}
+
+export interface SshDefenseEvaluation {
+  agent_reachable: boolean;
+  l2_agent_synced: boolean;
+  ssh_policy_mode: string | null;
+  iptables_ban_active: boolean;
+  blocked_packets_port22: number;
+  auth_rejected_count: number;
+  killed_sessions_count: number;
+  revoked_keys_count: number;
+  suspicious_sessions_count: number;
+  contained_sessions_count: number;
+}
+
+export interface SshSecuritySnapshot {
+  sessions: SshTrackedSession[];
+  authorized_keys: AuthorizedKeySummary[];
+  authorized_keys_backup_active: boolean;
+  l2_ssh_policy_active: boolean;
+  last_backdoor_scan: BackdoorScanReport | null;
+  whitelist_ips: string[];
+  work_hours: { start_hour: number; end_hour: number };
+  evaluation: SshDefenseEvaluation;
+  updated_at: string;
+}
+
+// ==============================================================================
+// 6. RUNTIME TYPE GUARDS
 // ==============================================================================
 
 export function isValidIpv4OrHost(value: unknown): value is string {
