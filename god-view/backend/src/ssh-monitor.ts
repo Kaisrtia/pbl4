@@ -271,10 +271,8 @@ export class SshSecurityMonitor {
   markIpContained(ip: string, killedCount = 0) {
     const norm = normalizeIp(ip);
     const now = new Date().toISOString();
-    let matched = false;
     for (const s of this.sessions.values()) {
       if (s.src_ip === norm) {
-        matched = true;
         s.active = false;
         s.contained = true;
         this.appendCommand(s, {
@@ -283,16 +281,6 @@ export class SshSecurityMonitor {
           command: `BLOCKED [Containment]: iptables DROP :22 + L2 Policy${killedCount > 0 ? ` · killed ${killedCount} PID` : ''}`,
         });
       }
-    }
-    if (!matched) {
-      const session = this.ensureSessionForIp(norm, now);
-      session.active = false;
-      session.contained = true;
-      this.appendCommand(session, {
-        timestamp: now,
-        kind: 'blocked',
-        command: `BLOCKED [Containment]: iptables DROP :22 + L2 Policy${killedCount > 0 ? ` · killed ${killedCount} PID` : ''}`,
-      });
     }
     this.l2SshPolicyActive = true;
     this.updatedAt = now;
@@ -329,42 +317,18 @@ export class SshSecurityMonitor {
     this.updatedAt = now;
   }
 
-  private ensureSessionForIp(srcIp: string, ts: string): SshTrackedSession {
+  private findLatestSessionForIp(srcIp: string): SshTrackedSession | undefined {
     const norm = normalizeIp(srcIp);
-    const existing = [...this.sessions.values()]
+    return [...this.sessions.values()]
       .filter((s) => s.src_ip === norm)
       .sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at))[0];
-    if (existing) {
-      existing.last_seen_at = ts;
-      return existing;
-    }
-    const key = `ssh-blocked-${norm}`;
-    const created: SshTrackedSession = {
-      session_id: key,
-      src_ip: norm,
-      user: 'ssh-peer',
-      fingerprint: null,
-      key_type: null,
-      client_banner: null,
-      pid: null,
-      started_at: ts,
-      last_seen_at: ts,
-      active: false,
-      whitelisted: this.isWhitelisted(norm),
-      suspicious: !this.isWhitelisted(norm),
-      anomalies: this.isWhitelisted(norm) ? [] : ['NON_WHITELIST_IP'],
-      commands: [],
-      contained: false,
-      key_revoked: false,
-    };
-    this.sessions.set(key, created);
-    this.pruneOldSessions();
-    return created;
   }
 
   recordBlockedAction(srcIp: string, command: string, timestamp?: string) {
     const ts = timestamp || new Date().toISOString();
-    const session = this.ensureSessionForIp(srcIp, ts);
+    const session = this.findLatestSessionForIp(srcIp);
+    if (!session) return;
+    session.last_seen_at = ts;
     this.appendCommand(session, {
       timestamp: ts,
       kind: 'blocked',
