@@ -88,7 +88,7 @@ function parseTimestampMs(ts) {
 }
 
 function createEmptyAnalyticsTimeline(len = 30) {
-  return Array.from({ length: len }, () => ({ attack: 0, blocked: 0 }));
+  return Array.from({ length: len }, () => ({ packets: 0 }));
 }
 
 // State Management
@@ -220,8 +220,7 @@ const state = {
   },
   analytics: {
     timeline: createEmptyAnalyticsTimeline(30),
-    currentSecondAttack: 0,
-    currentSecondBlocked: 0,
+    currentSecondPackets: 0,
   },
   correlation: {
     incidents: [],
@@ -480,8 +479,7 @@ function initSocket() {
       if (el) el.classList.remove('compromised', 'mitm-active');
     });
     state.analytics.timeline = createEmptyAnalyticsTimeline(30);
-    state.analytics.currentSecondAttack = 0;
-    state.analytics.currentSecondBlocked = 0;
+    state.analytics.currentSecondPackets = 0;
 
     if (payload && payload.metrics) updateMetricsUI(payload.metrics);
     if (payload && payload.network_state) updateNetworkStateUI(payload.network_state, payload.metrics);
@@ -2571,7 +2569,7 @@ function renderTable() {
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr class="empty-row">
-        <td colspan="9">No packets match current filter (${state.filterTag}).</td>
+        <td colspan="7">No packets match current filter (${state.filterTag}).</td>
       </tr>
     `;
     return;
@@ -2617,6 +2615,242 @@ function appendTableRowBatch(logs) {
   }
 }
 
+function formatPacketTagLabel(tag) {
+  const map = {
+    NORMAL: 'Normal',
+    SSH_CHAIN: 'S1 · SSH',
+    ARP_SPOOF: 'S2 · ARP',
+    HEAVY_DOS: 'S3 · DDoS',
+  };
+  return map[tag] || tag || 'Normal';
+}
+
+function formatDefenseActionLabel(action) {
+  const key = String(action || '').toLowerCase();
+  const map = {
+    blocked: 'BLOCKED',
+    rate_limited: 'LIMITED',
+    detected: 'DETECTED',
+    allowed: 'ALLOWED',
+    monitored: 'MONITORED',
+  };
+  return map[key] || '—';
+}
+
+function normalizeAttackStage(stage, step) {
+  const map = {
+    '1_SSH_BANNER': 'SSH_BANNER',
+    '2_SSH_CONNECTED': 'SSH_CONNECTED',
+    '3_FILE_EXTRACTED': 'FILE_EXTRACTED',
+    '4_SESSION_HOLD': 'SESSION_HOLD',
+    ARP_BASELINE: 'ARP_START',
+    ARP_REPLY_SENT: 'ARP_REPLY_SENT',
+    ARP_PACKET_CAPTURED: 'HTTP_CAPTURED',
+  };
+  return map[stage] || stage || step || 'EVENT';
+}
+
+function buildAttackTarget(scenario, payload, dstIp, clientIp, resultObj) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const m = p.measurements && typeof p.measurements === 'object' ? p.measurements : {};
+  const resM = resultObj?.measurements && typeof resultObj.measurements === 'object' ? resultObj.measurements : {};
+  if (scenario === 'S3') {
+    const iter = p.iterations || p.parameters?.iterations || resM.iterations;
+    return p.endpoint || `/api/reports/analytics${iter ? `?iterations=${iter}` : ''}`;
+  }
+  if (scenario === 'S1') {
+    const file = m.filename || resM.captured_file?.filename;
+    return file ? `sftp://${dstIp}:22/${file}` : `ssh://${dstIp}:22`;
+  }
+  if (scenario === 'S2') {
+    const tIp = m.target_ip || resM.target_ip || dstIp;
+    const cIp = m.client_ip || resM.client_ip || clientIp;
+    return cIp && cIp !== '--' ? `${tIp} ↔ ${cIp}` : tIp;
+  }
+  return dstIp;
+}
+
+function buildAttackPayloadSummary(scenario, payload, step, resultObj) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const m = p.measurements && typeof p.measurements === 'object' ? p.measurements : {};
+  const resM = resultObj?.measurements && typeof resultObj.measurements === 'object' ? resultObj.measurements : {};
+  const stage = String(p.stage || '');
+
+  if (scenario === 'S1') {
+    if (stage === '1_SSH_BANNER') return { banner: m.ssh_banner };
+    if (stage === '2_SSH_CONNECTED') {
+      return {
+        ...(m.hostname ? { hostname: m.hostname } : {}),
+        ...(m.auth_method ? { auth: m.auth_method } : {}),
+        ...(m.uid != null ? { uid: m.uid } : {}),
+      };
+    }
+    if (stage === '3_FILE_EXTRACTED') {
+      return {
+        file: m.filename,
+        size_bytes: m.size_bytes,
+        ...(m.remote_path ? { path: m.remote_path } : {}),
+      };
+    }
+    if (stage === '4_SESSION_HOLD') return { hold_sec: m.hold_sec };
+    if (step === 'RESULT' || step === 'COMPLETED' || step === 'FAILED' || step === 'STOPPED') {
+      const f = resM.captured_file;
+      return {
+        ...(f?.filename ? { file: f.filename, size_bytes: f.size_bytes } : {}),
+        ...(resultObj.outcome ? { outcome: resultObj.outcome } : {}),
+        ...(resultObj.summary ? { summary: resultObj.summary } : {}),
+        ...(p.error ? { error: p.error } : {}),
+      };
+    }
+    return null;
+  }
+
+  if (scenario === 'S2') {
+    if (stage === 'ARP_BASELINE') {
+      return {
+        ...(m.interface ? { iface: m.interface } : {}),
+        ...(m.target_ip ? { target_ip: m.target_ip } : {}),
+        ...(m.client_ip ? { client_ip: m.client_ip } : {}),
+      };
+    }
+    if (stage === 'ARP_REPLY_SENT') {
+      return {
+        ...(m.interface ? { iface: m.interface } : {}),
+        arp_sent: m.send_calls_succeeded ?? 0,
+        http_captured: m.captured_packet_total ?? 0,
+      };
+    }
+    if (stage === 'ARP_PACKET_CAPTURED') {
+      return {
+        new_packets: Array.isArray(p.packets) ? p.packets.length : 0,
+        total_http: p.total_captured ?? 0,
+      };
+    }
+    if (step === 'RESULT' || step === 'COMPLETED' || step === 'FAILED' || step === 'STOPPED') {
+      return {
+        ...(resM.interface ? { iface: resM.interface } : {}),
+        ...(resM.send_calls_succeeded != null ? { arp_sent: resM.send_calls_succeeded } : {}),
+        ...(resM.restore_send_calls_succeeded != null ? { arp_restored: resM.restore_send_calls_succeeded } : {}),
+        ...(resM.captured_packet_total != null ? { http_captured: resM.captured_packet_total } : {}),
+        ...(resultObj.outcome ? { outcome: resultObj.outcome } : {}),
+        ...(resultObj.summary ? { summary: resultObj.summary } : {}),
+        ...(p.error ? { error: p.error } : {}),
+      };
+    }
+    return null;
+  }
+
+  // S3 App DDoS (HTTP)
+  const out = {};
+  if (p.attempt != null) out.attempt = p.attempt;
+  if (p.rule_id) out.rule_id = p.rule_id;
+  if (resultObj.outcome || p.outcome) out.outcome = resultObj.outcome || p.outcome;
+  if (resultObj.summary || p.detail) out.summary = resultObj.summary || p.detail;
+  if (p.error) out.error = p.error;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function isNonEmptyValue(value) {
+  if (value === undefined || value === null || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
+}
+
+function extractImportantPayload(log) {
+  const raw = log?.payload_summary;
+  if (typeof raw === 'string') return raw.trim() || null;
+  if (!raw || typeof raw !== 'object') return null;
+
+  const ignoreKeys = new Set(['user_agent', 'detected_patterns', 'run_id', 'step', 'rule_id']);
+  const clean = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (ignoreKeys.has(k) || !isNonEmptyValue(v)) continue;
+    clean[k === 'body_preview' ? 'body' : k] = v;
+  }
+  return Object.keys(clean).length > 0 ? clean : null;
+}
+
+function formatPayloadPreview(log) {
+  const payload = extractImportantPayload(log);
+  if (!payload) return log?.stage || '—';
+  if (typeof payload === 'string') return payload;
+  const keys = Object.keys(payload);
+  if (keys.length === 1 && (keys[0] === 'body' || keys[0] === 'query' || keys[0] === 'params')) {
+    return JSON.stringify(payload[keys[0]]);
+  }
+  return JSON.stringify(payload);
+}
+
+function formatInspectorDetails(entry) {
+  if (!entry || typeof entry !== 'object') return '{}';
+  const ts = entry.timestamp ? new Date(entry.timestamp) : null;
+  const time = ts && !Number.isNaN(ts.getTime()) ? ts.toTimeString().split(' ')[0] : undefined;
+
+  // Live captured packet object (PCAP / L7 interceptor)
+  if (entry.protocol && entry.verdict) {
+    const out = {
+      ...(time ? { time } : {}),
+      protocol: entry.protocol,
+      ...(entry.osi_layer ? { layer: `L${entry.osi_layer}` } : {}),
+      src: entry.src_port ? `${entry.src_ip}:${entry.src_port}` : entry.src_ip,
+      dst: entry.dst_port ? `${entry.dst_ip}:${entry.dst_port}` : entry.dst_ip,
+      ...(entry.http_method && entry.http_path ? { request: `${entry.http_method} ${entry.http_path}` } : {}),
+      verdict: entry.verdict,
+      ...(entry.blocked_by_layer ? { blocked_by: entry.blocked_by_layer } : {}),
+      ...(entry.matched_rule_id ? { rule_id: entry.matched_rule_id } : {}),
+      ...(entry.payload_preview ? { payload: entry.payload_preview } : {}),
+    };
+    return JSON.stringify(out, null, 2);
+  }
+
+  const tag = entry.attack_tag || (entry.is_suspicious ? 'ATTACK' : 'NORMAL');
+  const payload = extractImportantPayload(entry);
+
+  // Non-HTTP protocol attacks (S1 SSH, S2 ARP) — use protocol/target/stage, never fake HTTP method/endpoint/status
+  if (entry.protocol === 'SSH' || entry.protocol === 'ARP') {
+    const out = {
+      ...(time ? { time } : {}),
+      protocol: entry.protocol,
+      src_ip: entry.client_ip || '--',
+      target: entry.endpoint || entry.server_ip || '--',
+      ...(entry.stage ? { stage: entry.stage } : {}),
+      tag,
+      defense: entry.defense_action || 'unknown',
+      ...(payload ? { detail: payload } : {}),
+    };
+    return JSON.stringify(out, null, 2);
+  }
+
+  // HTTP telemetry / S3 App DDoS log row — pruned JSON keeping request params/body and key security fields
+  const ruleId = entry.rule_id || entry.payload_summary?.rule_id || entry.rule_match?.rule_id;
+  const out = {
+    ...(time ? { time } : {}),
+    src_ip: entry.client_ip || '--',
+    ...(entry.server_ip && entry.server_ip !== '--' ? { dst_ip: entry.server_ip } : {}),
+    method: entry.method,
+    endpoint: entry.endpoint,
+    status: entry.status_code,
+    ...(Number(entry.response_time) > 0 ? { latency_ms: entry.response_time } : {}),
+    tag,
+    defense: entry.defense_action || 'unknown',
+    ...(ruleId ? { rule_id: ruleId } : {}),
+    ...(entry.metadata?.reason ? { reason: entry.metadata.reason } : {}),
+  };
+
+  if (payload && typeof payload === 'object') {
+    const { query, body, params, ...rest } = payload;
+    if (isNonEmptyValue(query)) out.query = query;
+    if (isNonEmptyValue(params)) out.params = params;
+    if (isNonEmptyValue(body)) out.body = body;
+    if (Object.keys(rest).length > 0) out.detail = rest;
+  } else if (typeof payload === 'string') {
+    out.payload = payload;
+  }
+
+  return JSON.stringify(out, null, 2);
+}
+
 function createTableRow(log) {
   const tr = document.createElement('tr');
   const isAttack = Boolean(log.is_suspicious || (log.attack_tag && log.attack_tag !== 'NORMAL'));
@@ -2624,42 +2858,38 @@ function createTableRow(log) {
     tr.className = 'attack-row';
   }
 
-  // Định dạng thời gian
   let timeStr = '--:--:--';
   if (log.timestamp) {
     const d = new Date(log.timestamp);
-    timeStr = d.toTimeString().split(' ')[0] + '.' + String(d.getMilliseconds()).padStart(3, '0');
+    if (!Number.isNaN(d.getTime())) timeStr = d.toTimeString().split(' ')[0];
   }
 
-  // Class cho HTTP Status
   let statusClass = 'status-2xx';
   if (log.status_code >= 500) statusClass = 'status-5xx';
   else if (log.status_code >= 400) statusClass = 'status-4xx';
   else if (log.status_code >= 300) statusClass = 'status-3xx';
 
-  // Định dạng tóm tắt payload
-  let payloadStr = '{}';
-  if (typeof log.payload_summary === 'object' && log.payload_summary !== null) {
-    payloadStr = JSON.stringify(log.payload_summary);
-  } else if (typeof log.payload_summary === 'string') {
-    payloadStr = log.payload_summary;
-  }
+  const isNonHttp = log.protocol === 'SSH' || log.protocol === 'ARP';
+  const statusDisplay = isNonHttp
+    ? (log.status_code >= 500 ? 'ERR' : log.status_code >= 400 ? 'BLOCK' : 'OK')
+    : log.status_code;
 
   const tag = log.attack_tag || (isAttack ? 'ATTACK' : 'NORMAL');
+  const tagLabel = formatPacketTagLabel(tag);
+  const defenseLabel = formatDefenseActionLabel(log.defense_action);
+  const actionTitle = `${log.method || ''} ${log.endpoint || ''}`.trim();
+  const payloadPreview = formatPayloadPreview(log);
 
   tr.innerHTML = `
     <td>${timeStr}</td>
-    <td><span class="method-badge method-${escapeHtml(log.method)}">${escapeHtml(log.method)}</span></td>
-    <td title="${escapeHtml(log.endpoint)}"><strong>${escapeHtml(log.endpoint)}</strong></td>
-    <td><span class="status-badge ${statusClass}">${escapeHtml(log.status_code)}</span></td>
-    <td>${escapeHtml(log.response_time)} ms</td>
     <td><code>${escapeHtml(log.client_ip)}</code></td>
-    <td><span class="tag-badge tag-${escapeHtml(tag)}">${escapeHtml(tag)}</span></td>
-    <td>${escapeHtml(log.defense_action || 'unknown')}</td>
-    <td title="${escapeHtml(payloadStr)}">${escapeHtml(truncate(payloadStr, 36))}</td>
+    <td title="${escapeHtml(actionTitle)}"><span class="method-badge method-${escapeHtml(log.method)}">${escapeHtml(log.method)}</span><strong>${escapeHtml(log.endpoint)}</strong></td>
+    <td><span class="status-badge ${statusClass}">${escapeHtml(statusDisplay)}</span></td>
+    <td><span class="tag-badge tag-${escapeHtml(tag)}">${escapeHtml(tagLabel)}</span></td>
+    <td>${escapeHtml(defenseLabel)}</td>
+    <td title="${escapeHtml(payloadPreview)}">${escapeHtml(truncate(payloadPreview, 34))}</td>
   `;
 
-  // Nhấp vào hàng để xem JSON đầy đủ
   tr.addEventListener('click', () => {
     openInspectorModal(log);
   });
@@ -2682,7 +2912,7 @@ function matchFilter(log) {
   // Lọc theo từ khóa tìm kiếm
   if (state.searchQuery) {
     const q = state.searchQuery.toLowerCase();
-    const str = `${log.endpoint} ${log.method} ${log.client_ip} ${tag} ${log.status_code}`.toLowerCase();
+    const str = `${log.endpoint} ${log.method} ${log.client_ip} ${tag} ${formatPacketTagLabel(tag)} ${log.status_code} ${formatDefenseActionLabel(log.defense_action)} ${formatPayloadPreview(log)}`.toLowerCase();
     return str.includes(q);
   }
 
@@ -2736,7 +2966,7 @@ function initEventListeners() {
   document.getElementById('btn-clear-table').addEventListener('click', () => {
     document.getElementById('packet-table-body').innerHTML = `
       <tr class="empty-row">
-        <td colspan="9">View cleared. New incoming packets will be appended.</td>
+        <td colspan="7">View cleared. New incoming packets will be appended.</td>
       </tr>
     `;
   });
@@ -3431,11 +3661,11 @@ function attackEventToTelemetryLog(event) {
     (event.scenario === 'S2' && Boolean(state.defenseL1Active)) ||
     (event.scenario === 'S3' && Boolean(state.defenseL3Active || state.defenseL3Subflags.rate_limit));
   const isBlocked = Boolean(resultObj.outcome === 'BLOCKED' || isIpBlocked || shieldActive);
-  const stageInfo = p.stage ? `${p.stage} (${step})` : step;
-  const s3Iter = p.iterations || p.parameters?.iterations || resultObj?.measurements?.iterations;
-  const resolvedEndpoint = event.scenario === 'S3'
-    ? (p.endpoint || `/api/reports/analytics${s3Iter ? `?iterations=${s3Iter}` : ''}`)
-    : `[ATTACKER ${event.scenario}] ${stageInfo}`;
+  const dstIp = event.target_ip || state.nodes.target || '--';
+  const clientIp = state.nodes.client || '--';
+  const protocol = event.scenario === 'S1' ? 'SSH' : event.scenario === 'S2' ? 'ARP' : 'HTTP';
+  const stage = normalizeAttackStage(p.stage, step);
+  const resolvedEndpoint = buildAttackTarget(event.scenario, p, dstIp, clientIp, resultObj);
   const resolvedStatus = Number.isFinite(Number(p.status)) && Number(p.status) > 0
     ? Number(p.status)
     : isBlocked ? 403 : step === 'FAILED' ? 500 : 200;
@@ -3443,21 +3673,18 @@ function attackEventToTelemetryLog(event) {
   return {
     id: `atk-${event.event_id}`,
     timestamp: event.timestamp || new Date().toISOString(),
-    method: event.scenario === 'S3' ? 'GET' : event.scenario,
+    protocol,
+    stage,
+    method: event.scenario === 'S3' ? 'GET' : protocol,
     endpoint: resolvedEndpoint,
     status_code: resolvedStatus,
-    response_time: 0,
+    response_time: Number(p.latency_ms) || 0,
     client_ip: srcIp,
-    server_ip: event.target_ip || state.nodes.target || '--',
+    server_ip: dstIp,
     attack_tag: tag,
     is_suspicious: true,
     defense_action: isBlocked ? 'blocked' : 'detected',
-    payload_summary: {
-      run_id: event.run_id,
-      step,
-      outcome: resultObj.outcome || null,
-      summary: resultObj.summary || `${event.scenario} ${stageInfo}`,
-    },
+    payload_summary: buildAttackPayloadSummary(event.scenario, p, step, resultObj),
     raw_attack_event: event,
   };
 }
@@ -3492,7 +3719,7 @@ function renderAttackEvents() {
 
 // Modal Inspector
 function openInspectorModal(log) {
-  document.getElementById('modal-json-content').textContent = JSON.stringify(log, null, 2);
+  document.getElementById('modal-json-content').textContent = formatInspectorDetails(log);
   document.getElementById('inspector-modal').classList.remove('hidden');
 }
 
@@ -3987,6 +4214,7 @@ function handlePacketCaptureUpdate(payload) {
   if (Array.isArray(payload.packets) && payload.packets.length > 0) {
     state.capturedPackets.push(...payload.packets);
     state.perf.packetsThisSecond += payload.packets.length;
+    recordServerPacketCount(payload.packets.length);
     if (state.capturedPackets.length > 300) {
       state.capturedPackets = state.capturedPackets.slice(-300);
     }
@@ -4004,12 +4232,6 @@ function handleRuleHitUpdate(payload) {
     state.ruleHits.push(...payload.hits);
     if (state.ruleHits.length > 200) {
       state.ruleHits = state.ruleHits.slice(-200);
-    }
-    for (const hit of payload.hits) {
-      if (isVisibleRuleId(hit.rule_id)) {
-        const isMit = Boolean(hit.mitigation_applied && hit.mitigation_applied !== 'NONE');
-        recordAnalyticsTrafficEvent(true, isMit);
-      }
     }
   }
   if (payload.rule_stats) {
@@ -4547,25 +4769,21 @@ async function clearAllBlockedIps() {
 // ==========================================
 // 11. DASHBOARD ANALYTICS, BEFORE/AFTER CHARTS & EXPORT LOG/SNAPSHOT
 // ==========================================
-function recordAnalyticsTrafficEvent(isAttack, isBlocked) {
-  if (!isAttack) return;
-  state.analytics.currentSecondAttack += 1;
-  if (isBlocked) {
-    state.analytics.currentSecondBlocked += 1;
+function recordServerPacketCount(count = 1) {
+  if (count > 0) {
+    state.analytics.currentSecondPackets += count;
   }
 }
 
 function startAnalyticsTimelineTicker() {
   setInterval(() => {
     state.analytics.timeline.push({
-      attack: state.analytics.currentSecondAttack,
-      blocked: state.analytics.currentSecondBlocked,
+      packets: state.analytics.currentSecondPackets,
     });
     if (state.analytics.timeline.length > 30) {
       state.analytics.timeline.shift();
     }
-    state.analytics.currentSecondAttack = 0;
-    state.analytics.currentSecondBlocked = 0;
+    state.analytics.currentSecondPackets = 0;
     if (!document.hidden) {
       drawAnalyticsTimelineChart();
     }
@@ -4689,9 +4907,9 @@ function drawAnalyticsTimelineChart() {
   g.fillRect(0, 0, w, h);
 
   const series = state.analytics.timeline;
-  const maxY = Math.max(5, ...series.map((pt) => Math.max(pt.attack, pt.blocked)));
+  const maxY = Math.max(5, ...series.map((pt) => pt.packets));
 
-  // Nhãn trục dọc (đơn vị: số rule hits/sự kiện mỗi giây)
+  // Nhãn trục dọc (đơn vị: số packet server nhận mỗi giây)
   g.save();
   g.translate(11, padT + plotH / 2);
   g.rotate(-Math.PI / 2);
@@ -4699,7 +4917,7 @@ function drawAnalyticsTimelineChart() {
   g.fillStyle = '#64748B';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText('HITS / S', 0, 0);
+  g.fillText('PKT / S', 0, 0);
   g.restore();
 
   // Grid ngang & mốc giá trị trục Y
@@ -4747,8 +4965,7 @@ function drawAnalyticsTimelineChart() {
     g.fill();
   };
 
-  drawSeries('attack', '#EF4444', 'rgba(239, 68, 68, 0.14)');
-  drawSeries('blocked', '#1D4ED8', 'rgba(29, 78, 216, 0.16)');
+  drawSeries('packets', '#1D4ED8', 'rgba(29, 78, 216, 0.16)');
 
   // Nhãn trục X
   g.fillStyle = '#7D96C6';

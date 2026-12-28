@@ -533,19 +533,17 @@
             <table class="packet-table" id="packet-table">
               <thead>
                 <tr>
-                  <th width="82">TIME</th>
-                  <th width="60">METHOD</th>
-                  <th>ENDPOINT</th>
-                  <th width="54">STATUS</th>
-                  <th width="66">LATENCY</th>
+                  <th width="66">TIME</th>
                   <th width="102">SRC IP</th>
-                  <th width="104">TAG</th>
-                  <th width="72">DEFENSE</th>
-                  <th width="155">PAYLOAD</th>
+                  <th>REQUEST / ACTION</th>
+                  <th width="52">STATUS</th>
+                  <th width="84">TYPE</th>
+                  <th width="76">DEFENSE</th>
+                  <th width="150">PAYLOAD</th>
                 </tr>
               </thead>
               <tbody id="packet-table-body">
-                <tr class="empty-row"><td colspan="9">No packets on the wire yet.</td></tr>
+                <tr class="empty-row"><td colspan="7">No packets on the wire yet.</td></tr>
               </tbody>
             </table>
           </div>
@@ -668,10 +666,9 @@
             </div>
             <div class="analytics-chart-panel">
               <div class="achart-head">
-                <span class="achart-title">REAL-TIME ATTACK TIMELINE (30s)</span>
+                <span class="achart-title">SERVER PACKET RATE (30s)</span>
                 <span class="achart-legend">
-                  <i class="achart-dot red"></i>Attack/s
-                  <i class="achart-dot blue"></i>Blocked/s
+                  <i class="achart-dot blue"></i>Packets/s
                 </span>
               </div>
               <canvas id="analytics-timeline-canvas" class="analytics-timeline-canvas" width="460" height="128"></canvas>
@@ -799,7 +796,7 @@
     <div class="modal-backdrop"></div>
     <div class="modal-content">
       <div class="modal-header">
-        <h3>TELEMETRY PAYLOAD INSPECTOR</h3>
+        <h3>PACKET DETAILS</h3>
         <button id="btn-close-modal" class="btn-icon">✕</button>
       </div>
       <div class="modal-body">

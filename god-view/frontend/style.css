@@ -1886,7 +1886,7 @@ body[data-active-workspace="edgecases"] .pe-packets-stage {
 .method-GET { background: #E8EEFC; color: #0B3AA8; }
 .method-POST { background: #D8F5E8; color: #065F46; }
 .method-DELETE { background: #FEE2E2; color: #991B1B; }
-.method-S1, .method-S2, .method-S3, .method-S5 { background: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5; }
+.method-SSH, .method-S1, .method-S2, .method-S3, .method-S5 { background: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5; }
 .method-PUT, .method-PATCH, .method-ARP, .method-TCP { background: #FEF3C7; color: #92400E; }
 
 .status-badge {
@@ -5350,7 +5350,7 @@ pre {
 .method-GET { background: var(--bp-cobalt-bg); color: var(--bp-cobalt-text); border-color: var(--bp-cobalt-border); }
 .method-POST { background: var(--bp-safe-bg); color: var(--bp-safe-text); border-color: var(--bp-safe-border); }
 .method-DELETE,
-.method-S1, .method-S2, .method-S3, .method-S5 { background: var(--bp-danger-bg); color: var(--bp-danger-text); border-color: var(--bp-danger-border); }
+.method-SSH, .method-S1, .method-S2, .method-S3, .method-S5 { background: var(--bp-danger-bg); color: var(--bp-danger-text); border-color: var(--bp-danger-border); }
 .method-PUT, .method-PATCH, .method-ARP, .method-TCP { background: var(--bp-warn-bg); color: var(--bp-warn-text); border-color: var(--bp-warn-border); }
 
 .status-2xx { background: var(--bp-safe-bg); color: var(--bp-safe-text); border-color: var(--bp-safe-border); }
@@ -7152,15 +7152,17 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
   white-space: nowrap;
 }
 
-#packet-table th:nth-child(1) { width: 82px; }
-#packet-table th:nth-child(2) { width: 64px; }
+#packet-table th:nth-child(1) { width: 66px; }
+#packet-table th:nth-child(2) { width: 102px; }
 #packet-table th:nth-child(3) { width: auto; }
-#packet-table th:nth-child(4) { width: 58px; }
-#packet-table th:nth-child(5) { width: 66px; }
-#packet-table th:nth-child(6) { width: 92px; }
-#packet-table th:nth-child(7) { width: 96px; }
-#packet-table th:nth-child(8) { width: 72px; }
-#packet-table th:nth-child(9) { width: 128px; }
+#packet-table th:nth-child(4) { width: 52px; }
+#packet-table th:nth-child(5) { width: 84px; }
+#packet-table th:nth-child(6) { width: 76px; }
+#packet-table th:nth-child(7) { width: 150px; }
+
+#packet-table .method-badge {
+  margin-right: 6px;
+}
 
 /* 6. COMPACT RULES, EDGE CASES & ANALYTICS CENTER VIEWS */
 
@@ -7276,12 +7278,6 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
   }
 
   .pe-packet-legend {
-    display: none;
-  }
-
-  /* Hide LATENCY column (col 5) so 8 fixed cols fit 822px center with 0px overflow */
-  #packet-table th:nth-child(5),
-  #packet-table td:nth-child(5) {
     display: none;
   }
 }

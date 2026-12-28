@@ -293,7 +293,7 @@ function renderEvents(events, runId = '') {
 
     const body = document.createElement('span');
     body.className = 'log-json';
-    body.textContent = JSON.stringify(e.payload);
+    body.textContent = formatEventSummary(e.payload);
 
     line.append(ts, badge, body);
     frag.append(line);
@@ -304,6 +304,141 @@ function renderEvents(events, runId = '') {
   if (logAutoScroll && el.classList.contains('is-active')) {
     scrollLogToBottom();
   }
+}
+
+function formatEventSummary(payload) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const state = typeof p.state === 'string' ? p.state.toUpperCase() : '';
+  const type = typeof p.type === 'string' ? p.type.toUpperCase() : '';
+  const stage = typeof p.stage === 'string' ? p.stage : '';
+  const m = p.measurements && typeof p.measurements === 'object' ? p.measurements : {};
+
+  if (state) {
+    const out = { state };
+    if (p.error) out.error = p.error;
+    if (p.result?.outcome) out.outcome = p.result.outcome;
+    if (p.result?.summary) out.summary = p.result.summary;
+    return JSON.stringify(out);
+  }
+
+  if (type === 'READY') return JSON.stringify({ ready: stage || p.scenario || true });
+  if (type === 'ERROR') return JSON.stringify({ error: p.message || p.error || 'Unknown error' });
+  if (type === 'RESULT') {
+    const out = {};
+    if (p.result?.outcome) out.outcome = p.result.outcome;
+    if (p.result?.summary) out.summary = p.result.summary;
+    return JSON.stringify(out);
+  }
+
+  if (stage === '1_SSH_BANNER') return JSON.stringify({ stage: 'SSH_BANNER', banner: m.ssh_banner });
+  if (stage === '2_SSH_CONNECTED') {
+    return JSON.stringify({
+      stage: 'SSH_CONNECTED',
+      ...(m.hostname ? { hostname: m.hostname } : {}),
+      ...(m.auth_method ? { auth: m.auth_method } : {}),
+      ...(m.uid != null ? { uid: m.uid } : {}),
+    });
+  }
+  if (stage === '3_FILE_EXTRACTED') {
+    return JSON.stringify({
+      stage: 'FILE_EXTRACTED',
+      file: m.filename,
+      size_bytes: m.size_bytes,
+      ...(m.remote_path ? { path: m.remote_path } : {}),
+    });
+  }
+  if (stage === '4_SESSION_HOLD') return JSON.stringify({ stage: 'SESSION_HOLD', hold_sec: m.hold_sec });
+
+  if (stage === 'ARP_BASELINE') {
+    return JSON.stringify({
+      stage: 'ARP_START',
+      iface: m.interface,
+      target: m.target_ip,
+      client: m.client_ip,
+    });
+  }
+  if (stage === 'ARP_REPLY_SENT') {
+    return JSON.stringify({
+      stage: 'ARP_SENT',
+      arp_sent: m.send_calls_succeeded ?? 0,
+      http_captured: m.captured_packet_total ?? 0,
+    });
+  }
+  if (stage === 'ARP_PACKET_CAPTURED') {
+    return JSON.stringify({
+      stage: 'HTTP_CAPTURED',
+      new: Array.isArray(p.packets) ? p.packets.length : 0,
+      total: p.total_captured ?? 0,
+    });
+  }
+
+  if (p.attempt != null || p.status != null) {
+    const out = {};
+    if (p.attempt != null) out.attempt = p.attempt;
+    if (p.status != null) out.status = p.status;
+    if (p.latency_ms != null) out.latency_ms = p.latency_ms;
+    if (p.outcome) out.outcome = p.outcome;
+    if (p.rule_id) out.rule_id = p.rule_id;
+    if (p.detail && p.outcome !== 'ALLOWED') out.detail = p.detail;
+    return JSON.stringify(out);
+  }
+
+  const { run_id: _r, type: _t, ...rest } = p;
+  return JSON.stringify(rest);
+}
+
+function formatRunSummary(run) {
+  if (!run) return 'No run selected yet.';
+  const res = run.result && typeof run.result === 'object' ? run.result : {};
+  const m = res.measurements && typeof res.measurements === 'object' ? res.measurements : {};
+
+  const out = {
+    scenario: run.scenario,
+    state: run.state,
+    ...(res.outcome ? { outcome: res.outcome } : {}),
+    duration: formatDuration(run),
+    ...(run.parameters && Object.keys(run.parameters).length ? { parameters: run.parameters } : {}),
+    ...(res.summary ? { summary: res.summary } : {}),
+    ...(run.error ? { error: run.error } : {}),
+  };
+
+  if (run.scenario === 'S1') {
+    const file = m.captured_file;
+    if (file && typeof file === 'object') {
+      out.captured_file = {
+        filename: file.filename,
+        remote_path: file.remote_path,
+        size_bytes: file.size_bytes,
+      };
+    } else if (m.authentication) {
+      out.authentication = m.authentication;
+    }
+  } else if (run.scenario === 'S2' && Object.keys(m).length > 0) {
+    out.stats = {
+      ...(m.interface ? { interface: m.interface } : {}),
+      ...(m.target_ip ? { target_ip: m.target_ip } : {}),
+      ...(m.client_ip ? { client_ip: m.client_ip } : {}),
+      ...(m.send_calls_succeeded != null ? { arp_sent: m.send_calls_succeeded } : {}),
+      ...(m.restore_send_calls_succeeded != null ? { arp_restored: m.restore_send_calls_succeeded } : {}),
+      ...(m.captured_packet_total != null ? { http_captured: m.captured_packet_total } : {}),
+      ...(m.forwarding_path_verified != null ? { forwarding_verified: m.forwarding_path_verified } : {}),
+    };
+  } else if (run.scenario === 'S3' && m.sent != null) {
+    const blocked = (Number(m.blocked_4xx) || 0) + (Number(m.rate_limited_429) || 0) + (Number(m.ip_banned_403) || 0);
+    out.stats = {
+      sent: m.sent,
+      rps: m.rps,
+      allowed: m.allowed ?? 0,
+      blocked,
+      ...(Number(m.rate_limited_429) > 0 ? { rate_limited_429: m.rate_limited_429 } : {}),
+      ...(Number(m.ip_banned_403) > 0 ? { ip_banned_403: m.ip_banned_403 } : {}),
+      ...(Number(m.errors) > 0 ? { errors: m.errors } : {}),
+      avg_latency_ms: m.avg_latency_ms,
+      max_latency_ms: m.max_latency_ms,
+    };
+  }
+
+  return JSON.stringify(out, null, 2);
 }
 
 let lastRenderedEventsKey = '';
@@ -491,7 +626,7 @@ function openPacketModal(runId, pkt, { resetScroll = true } = {}) {
   modalPacketRunId = runId;
   modalPacketSeq = pkt.seq;
   modalPacketSig = sig;
-  metaEl.textContent = `#${pkt.seq} · ${pkt.proto} · ${pkt.src} → ${pkt.dst} (${pkt.length}B${pkt.flags ? ` · flags=${pkt.flags}` : ''})`;
+  metaEl.textContent = `#${pkt.seq} · ${pkt.src} → ${pkt.dst} · ${pkt.length}B`;
   preEl.textContent = formatPacketPayload(pkt);
   bodyEl.scrollTop = (!resetScroll && samePkt) ? prevScrollTop : 0;
 }
@@ -508,18 +643,11 @@ function createS2PacketRow(pkt, onSelect) {
   const tr = document.createElement('tr');
   tr.dataset.seq = String(pkt.seq);
 
-  const protoKey = String(pkt.proto || 'IP').toLowerCase().replace(/[^a-z0-9]/g, '');
   const tdSeq = document.createElement('td');
   tdSeq.textContent = String(pkt.seq);
 
   const tdTime = document.createElement('td');
   tdTime.textContent = formatTime(pkt.ts);
-
-  const tdProto = document.createElement('td');
-  const pill = document.createElement('span');
-  pill.className = `pkt-proto is-${protoKey}`;
-  pill.textContent = String(pkt.proto || 'IP');
-  tdProto.append(pill);
 
   const tdEndpoints = document.createElement('td');
   tdEndpoints.textContent = `${pkt.src} → ${pkt.dst}`;
@@ -541,7 +669,7 @@ function createS2PacketRow(pkt, onSelect) {
   dataChip.hidden = !pkt.preview;
   tdInfo.append(dataChip);
 
-  tr.append(tdSeq, tdTime, tdProto, tdEndpoints, tdLen, tdInfo);
+  tr.append(tdSeq, tdTime, tdEndpoints, tdLen, tdInfo);
   tr.onclick = () => onSelect(pkt.seq);
   return { tr, tdLen, infoSpan, dataChip };
 }
@@ -633,12 +761,12 @@ function mountS2PacketLoot(container, run) {
 
   const table = document.createElement('table');
   table.className = 'pkt-table';
-  table.innerHTML = '<thead><tr><th style="width:36px">#</th><th style="width:66px">TIME</th><th style="width:52px">PROTO</th><th style="width:210px">SRC → DST</th><th style="width:54px">LEN</th><th>INFO</th></tr></thead>';
+  table.innerHTML = '<thead><tr><th style="width:36px">#</th><th style="width:66px">TIME</th><th style="width:210px">SRC → DST</th><th style="width:54px">LEN</th><th>INFO</th></tr></thead>';
   const tbody = document.createElement('tbody');
   const emptyRow = document.createElement('tr');
   emptyRow.className = 'pkt-empty-row';
   emptyRow.hidden = true;
-  emptyRow.innerHTML = '<td colspan="6">Không có gói HTTP nào khớp bộ lọc.</td>';
+  emptyRow.innerHTML = '<td colspan="5">Không có gói HTTP nào khớp bộ lọc.</td>';
   tbody.append(emptyRow);
   table.append(tbody);
   tableWrap.append(table);
@@ -1053,13 +1181,7 @@ async function refresh() {
     $('run-id').title = run.run_id;
     $('state').textContent = run.state;
     applyBadgeClass($('state'), run.state);
-    const resultText = JSON.stringify({
-      state: run.state,
-      error: run.error,
-      cleanup_pending: run.cleanup_pending,
-      ended_at: run.ended_at,
-      result: run.result || null,
-    }, null, 2);
+    const resultText = formatRunSummary(run);
     if ($('result').textContent !== resultText) $('result').textContent = resultText;
     const events = await api('events?run_id=' + encodeURIComponent(run.run_id));
     renderEvents(events, run.run_id);
