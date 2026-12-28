@@ -361,26 +361,6 @@ export function InspectorSidebar({
                 : score >= threshold * 0.5
                   ? 'is-elevated'
                   : 'is-normal';
-          const isIpBanned = Boolean(
-            risk?.auto_blocked ||
-              (risk?.client_ip && activeBlocklist.some((b) => b.ip === risk.client_ip)),
-          );
-          const statusLabel = !risk
-            ? 'CLEAN'
-            : isIpBanned
-              ? 'BANNED'
-              : risk.defense_action === 'rate_limited'
-                ? 'LIMITED'
-                : score !== null && score >= threshold
-                  ? 'THRESHOLD'
-                  : 'WARNING';
-          const statusBadgeCls = !risk
-            ? 'ok'
-            : isIpBanned
-              ? 'danger'
-              : statusLabel === 'LIMITED' || statusLabel === 'THRESHOLD'
-                ? 'warn'
-                : 'warn';
 
           return (
             <div className="gv-section-box">
@@ -402,15 +382,6 @@ export function InspectorSidebar({
                   <div className="arp-def-track">
                     <div className={`arp-def-bar ${scoreCls}`} style={{ width: `${pct}%` }} />
                   </div>
-                </div>
-                <div className="arp-def-row">
-                  <div className="arp-def-col">
-                    <span className="arp-def-label">{risk?.client_ip || 'SOURCE'}</span>
-                    <span className="arp-def-meta">
-                      {risk ? `${risk.violation_count} hits · decay 15s` : 'Threshold 30 pts'}
-                    </span>
-                  </div>
-                  <span className={`gv-badge ${statusBadgeCls}`}>{statusLabel}</span>
                 </div>
               </div>
 
