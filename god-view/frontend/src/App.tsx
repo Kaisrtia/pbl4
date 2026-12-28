@@ -219,6 +219,10 @@ export function App() {
               ruleHits={store.ruleHits}
               logs={store.logs}
               trafficTimeline={store.trafficTimeline}
+              networkState={store.networkState}
+              osL7State={store.osL7State}
+              arpAnomalyTimeline={store.arpAnomalyTimeline}
+              l7RiskTimeline={store.l7RiskTimeline}
             />
           )}
 
@@ -238,7 +242,6 @@ export function App() {
         <InspectorSidebar
           collapsed={rightCollapsed}
           onToggleCollapse={() => setRightCollapsed((v) => !v)}
-          defenseL1Active={store.defense.l1_network}
           sshSessionsCount={sshSessionsCount}
           activeBlocklist={store.autoMitigation.active_blocklist}
           onBlockIp={store.blockIp}

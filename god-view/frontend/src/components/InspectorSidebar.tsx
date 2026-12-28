@@ -13,7 +13,6 @@ import type {
 interface InspectorSidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
-  defenseL1Active?: boolean;
   sshSessionsCount?: number;
   activeBlocklist?: BlocklistEntry[];
   onBlockIp?: (ip: string, enforcement: string, reason?: string) => Promise<{ ok: boolean; message?: string }>;
@@ -59,7 +58,6 @@ function ProcessTreeBranch({ nodes, depth = 0 }: { nodes: ProcessNode[]; depth?:
 export function InspectorSidebar({
   collapsed,
   onToggleCollapse,
-  defenseL1Active = false,
   sshSessionsCount = 0,
   activeBlocklist = [],
   onBlockIp,
@@ -70,27 +68,6 @@ export function InspectorSidebar({
 }: InspectorSidebarProps) {
   const [activeCard, setActiveCard] = useState<InspectorTab>('arp-cache-card');
   const [blockingIp, setBlockingIp] = useState<string | null>(null);
-  const [riskClock, setRiskClock] = useState<{ key: string; baseMs: number; nowMs: number }>({
-    key: '',
-    baseMs: 0,
-    nowMs: 0,
-  });
-
-  const l7RiskKey = osL7State.l7_risk
-    ? `${osL7State.l7_risk.client_ip}|${osL7State.l7_risk.risk_score}|${osL7State.l7_risk.violation_count}|${osL7State.l7_risk.updated_at || ''}`
-    : '';
-
-  useEffect(() => {
-    if (!l7RiskKey) return;
-    const start = Date.now();
-    setRiskClock({ key: l7RiskKey, baseMs: start, nowMs: start });
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      setRiskClock({ key: l7RiskKey, baseMs: start, nowMs: now });
-      if (now - start > 31_000) window.clearInterval(timer);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [l7RiskKey]);
 
   const arpTable = Array.isArray(networkState.arp_table) ? networkState.arp_table : [];
   const pstree = Array.isArray(osL7State.pstree) ? osL7State.pstree : [];
@@ -132,81 +109,6 @@ export function InspectorSidebar({
       l7Len: l7Alerts.length,
     };
   }, [hasArpAlert, hasSsh, sshSessionsCount, ddosCount, l7Alerts.length]);
-
-  const arpDefense = networkState.arp_defense;
-  const arpSummary = (() => {
-    if (!arpDefense || typeof arpDefense !== 'object') {
-      const fallbackState = defenseL1Active
-        ? 'PROTECTED'
-        : networkState.mitm_active
-          ? 'CONFLICT'
-          : 'VERIFIED';
-      const fallbackRisk = networkState.mitm_active ? 'POSSIBLE MITM' : 'NONE';
-      return {
-        scoreText: '--',
-        scorePct: 0,
-        scoreCls: '',
-        serverMeta: defenseL1Active ? 'PERMANENT' : 'DYNAMIC',
-        serverState: fallbackState,
-        serverBadgeCls:
-          fallbackState === 'PROTECTED'
-            ? 'cobalt'
-            : fallbackState === 'CONFLICT'
-              ? 'danger'
-              : 'ok',
-        clientRisk: fallbackRisk,
-        clientBadgeCls: fallbackRisk === 'NONE' ? '' : 'warn',
-      };
-    }
-
-    const rawScore = typeof arpDefense.anomaly_score === 'number' ? arpDefense.anomaly_score : null;
-    let scoreText = '--';
-    let scorePct = 0;
-    let scoreCls = '';
-    if (rawScore !== null) {
-      const clamped = Math.max(0, Math.min(1, rawScore));
-      const band =
-        arpDefense.anomaly_band ||
-        (clamped >= 0.5 ? 'HIGH' : clamped >= 0.25 ? 'ELEVATED' : 'NORMAL');
-      scoreText = clamped.toFixed(2);
-      scorePct = Math.round(clamped * 100);
-      scoreCls = band === 'HIGH' ? 'is-high' : band === 'ELEVATED' ? 'is-elevated' : 'is-normal';
-    }
-
-    const fsm = String(arpDefense.fsm_state || 'UNKNOWN').toUpperCase();
-    const nud = String(arpDefense.nud_state || 'NONE').toUpperCase();
-    const ownership = String(arpDefense.ownership || 'DYNAMIC').toUpperCase();
-    const lease =
-      typeof arpDefense.lease_remaining_sec === 'number'
-        ? `${Math.ceil(arpDefense.lease_remaining_sec)}s`
-        : '';
-    const metaParts = [nud, lease || (ownership !== 'DYNAMIC' ? ownership : 'DYNAMIC')];
-    const serverBadgeCls =
-      fsm === 'PROTECTED'
-        ? 'cobalt'
-        : fsm === 'CONFLICT'
-          ? 'danger'
-          : fsm === 'SUSPICIOUS' || fsm === 'RECOVERY'
-            ? 'warn'
-            : fsm === 'VERIFIED'
-              ? 'ok'
-              : '';
-
-    const riskRaw = String(arpDefense.client_risk || 'NONE').toUpperCase();
-    const clientRisk = riskRaw === 'POSSIBLE_MITM' ? 'POSSIBLE MITM' : riskRaw;
-    const clientBadgeCls = riskRaw === 'POSSIBLE_MITM' || riskRaw === 'ELEVATED' ? 'warn' : '';
-
-    return {
-      scoreText,
-      scorePct,
-      scoreCls,
-      serverMeta: metaParts.join(' · '),
-      serverState: fsm,
-      serverBadgeCls,
-      clientRisk,
-      clientBadgeCls,
-    };
-  })();
 
   if (collapsed) {
     return (
@@ -274,37 +176,6 @@ export function InspectorSidebar({
                 {hasArpSpoof ? 'SPOOFED' : 'VERIFIED'}
               </span>
             </div>
-            <div className="arp-defense-summary">
-              <div className="arp-def-row arp-def-row-score">
-                <div className="arp-def-head">
-                  <span className="arp-def-label">ANOMALY</span>
-                  <span className={`arp-def-score ${arpSummary.scoreCls}`}>
-                    {arpSummary.scoreText}
-                  </span>
-                </div>
-                <div className="arp-def-track">
-                  <div
-                    className={`arp-def-bar ${arpSummary.scoreCls}`}
-                    style={{ width: `${arpSummary.scorePct}%` }}
-                  />
-                </div>
-              </div>
-              <div className="arp-def-row">
-                <div className="arp-def-col">
-                  <span className="arp-def-label">SERVER</span>
-                  <span className="arp-def-meta">{arpSummary.serverMeta}</span>
-                </div>
-                <span className={`gv-badge ${arpSummary.serverBadgeCls}`}>
-                  {arpSummary.serverState}
-                </span>
-              </div>
-              <div className="arp-def-row">
-                <span className="arp-def-label">CLIENT RISK</span>
-                <span className={`gv-badge ${arpSummary.clientBadgeCls}`}>
-                  {arpSummary.clientRisk}
-                </span>
-              </div>
-            </div>
             {hasArpSpoof && (
               <div className="insp-item-card is-danger">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, color: 'var(--danger-text)' }}>
@@ -369,75 +240,36 @@ export function InspectorSidebar({
         )}
 
         {/* 4. L7 App DDoS Alerts */}
-        {activeCard === 'l7-alerts-card' && (() => {
-          const risk = osL7State.l7_risk;
-          const threshold = risk && risk.score_threshold > 0 ? risk.score_threshold : 30;
-          let score: number | null = null;
-          if (risk) {
-            const elapsedMs =
-              riskClock.key === l7RiskKey ? Math.max(0, riskClock.nowMs - riskClock.baseMs) : 0;
-            score =
-              elapsedMs > 30_000
-                ? 0
-                : Math.round(risk.risk_score * Math.pow(0.5, elapsedMs / 15_000) * 10) / 10;
-          }
-          const pct = score !== null ? Math.min(100, Math.round((score / threshold) * 100)) : 0;
-          const scoreCls =
-            score === null
-              ? ''
-              : score >= threshold
-                ? 'is-high'
-                : score >= threshold * 0.5
-                  ? 'is-elevated'
-                  : 'is-normal';
-
-          return (
-            <div className="gv-section-box">
-              <div className="gv-section-title">
-                <span>L7 DDoS ALERTS</span>
-              </div>
-
-              <div className="arp-defense-summary">
-                <div className="arp-def-row arp-def-row-score">
-                  <div className="arp-def-head">
-                    <span className="arp-def-label">
-                      {risk?.client_ip ? `RISK · ${risk.client_ip}` : 'RISK SCORE'}
-                    </span>
-                    <span className={`arp-def-score ${scoreCls}`}>
-                      {score !== null ? `${score.toFixed(1)} / ${threshold}` : `-- / ${threshold}`}
-                    </span>
-                  </div>
-                  <div className="arp-def-track">
-                    <div className={`arp-def-bar ${scoreCls}`} style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              </div>
-
-              <div className="alerts-list">
-                {l7Alerts.length === 0 ? (
-                  <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                    Standby · Waiting for S3 App-layer DDoS
-                  </div>
-                ) : (
-                  l7Alerts
-                    .slice(-25)
-                    .reverse()
-                    .map((al, idx) => (
-                      <div key={al.id || idx} className="insp-item-card is-danger">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                          <strong className="mono">{al.client_ip || '--'}</strong>
-                          <span className="gv-badge warn">{al.status_code || al.defense_action || 'ALERT'}</span>
-                        </div>
-                        <div className="mono" style={{ fontSize: 10, marginTop: 2 }}>
-                          {al.endpoint || '/api/reports/analytics'}
-                        </div>
-                      </div>
-                    ))
-                )}
-              </div>
+        {activeCard === 'l7-alerts-card' && (
+          <div className="gv-section-box">
+            <div className="gv-section-title">
+              <span>L7 DDoS ALERTS</span>
             </div>
-          );
-        })()}
+
+            <div className="alerts-list">
+              {l7Alerts.length === 0 ? (
+                <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                  Standby · Waiting for S3 App-layer DDoS
+                </div>
+              ) : (
+                l7Alerts
+                  .slice(-25)
+                  .reverse()
+                  .map((al, idx) => (
+                    <div key={al.id || idx} className="insp-item-card is-danger">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                        <strong className="mono">{al.client_ip || '--'}</strong>
+                        <span className="gv-badge warn">{al.status_code || al.defense_action || 'ALERT'}</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: 10, marginTop: 2 }}>
+                        {al.endpoint || '/api/reports/analytics'}
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Docked Correlation Incidents */}
         <div className="gv-section-box" style={{ marginTop: 'auto' }}>

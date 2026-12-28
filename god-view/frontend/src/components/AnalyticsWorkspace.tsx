@@ -3,6 +3,8 @@ import { FileJson, FileSpreadsheet } from 'lucide-react';
 import type {
   AutoMitigationState,
   DefenseLayersState,
+  NetworkState,
+  OsL7State,
   RuleHit,
   RuleStats,
   TelemetryLog,
@@ -21,6 +23,154 @@ interface AnalyticsWorkspaceProps {
   ruleHits: RuleHit[];
   logs: TelemetryLog[];
   trafficTimeline: TrafficActionBucket[];
+  networkState: NetworkState;
+  osL7State: OsL7State;
+  arpAnomalyTimeline: number[];
+  l7RiskTimeline: number[];
+}
+
+interface ScoreLineChartProps {
+  values: number[];
+  maxY: number;
+  thresholdY: number;
+  thresholdLabel: string;
+  unitLabel: string;
+  strokeColor: string;
+  fillColor: string;
+  formatY: (v: number) => string;
+  ariaLabel: string;
+}
+
+function ScoreLineChart({
+  values,
+  maxY,
+  thresholdY,
+  thresholdLabel,
+  unitLabel,
+  strokeColor,
+  fillColor,
+  formatY,
+  ariaLabel,
+}: ScoreLineChartProps) {
+  const w = 460;
+  const h = 132;
+  const padL = 46;
+  const padR = 12;
+  const padT = 14;
+  const padB = 20;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const baseY = padT + plotH;
+
+  const series = values.length > 0 ? values : [0, 0];
+  const n = Math.max(2, series.length);
+  const safeMax = Math.max(1e-6, maxY);
+
+  const pts = series.map((v, idx) => {
+    const x = padL + (plotW * idx) / (n - 1);
+    const clamped = Math.max(0, Math.min(safeMax, v));
+    const y = baseY - (clamped / safeMax) * plotH;
+    return { x, y };
+  });
+
+  const linePoints = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaPath =
+    pts.length > 0
+      ? `M ${pts[0].x.toFixed(1)} ${baseY} ` +
+        pts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') +
+        ` L ${pts[pts.length - 1].x.toFixed(1)} ${baseY} Z`
+      : '';
+  const lastPt = pts[pts.length - 1];
+  const threshY = baseY - (Math.min(safeMax, thresholdY) / safeMax) * plotH;
+
+  return (
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      role="img"
+      aria-label={ariaLabel}
+      style={{ width: '100%', height: 'auto', display: 'block', borderRadius: 4, background: '#FAFCFF' }}
+    >
+      <text
+        x="11"
+        y={padT + plotH / 2}
+        transform={`rotate(-90 11 ${padT + plotH / 2})`}
+        fontSize="8.5"
+        fontWeight="700"
+        fill="#64748B"
+        textAnchor="middle"
+        fontFamily="JetBrains Mono, monospace"
+      >
+        {unitLabel}
+      </text>
+
+      {[0, 0.5, 1].map((ratio) => {
+        const gy = Math.round(padT + plotH * ratio) + 0.5;
+        const val = safeMax * (1 - ratio);
+        return (
+          <g key={ratio}>
+            <line x1={padL} y1={gy} x2={w - padR} y2={gy} stroke="#E3E9F3" strokeWidth="1" />
+            <text
+              x={padL - 6}
+              y={gy + 3}
+              fontSize="9"
+              fontWeight="600"
+              fill="#7D96C6"
+              textAnchor="end"
+              fontFamily="JetBrains Mono, monospace"
+            >
+              {formatY(val)}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Threshold reference line */}
+      <line
+        x1={padL}
+        y1={threshY}
+        x2={w - padR}
+        y2={threshY}
+        stroke="#DC2626"
+        strokeWidth="1"
+        strokeDasharray="4 3"
+        opacity="0.7"
+      />
+      <text
+        x={w - padR - 2}
+        y={Math.max(padT + 8, threshY - 3)}
+        fontSize="8"
+        fontWeight="700"
+        fill="#DC2626"
+        textAnchor="end"
+        fontFamily="JetBrains Mono, monospace"
+      >
+        {thresholdLabel}
+      </text>
+
+      {areaPath && <path d={areaPath} fill={fillColor} />}
+      {linePoints && (
+        <polyline
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          points={linePoints}
+        />
+      )}
+      {lastPt && <circle cx={lastPt.x} cy={lastPt.y} r="3" fill={strokeColor} stroke="#FFFFFF" strokeWidth="1.5" />}
+
+      <text x={padL} y={h - 5} fontSize="9" fontWeight="600" fill="#7D96C6" textAnchor="start" fontFamily="JetBrains Mono, monospace">
+        -30s
+      </text>
+      <text x={padL + plotW / 2} y={h - 5} fontSize="9" fontWeight="600" fill="#7D96C6" textAnchor="middle" fontFamily="JetBrains Mono, monospace">
+        -15s
+      </text>
+      <text x={w - padR} y={h - 5} fontSize="9" fontWeight="600" fill="#7D96C6" textAnchor="end" fontFamily="JetBrains Mono, monospace">
+        NOW
+      </text>
+    </svg>
+  );
 }
 
 const TRAFFIC_SERIES = [
@@ -36,6 +186,10 @@ export function AnalyticsWorkspace({
   ruleHits,
   logs,
   trafficTimeline,
+  networkState,
+  osL7State,
+  arpAnomalyTimeline,
+  l7RiskTimeline,
 }: AnalyticsWorkspaceProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const analytics = useMemo(() => computeDemoLayerAnalytics(ruleStats, ruleHits), [ruleStats, ruleHits]);
@@ -149,6 +303,64 @@ export function AnalyticsWorkspace({
     { label: 'L3 · APP', ...analytics.l3 },
   ];
   const maxBar = Math.max(4, ...rows.map((r) => Math.max(r.exploited, r.blocked)));
+
+  const arpDef = networkState.arp_defense;
+  const arpLatest =
+    arpAnomalyTimeline.length > 0 ? arpAnomalyTimeline[arpAnomalyTimeline.length - 1] : 0;
+  const arpBand =
+    arpDef?.anomaly_band ||
+    (arpLatest >= 0.5 ? 'HIGH' : arpLatest >= 0.25 ? 'ELEVATED' : 'NORMAL');
+  const arpStroke =
+    arpBand === 'HIGH' ? '#DC2626' : arpBand === 'ELEVATED' ? '#D97706' : '#059669';
+  const arpFill =
+    arpBand === 'HIGH'
+      ? 'rgba(220, 38, 38, 0.14)'
+      : arpBand === 'ELEVATED'
+        ? 'rgba(217, 119, 6, 0.14)'
+        : 'rgba(5, 150, 105, 0.12)';
+  const arpServerState = arpDef
+    ? String(arpDef.fsm_state || 'UNKNOWN').toUpperCase()
+    : defense.l1_network
+      ? 'PROTECTED'
+      : networkState.mitm_active
+        ? 'CONFLICT'
+        : 'VERIFIED';
+  const arpServerBadgeCls =
+    arpServerState === 'PROTECTED'
+      ? 'cobalt'
+      : arpServerState === 'CONFLICT'
+        ? 'danger'
+        : arpServerState === 'SUSPICIOUS' || arpServerState === 'RECOVERY'
+          ? 'warn'
+          : arpServerState === 'VERIFIED'
+            ? 'ok'
+            : '';
+  const arpClientRiskRaw = arpDef
+    ? String(arpDef.client_risk || 'NONE').toUpperCase()
+    : networkState.mitm_active
+      ? 'POSSIBLE_MITM'
+      : 'NONE';
+  const arpClientRisk = arpClientRiskRaw.replace(/_/g, ' ');
+  const arpClientBadgeCls =
+    arpClientRiskRaw === 'HIGH'
+      ? 'danger'
+      : arpClientRiskRaw === 'POSSIBLE_MITM' || arpClientRiskRaw === 'MEDIUM'
+        ? 'warn'
+        : '';
+
+  const l7Risk = osL7State.l7_risk;
+  const l7Threshold = l7Risk && l7Risk.score_threshold > 0 ? l7Risk.score_threshold : 30;
+  const l7Latest = l7RiskTimeline.length > 0 ? l7RiskTimeline[l7RiskTimeline.length - 1] : 0;
+  const l7Peak = l7RiskTimeline.reduce((m, v) => Math.max(m, v), 0);
+  const l7MaxY = Math.max(l7Threshold, Math.ceil(l7Peak / 10) * 10);
+  const l7Stroke =
+    l7Latest >= l7Threshold ? '#DC2626' : l7Latest >= l7Threshold * 0.5 ? '#D97706' : '#059669';
+  const l7Fill =
+    l7Latest >= l7Threshold
+      ? 'rgba(220, 38, 38, 0.14)'
+      : l7Latest >= l7Threshold * 0.5
+        ? 'rgba(217, 119, 6, 0.14)'
+        : 'rgba(5, 150, 105, 0.12)';
 
   return (
     <section className="gv-card" style={{ flex: 1 }} aria-label="Thống kê phòng thủ 3 lớp">
@@ -274,6 +486,54 @@ export function AnalyticsWorkspace({
               role="img"
               aria-label="Biểu đồ cột chồng 30 giây gần nhất phân tách theo Allowed, Rate Limited và Blocked"
               style={{ width: '100%', height: 'auto', aspectRatio: '460 / 132', borderRadius: 4 }}
+            />
+          </div>
+
+          <div className="gv-chart-box">
+            <div className="gv-section-title" style={{ flexWrap: 'wrap', gap: 6 }}>
+              <span>L1 ARP ANOMALY (30s)</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                <span className={`gv-badge ${arpServerBadgeCls}`}>SERVER: {arpServerState}</span>
+                <span className={`gv-badge ${arpClientBadgeCls}`}>CLIENT: {arpClientRisk}</span>
+                <span className="mono" style={{ fontWeight: 700, color: arpStroke }}>
+                  {arpLatest.toFixed(2)}
+                </span>
+              </span>
+            </div>
+            <ScoreLineChart
+              values={arpAnomalyTimeline}
+              maxY={1}
+              thresholdY={0.5}
+              thresholdLabel="HIGH 0.50"
+              unitLabel="ANOMALY"
+              strokeColor={arpStroke}
+              fillColor={arpFill}
+              formatY={(v) => v.toFixed(2)}
+              ariaLabel="Biểu đồ đường điểm bất thường ARP L1 trong 30 giây gần nhất"
+            />
+          </div>
+
+          <div className="gv-chart-box">
+            <div className="gv-section-title" style={{ flexWrap: 'wrap', gap: 6 }}>
+              <span>
+                {l7Risk?.client_ip
+                  ? `L3 DDoS RISK · ${l7Risk.client_ip} (30s)`
+                  : 'L3 DDoS RISK SCORE (30s)'}
+              </span>
+              <span className="mono" style={{ fontWeight: 700, color: l7Stroke }}>
+                {l7Latest.toFixed(1)} / {l7Threshold}
+              </span>
+            </div>
+            <ScoreLineChart
+              values={l7RiskTimeline}
+              maxY={l7MaxY}
+              thresholdY={l7Threshold}
+              thresholdLabel={`BAN ${l7Threshold}`}
+              unitLabel="RISK PTS"
+              strokeColor={l7Stroke}
+              fillColor={l7Fill}
+              formatY={(v) => String(Math.round(v))}
+              ariaLabel="Biểu đồ đường điểm phạt DDoS L3 trong 30 giây gần nhất"
             />
           </div>
         </div>

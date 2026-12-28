@@ -210,6 +210,8 @@ export function useGodViewStore() {
   const [trafficTimeline, setTrafficTimeline] = useState<TrafficActionBucket[]>(
     EMPTY_TRAFFIC_TIMELINE,
   );
+  const [arpAnomalyTimeline, setArpAnomalyTimeline] = useState<number[]>(EMPTY_TIMELINE);
+  const [l7RiskTimeline, setL7RiskTimeline] = useState<number[]>(EMPTY_TIMELINE);
   const [warning, setWarning] = useState<WarningBannerState>({ visible: false, text: '' });
   const [resetToast, setResetToast] = useState<ResetToastState>({
     visible: false,
@@ -222,9 +224,26 @@ export function useGodViewStore() {
   const nodesRef = useRef(nodes);
   const defenseRef = useRef(defense);
   const autoMitRef = useRef(autoMitigation);
+  const networkStateRef = useRef(networkState);
+  const l7RiskAnchorRef = useRef<{ key: string; score: number; receivedAt: number } | null>(null);
   nodesRef.current = nodes;
   defenseRef.current = defense;
   autoMitRef.current = autoMitigation;
+  networkStateRef.current = networkState;
+
+  const l7Risk = osL7State.l7_risk;
+  const l7RiskKey = l7Risk
+    ? `${l7Risk.client_ip}|${l7Risk.risk_score}|${l7Risk.violation_count}|${l7Risk.updated_at || ''}`
+    : '';
+  if (!l7Risk) {
+    l7RiskAnchorRef.current = null;
+  } else if (l7RiskAnchorRef.current?.key !== l7RiskKey) {
+    l7RiskAnchorRef.current = {
+      key: l7RiskKey,
+      score: l7Risk.risk_score,
+      receivedAt: Date.now(),
+    };
+  }
 
   const packetSubscribersRef = useRef(new Set<(log: TelemetryLog) => void>());
   const currentSecPacketsRef = useRef(0);
@@ -278,6 +297,26 @@ export function useGodViewStore() {
       const trafficBucket = currentSecTrafficRef.current;
       currentSecTrafficRef.current = EMPTY_TRAFFIC_BUCKET();
       setTrafficTimeline((prev) => [...prev.slice(1), trafficBucket]);
+
+      const net = networkStateRef.current;
+      const arpScore =
+        typeof net.arp_defense?.anomaly_score === 'number'
+          ? Math.max(0, Math.min(1, net.arp_defense.anomaly_score))
+          : net.mitm_active
+            ? 1
+            : 0;
+      setArpAnomalyTimeline((prev) => [...prev.slice(1), Math.round(arpScore * 100) / 100]);
+
+      const anchor = l7RiskAnchorRef.current;
+      let liveL7Risk = 0;
+      if (anchor) {
+        const elapsedMs = Math.max(0, Date.now() - anchor.receivedAt);
+        liveL7Risk =
+          elapsedMs > 30_000
+            ? 0
+            : Math.round(anchor.score * Math.pow(0.5, elapsedMs / 15_000) * 10) / 10;
+      }
+      setL7RiskTimeline((prev) => [...prev.slice(1), liveL7Risk]);
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
@@ -511,6 +550,9 @@ export function useGodViewStore() {
       setLogs([]);
       setTimeline(EMPTY_TIMELINE());
       setTrafficTimeline(EMPTY_TRAFFIC_TIMELINE());
+      l7RiskAnchorRef.current = null;
+      setArpAnomalyTimeline(EMPTY_TIMELINE());
+      setL7RiskTimeline(EMPTY_TIMELINE());
       setWarning({ visible: false, text: '' });
       setClearParticlesSignal((n) => n + 1);
       if (payload?.metrics) setMetrics(payload.metrics as SocketMetrics);
@@ -778,6 +820,8 @@ export function useGodViewStore() {
     detectedMonitorIps,
     timeline,
     trafficTimeline,
+    arpAnomalyTimeline,
+    l7RiskTimeline,
     warning,
     dismissWarning: () => setWarning((prev) => ({ ...prev, visible: false })),
     resetToast,
