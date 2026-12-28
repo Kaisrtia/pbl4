@@ -61,6 +61,11 @@
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 13V7M6 13V4M10 13V8M14 13V2"/></svg>
         <span>ANALYTICS</span>
       </button>
+      <button type="button" class="pe-ws-tab" role="tab" aria-selected="false" data-ws-target="ssh">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+        <span>SSH GUARD</span>
+        <span id="pe-ssh-alert-badge" class="pe-ws-tab-count">0</span>
+      </button>
     </nav>
 
     <div class="header-right">
@@ -676,6 +681,117 @@
           </div>
         </div>
       </section>
+
+      <!-- CENTER VIEW 4: SSH GUARD (LEAKED-KEY SIEM, CONTAINMENT, KEY LIFECYCLE & BACKDOOR SCAN) -->
+      <div class="pe-center-view pe-ssh-stage" id="ws-pane-ssh" aria-label="Trung tâm Giám sát & Phòng thủ Lộ SSH Key">
+        <section class="ssh-kpi-strip">
+          <div class="ssh-kpi-card">
+            <div class="ssh-kpi-label">SSH SESSIONS (SIEM)</div>
+            <div class="ssh-kpi-value" id="ssh-kpi-sessions">0</div>
+            <div class="ssh-kpi-sub" id="ssh-kpi-suspicious">Suspicious: 0 · Active: 0</div>
+          </div>
+          <div class="ssh-kpi-card">
+            <div class="ssh-kpi-label">L2 SSH POLICY (M1)</div>
+            <div class="ssh-kpi-value" id="ssh-kpi-policy">OFF</div>
+            <div class="ssh-kpi-sub" id="ssh-kpi-policy-sub">sshd_config.d / kill session</div>
+          </div>
+          <div class="ssh-kpi-card">
+            <div class="ssh-kpi-label">AUTHORIZED KEYS</div>
+            <div class="ssh-kpi-value" id="ssh-kpi-keys">0</div>
+            <div class="ssh-kpi-sub" id="ssh-kpi-backup">Auto-Backup: Ready</div>
+          </div>
+          <div class="ssh-kpi-card">
+            <div class="ssh-kpi-label">BACKDOOR SCAN</div>
+            <div class="ssh-kpi-value" id="ssh-kpi-backdoor">N/A</div>
+            <div class="ssh-kpi-sub" id="ssh-kpi-backdoor-sub">4 vectors (keys/cron/user/port)</div>
+          </div>
+        </section>
+
+        <!-- Shield Enforcement & Real Blocking Impact Evaluation Bar -->
+        <section class="ssh-eval-bar" id="ssh-eval-bar" aria-label="Đánh giá Khiên SSH đã chặn thực tế">
+          <div class="ssh-eval-item">
+            <span class="ssh-eval-label">M1 AGENT SYNC</span>
+            <strong id="ssh-eval-sync" class="ssh-eval-val is-warn">CHECKING…</strong>
+          </div>
+          <div class="ssh-eval-item">
+            <span class="ssh-eval-label">IPTABLES :22 (L1)</span>
+            <strong id="ssh-eval-iptables" class="ssh-eval-val">OFF · 0 DROPPED</strong>
+          </div>
+          <div class="ssh-eval-item">
+            <span class="ssh-eval-label">OPENSSH AUTH REJECTED</span>
+            <strong id="ssh-eval-auth-rej" class="ssh-eval-val">0 BLOCKED</strong>
+          </div>
+          <div class="ssh-eval-item">
+            <span class="ssh-eval-label">KILLED / REVOKED</span>
+            <strong id="ssh-eval-killed" class="ssh-eval-val">0 PID · 0 KEY</strong>
+          </div>
+        </section>
+
+        <div id="ssh-guard-feedback" class="ssh-guard-feedback hidden" role="status" aria-live="polite"></div>
+
+        <div class="ssh-main-grid">
+          <!-- Left: Tracked Sessions + Forensic Command Timeline -->
+          <section class="card ssh-sessions-card">
+            <div class="card-header">
+              <div class="card-title">
+                SSH SESSIONS &amp; FORENSIC TIMELINE
+                <span class="badge badge-normal" id="ssh-sessions-count-badge">0</span>
+              </div>
+              <div class="card-badges">
+                <button type="button" id="btn-ssh-refresh" class="cyber-btn btn-sm" title="Đồng bộ trạng thái SSH từ Target Agent (:18080)">SYNC M1</button>
+                <button type="button" id="btn-ssh-contain-attacker" class="cyber-btn btn-sm btn-danger" title="Chặn IP Attacker (iptables :22) + Bật L2 Policy + Kill phiên đang mở">KILL &amp; CHẶN SSH</button>
+              </div>
+            </div>
+            <div class="ssh-sessions-split">
+              <div class="ssh-session-list" id="ssh-session-list" aria-live="polite">
+                <div class="sniffer-empty">Chờ phiên SSH (log Fingerprint / SFTP / exec đẩy về SIEM)…</div>
+              </div>
+              <div class="ssh-timeline-pane">
+                <div class="ssh-sub-head">
+                  <span>FORENSIC COMMAND &amp; SFTP LOG (OFF-HOST SIEM)</span>
+                  <span id="ssh-selected-session-label" class="ssh-mono-muted">Chọn 1 phiên bên trên</span>
+                </div>
+                <div class="ssh-timeline-list" id="ssh-command-timeline">
+                  <div class="sniffer-empty">Chưa có lệnh nào được ghi nhận cho phiên này.</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right: Key Rotation (Public Key Only) + 4-Point Backdoor Scanner -->
+          <div class="ssh-right-col">
+            <section class="card ssh-keys-card">
+              <div class="card-header">
+                <div class="card-title">SSH KEY ROTATION <span class="badge badge-shield" id="ssh-backup-badge">AUTO-BACKUP</span></div>
+              </div>
+              <div class="ssh-card-body">
+                <div class="ssh-key-list" id="ssh-authorized-keys-list">
+                  <div class="sniffer-empty">Bấm SYNC M1 để đọc danh sách Fingerprint từ Target.</div>
+                </div>
+                <form id="ssh-add-pubkey-form" class="ssh-add-key-form">
+                  <label class="ssh-form-label" for="input-ssh-new-pubkey">
+                    Nạp Public Key mới (Admin tự tạo trên máy cá nhân — <strong>KHÔNG nhập Private Key</strong>):
+                  </label>
+                  <div class="ssh-add-key-row">
+                    <input type="text" id="input-ssh-new-pubkey" class="pr-input" placeholder="ssh-ed25519 AAAA... admin@workstation" required />
+                    <button type="submit" id="btn-ssh-add-pubkey" class="cyber-btn btn-sm">NẠP PUBKEY</button>
+                  </div>
+                </form>
+              </div>
+            </section>
+
+            <section class="card ssh-backdoor-card">
+              <div class="card-header">
+                <div class="card-title">BACKDOOR &amp; PERSISTENCE SCANNER</div>
+                <button type="button" id="btn-ssh-backdoor-scan" class="cyber-btn btn-sm">QUÉT BACKDOOR</button>
+              </div>
+              <div class="ssh-card-body" id="ssh-backdoor-report">
+                <div class="sniffer-empty">Bấm QUÉT BACKDOOR để kiểm tra 4 vị trí cửa hậu trên Máy 1 (authorized_keys, cron/systemd, user/sudoers, port lạ).</div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- COLUMN 3 (RIGHT 300px): TELEMETRY INSPECTOR (Always Open) -->

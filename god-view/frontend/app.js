@@ -231,6 +231,17 @@ const state = {
     },
     feedbackTimer: null,
   },
+  sshSecurity: {
+    sessions: [],
+    authorized_keys: [],
+    authorized_keys_backup_active: false,
+    l2_ssh_policy_active: false,
+    last_backdoor_scan: null,
+    whitelist_ips: [],
+    work_hours: { start_hour: 8, end_hour: 18 },
+    updated_at: null,
+    selectedSessionId: null,
+  },
   isResettingLab: false,
   perf: {
     incomingLogQueue: [],
@@ -346,7 +357,17 @@ function initSocket() {
     if (Array.isArray(data.incidents) || data.correlation_summary) {
       updateCorrelationUI(data.incidents, data.correlation_summary);
     }
+    if (data.ssh_security) {
+      updateSshSecurityUI(data.ssh_security);
+    }
     renderAnalyticsDashboard();
+  });
+
+  // SSH Guard: Nhận cập nhật phiên SSH, Fingerprint, lệnh audit và kết quả quét Backdoor
+  state.socket.on('SSH_SECURITY_UPDATE', (payload) => {
+    if (payload && payload.ssh_security) {
+      updateSshSecurityUI(payload.ssh_security);
+    }
   });
 
   // CORR-04: Nhận cập nhật sự cố phối hợp đa lớp
@@ -389,6 +410,9 @@ function initSocket() {
   state.socket.on('AUTO_MITIGATION_UPDATE', (payload) => {
     if (payload && payload.auto_mitigation) {
       updateAutoMitigationUI(payload.auto_mitigation);
+    }
+    if (payload && payload.ssh_security) {
+      updateSshSecurityUI(payload.ssh_security);
     }
   });
 
@@ -492,6 +516,9 @@ function initSocket() {
     }
     if (payload && payload.auto_mitigation) {
       updateAutoMitigationUI(payload.auto_mitigation);
+    }
+    if (payload && payload.ssh_security) {
+      updateSshSecurityUI(payload.ssh_security);
     }
     updateCorrelationUI(
       payload && Array.isArray(payload.incidents) ? payload.incidents : [],
@@ -3136,6 +3163,7 @@ function initEventListeners() {
   });
 
   initProtocolExplorerShellControls();
+  initSshGuardControls();
 }
 
 const inspectorAlertLevels = Object.create(null);
@@ -3485,7 +3513,7 @@ function initProtocolExplorerShellControls() {
 }
 
 function switchWorkspaceView(target) {
-  const allowedViews = new Set(['topology', 'packets', 'analytics']);
+  const allowedViews = new Set(['topology', 'packets', 'analytics', 'ssh']);
   const nextView = allowedViews.has(target) ? target : 'topology';
   document.body.setAttribute('data-active-workspace', nextView);
 
@@ -3495,6 +3523,11 @@ function switchWorkspaceView(target) {
     t.classList.toggle('is-active', active);
     t.setAttribute('aria-selected', active ? 'true' : 'false');
   });
+
+  if (nextView === 'ssh') {
+    void refreshSshOverview();
+    renderSshGuardWorkspace();
+  }
 
   if (nextView === 'packets') {
     state.perf.dirtyPackets = false;
@@ -5331,5 +5364,389 @@ function renderCorrelationIncidents() {
       });
     }
     listEl.appendChild(item);
+  }
+}
+
+// ==============================================================================
+// SSH GUARD WORKSPACE (LEAKED-KEY SIEM, CONTAINMENT, KEY ROTATION & BACKDOOR SCAN)
+// ==============================================================================
+
+const SSH_ANOMALY_LABELS = {
+  NON_WHITELIST_IP: ['IP NGOÀI WHITELIST', 'danger'],
+  OFF_HOURS: ['NGOÀI GIỜ LÀM VIỆC', 'warn'],
+  AUTOMATED_CLIENT: ['CLIENT TỰ ĐỘNG (BOT/PARAMIKO)', 'warn'],
+  CONCURRENT_IP: ['ĐĂNG NHẬP 2 IP CÙNG LÚC', 'danger'],
+  SFTP_EXFIL: ['ĐỌC FILE SFTP', 'danger'],
+  SUSPICIOUS_EXEC: ['LỆNH EXEC NGHI VẤN', 'danger'],
+};
+
+function showSshGuardFeedback(message, level = 'info') {
+  const el = document.getElementById('ssh-guard-feedback');
+  if (!el) return;
+  el.textContent = message;
+  el.className = 'ssh-guard-feedback' + (level === 'error' ? ' is-error' : level === 'ok' ? ' is-ok' : '');
+  el.classList.remove('hidden');
+}
+
+function updateSshSecurityUI(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return;
+  const prevSelected = state.sshSecurity.selectedSessionId;
+  state.sshSecurity = {
+    ...state.sshSecurity,
+    ...snapshot,
+    selectedSessionId:
+      prevSelected && Array.isArray(snapshot.sessions) && snapshot.sessions.some((s) => s.session_id === prevSelected)
+        ? prevSelected
+        : (snapshot.sessions && snapshot.sessions[0] ? snapshot.sessions[0].session_id : null),
+  };
+  renderSshGuardWorkspace();
+}
+
+async function refreshSshOverview() {
+  try {
+    const res = await fetch('/api/ssh/overview');
+    const data = await res.json();
+    if (res.ok && data.ssh_security) {
+      updateSshSecurityUI(data.ssh_security);
+    }
+  } catch {
+    // Keep last known SIEM state
+  }
+}
+
+function renderSshGuardWorkspace() {
+  const sec = state.sshSecurity;
+  const sessions = Array.isArray(sec.sessions) ? sec.sessions : [];
+  const keys = Array.isArray(sec.authorized_keys) ? sec.authorized_keys : [];
+  const suspiciousCount = sessions.filter((s) => s.suspicious).length;
+  const activeCount = sessions.filter((s) => s.active).length;
+
+  const navBadge = document.getElementById('pe-ssh-alert-badge');
+  if (navBadge) {
+    navBadge.textContent = suspiciousCount > 0 ? `${suspiciousCount} ALERT` : String(sessions.length);
+  }
+
+  const kpiSessions = document.getElementById('ssh-kpi-sessions');
+  const kpiSusp = document.getElementById('ssh-kpi-suspicious');
+  if (kpiSessions) kpiSessions.textContent = String(sessions.length);
+  if (kpiSusp) kpiSusp.textContent = `Suspicious: ${suspiciousCount} · Active: ${activeCount}`;
+
+  const ev = sec.evaluation || {};
+  const kpiPolicy = document.getElementById('ssh-kpi-policy');
+  const kpiPolicySub = document.getElementById('ssh-kpi-policy-sub');
+  if (kpiPolicy) {
+    if (sec.l2_ssh_policy_active && ev.l2_agent_synced !== false) {
+      kpiPolicy.textContent = 'ENFORCED';
+      kpiPolicy.className = 'ssh-kpi-value is-ok';
+      if (kpiPolicySub) {
+        kpiPolicySub.textContent = ev.ssh_policy_mode
+          ? `M1: ${ev.ssh_policy_mode}`
+          : 'sshd_config.d (synced M1)';
+      }
+    } else if (state.defenseL2Active && ev.agent_reachable === false) {
+      kpiPolicy.textContent = 'UNSYNCED';
+      kpiPolicy.className = 'ssh-kpi-value is-danger';
+      if (kpiPolicySub) kpiPolicySub.textContent = 'M1 Agent :18080 OFFLINE!';
+    } else {
+      kpiPolicy.textContent = 'OFF';
+      kpiPolicy.className = 'ssh-kpi-value is-warn';
+      if (kpiPolicySub) kpiPolicySub.textContent = 'Chưa bật Khiên L2 SSH';
+    }
+  }
+
+  const evalSync = document.getElementById('ssh-eval-sync');
+  if (evalSync) {
+    if (ev.agent_reachable) {
+      evalSync.textContent = ev.ssh_policy_mode ? `SYNCED · ${ev.ssh_policy_mode}` : 'M1 AGENT ONLINE';
+      evalSync.className = 'ssh-eval-val is-ok';
+    } else {
+      evalSync.textContent = 'M1 AGENT OFFLINE (Bấm SYNC M1)';
+      evalSync.className = 'ssh-eval-val is-danger';
+    }
+  }
+  const evalIpt = document.getElementById('ssh-eval-iptables');
+  if (evalIpt) {
+    const dropped = Number(ev.blocked_packets_port22 || 0);
+    const activeBan = Boolean(ev.iptables_ban_active);
+    evalIpt.textContent = `${activeBan ? 'DROP ON' : 'OFF'} · ${dropped} DROPPED`;
+    evalIpt.className = 'ssh-eval-val ' + (activeBan || dropped > 0 ? 'is-ok' : '');
+  }
+  const evalAuthRej = document.getElementById('ssh-eval-auth-rej');
+  if (evalAuthRej) {
+    const rej = Number(ev.auth_rejected_count || 0);
+    evalAuthRej.textContent = `${rej} AUTH BLOCKED`;
+    evalAuthRej.className = 'ssh-eval-val ' + (rej > 0 ? 'is-ok' : '');
+  }
+  const evalKilled = document.getElementById('ssh-eval-killed');
+  if (evalKilled) {
+    const kp = Number(ev.killed_sessions_count || 0);
+    const rk = Number(ev.revoked_keys_count || 0);
+    evalKilled.textContent = `${kp} PID KILLED · ${rk} KEY REVOKED`;
+    evalKilled.className = 'ssh-eval-val ' + (kp > 0 || rk > 0 ? 'is-ok' : '');
+  }
+
+  const kpiKeys = document.getElementById('ssh-kpi-keys');
+  const kpiBackup = document.getElementById('ssh-kpi-backup');
+  const backupBadge = document.getElementById('ssh-backup-badge');
+  if (kpiKeys) kpiKeys.textContent = String(keys.length);
+  if (kpiBackup) kpiBackup.textContent = sec.authorized_keys_backup_active ? 'Backup: ACTIVE (Reset khôi phục)' : 'Auto-Backup: Ready';
+  if (backupBadge) {
+    backupBadge.textContent = sec.authorized_keys_backup_active ? 'BACKUP ACTIVE' : 'AUTO-BACKUP';
+  }
+
+  const kpiBd = document.getElementById('ssh-kpi-backdoor');
+  const kpiBdSub = document.getElementById('ssh-kpi-backdoor-sub');
+  if (kpiBd) {
+    if (!sec.last_backdoor_scan) {
+      kpiBd.textContent = 'N/A';
+      kpiBd.className = 'ssh-kpi-value';
+      if (kpiBdSub) kpiBdSub.textContent = 'Chưa quét · Bấm QUÉT BACKDOOR';
+    } else {
+      const clean = sec.last_backdoor_scan.status === 'CLEAN';
+      kpiBd.textContent = sec.last_backdoor_scan.status;
+      kpiBd.className = 'ssh-kpi-value ' + (clean ? 'is-ok' : 'is-danger');
+      if (kpiBdSub) {
+        kpiBdSub.textContent = clean
+          ? '4/4 hạng mục sạch'
+          : `${(sec.last_backdoor_scan.findings || []).length} dấu hiệu nghi vấn!`;
+      }
+    }
+  }
+
+  const cntBadge = document.getElementById('ssh-sessions-count-badge');
+  if (cntBadge) cntBadge.textContent = String(sessions.length);
+
+  // Render sessions list
+  const listEl = document.getElementById('ssh-session-list');
+  if (listEl) {
+    if (sessions.length === 0) {
+      listEl.innerHTML = '<div class="sniffer-empty">Chờ phiên SSH (log Fingerprint / SFTP / exec đẩy về SIEM)…</div>';
+    } else {
+      listEl.innerHTML = '';
+      for (const s of sessions) {
+        const item = document.createElement('div');
+        const isSel = s.session_id === sec.selectedSessionId;
+        item.className =
+          'ssh-session-item' +
+          (isSel ? ' is-selected' : '') +
+          (s.contained ? ' is-contained' : s.suspicious ? ' is-suspicious' : '');
+
+        const anomalyBadges = (s.anomalies || [])
+          .map((code) => {
+            const [lbl, cls] = SSH_ANOMALY_LABELS[code] || [code, 'warn'];
+            return `<span class="ssh-tag ${cls}">${escapeHtml(lbl)}</span>`;
+          })
+          .join('');
+        const wlTag = s.whitelisted
+          ? '<span class="ssh-tag ok">WHITELIST</span>'
+          : '<span class="ssh-tag danger">NON-WHITELIST</span>';
+        const stateTag = s.contained
+          ? '<span class="ssh-tag ok">CONTAINED</span>'
+          : s.key_revoked
+            ? '<span class="ssh-tag ok">KEY REVOKED</span>'
+            : s.active
+              ? '<span class="ssh-tag danger">ACTIVE</span>'
+              : '<span class="ssh-tag">CLOSED</span>';
+
+        item.innerHTML = `
+          <div class="ssh-session-top">
+            <span class="ssh-session-who">${escapeHtml(s.user)}@${escapeHtml(s.src_ip)}</span>
+            <div class="ssh-anomaly-row">${wlTag}${stateTag}</div>
+          </div>
+          <div class="ssh-session-fp">Key: ${escapeHtml(s.fingerprint || 'Chưa có Fingerprint (cần LogLevel VERBOSE / Audit Agent)')}</div>
+          ${anomalyBadges ? `<div class="ssh-anomaly-row">${anomalyBadges}</div>` : ''}
+          <div class="ssh-session-actions">
+            ${!s.whitelisted && !s.contained ? `<button type="button" class="cyber-btn btn-sm btn-danger" data-ssh-contain-ip="${escapeHtml(s.src_ip)}">KILL &amp; CHẶN IP</button>` : ''}
+            ${s.fingerprint && !s.key_revoked ? `<button type="button" class="cyber-btn btn-sm" data-ssh-revoke-fp="${escapeHtml(s.fingerprint)}">THU HỒI KEY NÀY</button>` : ''}
+          </div>
+        `;
+        item.addEventListener('click', (e) => {
+          if (e.target && e.target.closest('button')) return;
+          state.sshSecurity.selectedSessionId = s.session_id;
+          renderSshGuardWorkspace();
+        });
+        const containBtn = item.querySelector('[data-ssh-contain-ip]');
+        if (containBtn) {
+          containBtn.addEventListener('click', () => void triggerSshContain(s.src_ip));
+        }
+        const revokeBtn = item.querySelector('[data-ssh-revoke-fp]');
+        if (revokeBtn) {
+          revokeBtn.addEventListener('click', () => void triggerSshRevokeKey(s.fingerprint));
+        }
+        listEl.appendChild(item);
+      }
+    }
+  }
+
+  // Render forensic command timeline for selected session
+  const selected = sessions.find((s) => s.session_id === sec.selectedSessionId) || sessions[0] || null;
+  const selLbl = document.getElementById('ssh-selected-session-label');
+  const tlEl = document.getElementById('ssh-command-timeline');
+  if (selLbl) {
+    selLbl.textContent = selected ? `${selected.user}@${selected.src_ip} (${selected.commands.length} events)` : 'Chọn 1 phiên bên trên';
+  }
+  if (tlEl) {
+    if (!selected || !Array.isArray(selected.commands) || selected.commands.length === 0) {
+      tlEl.innerHTML = '<div class="sniffer-empty">Chưa có lệnh/SFTP nào được ghi nhận cho phiên này.</div>';
+    } else {
+      tlEl.innerHTML = selected.commands
+        .map((c) => {
+          const tStr = c.timestamp ? new Date(c.timestamp).toTimeString().slice(0, 8) : '--:--:--';
+          return `<div class="ssh-cmd-row">
+            <span class="ssh-cmd-time">${escapeHtml(tStr)}</span>
+            <span class="ssh-cmd-kind ${escapeHtml(c.kind || '')}">${escapeHtml(c.kind || 'log')}</span>
+            <span class="ssh-cmd-text">${escapeHtml(c.command || '')}</span>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+  // Render Authorized Keys list
+  const keysEl = document.getElementById('ssh-authorized-keys-list');
+  if (keysEl) {
+    if (keys.length === 0) {
+      keysEl.innerHTML = '<div class="sniffer-empty">Chưa có Public Key nào được đồng bộ (bấm SYNC M1 khi Defense Agent :18080 online).</div>';
+    } else {
+      keysEl.innerHTML = '';
+      for (const k of keys) {
+        const row = document.createElement('div');
+        row.className = 'ssh-key-row';
+        row.innerHTML = `
+          <div class="ssh-key-meta">
+            <span class="ssh-key-fp">${escapeHtml(k.fingerprint)}</span>
+            <span class="ssh-key-sub">${escapeHtml(k.key_type)} ${k.comment ? '· ' + escapeHtml(k.comment) : ''}</span>
+          </div>
+          <button type="button" class="cyber-btn btn-sm btn-danger" data-revoke-key="${escapeHtml(k.fingerprint)}">THU HỒI</button>
+        `;
+        row.querySelector('[data-revoke-key]').addEventListener('click', () => void triggerSshRevokeKey(k.fingerprint));
+        keysEl.appendChild(row);
+      }
+    }
+  }
+
+  // Render Backdoor scan report
+  const bdEl = document.getElementById('ssh-backdoor-report');
+  if (bdEl && sec.last_backdoor_scan) {
+    const rep = sec.last_backdoor_scan;
+    const ch = rep.checks || {};
+    const names = [
+      ['authorized_keys', 'Authorized Keys'],
+      ['scheduled_tasks', 'Cron / Systemd'],
+      ['users_and_sudoers', 'Users / Sudoers'],
+      ['listening_ports', 'Listening Ports'],
+    ];
+    const gridHtml = names
+      .map(([k, title]) => {
+        const info = ch[k] || { status: 'CLEAN', count: 0, added: 0 };
+        const cls = info.status === 'CLEAN' ? 'clean' : 'suspicious';
+        return `<div class="ssh-bd-check ${cls}"><span>${escapeHtml(title)}</span><strong>${escapeHtml(info.status)} (+${info.added || 0})</strong></div>`;
+      })
+      .join('');
+    const findingsHtml = (rep.findings || [])
+      .map((f) => `<div class="ssh-bd-finding"><strong>[${escapeHtml(f.severity)}] ${escapeHtml(f.summary)}</strong><div>${escapeHtml(f.detail)}</div></div>`)
+      .join('');
+    bdEl.innerHTML = `<div class="ssh-bd-grid">${gridHtml}</div>${findingsHtml || '<div class="ssh-tag ok" style="align-self:flex-start;">Không phát hiện cửa hậu mới so với baseline khởi động.</div>'}`;
+  }
+}
+
+async function triggerSshContain(ip) {
+  showSshGuardFeedback(`Đang cô lập SSH từ ${ip || state.nodes.attacker}…`);
+  try {
+    const res = await fetch('/api/ssh/contain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip: ip || state.nodes.attacker }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showSshGuardFeedback(data.message || 'Không thể cô lập phiên SSH.', 'error');
+      return;
+    }
+    if (data.ssh_security) updateSshSecurityUI(data.ssh_security);
+    showSshGuardFeedback(data.message || 'Đã cô lập phiên SSH.', 'ok');
+  } catch (err) {
+    showSshGuardFeedback(err.message || 'Lỗi kết nối khi cô lập SSH.', 'error');
+  }
+}
+
+async function triggerSshRevokeKey(fingerprint) {
+  showSshGuardFeedback(`Đang thu hồi Public Key ${fingerprint}…`);
+  try {
+    const res = await fetch('/api/ssh/keys/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fingerprint }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showSshGuardFeedback(data.message || 'Không thể thu hồi Public Key.', 'error');
+      return;
+    }
+    if (data.ssh_security) updateSshSecurityUI(data.ssh_security);
+    showSshGuardFeedback(data.message || 'Đã thu hồi Public Key.', 'ok');
+  } catch (err) {
+    showSshGuardFeedback(err.message || 'Lỗi kết nối khi thu hồi Public Key.', 'error');
+  }
+}
+
+async function triggerBackdoorScan() {
+  showSshGuardFeedback('Đang quét 4 vị trí Backdoor trên Máy 1…');
+  try {
+    const res = await fetch('/api/ssh/backdoor-scan', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showSshGuardFeedback(data.message || 'Không thể chạy Backdoor Scan.', 'error');
+      return;
+    }
+    if (data.ssh_security) updateSshSecurityUI(data.ssh_security);
+    showSshGuardFeedback(data.message || 'Đã quét Backdoor xong.', data.report && data.report.status === 'CLEAN' ? 'ok' : 'error');
+  } catch (err) {
+    showSshGuardFeedback(err.message || 'Lỗi kết nối tới Target Agent.', 'error');
+  }
+}
+
+function initSshGuardControls() {
+  const refreshBtn = document.getElementById('btn-ssh-refresh');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', async () => {
+      showSshGuardFeedback('Đang đồng bộ trạng thái SSH & authorized_keys từ Máy 1…');
+      await refreshSshOverview();
+      showSshGuardFeedback('Đã đồng bộ trạng thái SSH từ Máy 1.', 'ok');
+    });
+  }
+  const containBtn = document.getElementById('btn-ssh-contain-attacker');
+  if (containBtn) {
+    containBtn.addEventListener('click', () => void triggerSshContain(state.nodes.attacker));
+  }
+  const scanBtn = document.getElementById('btn-ssh-backdoor-scan');
+  if (scanBtn) {
+    scanBtn.addEventListener('click', () => void triggerBackdoorScan());
+  }
+  const addForm = document.getElementById('ssh-add-pubkey-form');
+  if (addForm) {
+    addForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('input-ssh-new-pubkey');
+      const val = input ? input.value.trim() : '';
+      if (!val) return;
+      try {
+        const res = await fetch('/api/ssh/keys/add', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ public_key: val }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          showSshGuardFeedback(data.message || 'Public Key không hợp lệ.', 'error');
+          return;
+        }
+        if (input) input.value = '';
+        if (data.ssh_security) updateSshSecurityUI(data.ssh_security);
+        showSshGuardFeedback(data.message || 'Đã nạp Public Key mới.', 'ok');
+      } catch (err) {
+        showSshGuardFeedback(err.message || 'Lỗi kết nối khi nạp Public Key.', 'error');
+      }
+    });
   }
 }
