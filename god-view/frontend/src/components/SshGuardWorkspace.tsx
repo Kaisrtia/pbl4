@@ -75,9 +75,10 @@ export function SshGuardWorkspace({
 
   const handleRefresh = async () => {
     setBusy(true);
-    setFeedback({ text: 'Đang đồng bộ trạng thái SSH & authorized_keys từ Máy 1…', level: 'info' });
     const res = await onRefresh();
-    setFeedback({ text: res.message, level: res.ok ? 'ok' : 'error' });
+    if (!res.ok) {
+      setFeedback({ text: res.message, level: 'error' });
+    }
     setBusy(false);
   };
 
@@ -178,16 +179,7 @@ export function SshGuardWorkspace({
                 title="Đồng bộ trạng thái SSH từ Target Agent (:18080)"
                 onClick={() => void handleRefresh()}
               >
-                SYNC M1
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className="gv-btn gv-btn-xs gv-btn-danger"
-                title="Chặn IP Attacker (iptables :22) + Bật L2 Policy + Kill phiên đang mở"
-                onClick={() => void handleContain(attackerIp)}
-              >
-                KILL &amp; CHẶN SSH
+                SYNC
               </button>
             </div>
           </div>
@@ -321,7 +313,7 @@ export function SshGuardWorkspace({
               <div className="ssh-key-list">
                 {keys.length === 0 ? (
                   <div className="ssh-empty">
-                    Chưa có Public Key nào được đồng bộ (bấm SYNC M1 khi Defense Agent :18080 online).
+                    Chưa có Public Key nào được đồng bộ (bấm SYNC khi Defense Agent :18080 online).
                   </div>
                 ) : (
                   keys.map((k) => (
