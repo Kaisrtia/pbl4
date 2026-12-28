@@ -511,6 +511,30 @@ export function AnalyticsWorkspace({
           <div className="gv-chart-box">
             <div className="gv-section-title" style={{ flexWrap: 'wrap', gap: 6 }}>
               <span>L1 ARP ANOMALY (30s)</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {arpSeries.length === 0 ? (
+                  <span className="mono" style={{ fontWeight: 700, color: '#059669' }}>
+                    0.00
+                  </span>
+                ) : (
+                  arpSeries.map((s) => {
+                    const latest = s.values[s.values.length - 1] ?? 0;
+                    return (
+                      <span
+                        key={s.id}
+                        className="mono"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, color: s.stroke }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: s.stroke }}
+                        />
+                        <span>{s.id}: {latest.toFixed(2)}</span>
+                      </span>
+                    );
+                  })
+                )}
+              </span>
             </div>
             <MultiLineScoreChart
               series={arpSeries}
