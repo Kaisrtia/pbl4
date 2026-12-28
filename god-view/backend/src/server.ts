@@ -1152,6 +1152,12 @@ app.post('/api/defense/toggle', async (req: Request, res: Response) => {
       if (Array.isArray(killed_pids) && killed_pids.length > 0) {
         sshMonitor.recordKilledPids(killed_pids.length);
       }
+      if (newLayerState && agent_synced) {
+        sshMonitor.recordBlockedAction(
+          config.nodes.attacker,
+          `BLOCKED [L2 SSH Policy]: Enforced ${ssh_policy_mode || 'sshd_dropin'} on M1${Array.isArray(killed_pids) && killed_pids.length > 0 ? ` · killed ${killed_pids.length} PID` : ''}`,
+        );
+      }
       broadcastSshSecurity();
     }
     applyLayerSideEffects(layer, newLayerState);
@@ -1538,13 +1544,25 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
   });
 
   let droppedPort22 = 0;
+  let lastDroppedSrc: string | null = null;
+  let lastDroppedLayer: string | null = null;
+  let lastDroppedProto = 'TCP';
   for (const pkt of acceptedPackets) {
     if (pkt.verdict === 'DROPPED' && (pkt.dst_port === 22 || pkt.protocol === 'SSH')) {
       droppedPort22 += 1;
+      lastDroppedSrc = pkt.src_ip;
+      lastDroppedLayer = pkt.blocked_by_layer || 'L1_NETWORK';
+      lastDroppedProto = pkt.tcp_flags && pkt.tcp_flags.length > 0 ? `TCP ${pkt.tcp_flags.join(',')}` : pkt.protocol;
     }
   }
   if (droppedPort22 > 0) {
     sshMonitor.recordDroppedPort22Packet(droppedPort22);
+    if (lastDroppedSrc) {
+      sshMonitor.recordBlockedAction(
+        lastDroppedSrc,
+        `BLOCKED [${lastDroppedLayer} :22]: Dropped ${lastDroppedProto} packet (${droppedPort22} pkt${droppedPort22 > 1 ? 's' : ''}) from ${lastDroppedSrc} -> :22`,
+      );
+    }
     broadcastSshSecurity();
   }
 
@@ -1879,7 +1897,7 @@ app.post('/api/ssh/contain', async (req: Request, res: Response) => {
       targetIp,
       typeof reason === 'string' && reason.trim() ? reason.trim() : undefined,
     );
-    sshMonitor.markIpContained(targetIp);
+    sshMonitor.markIpContained(targetIp, outcome.killed_pids.length);
     sshMonitor.setEnforcementStatus({
       agentReachable: outcome.agent_synced,
       l2AgentSynced: outcome.agent_synced,
@@ -1913,7 +1931,7 @@ app.post('/api/ssh/keys/revoke', async (req: Request, res: Response) => {
   }
   try {
     const outcome = await defense.revokeSshKey(fingerprint.trim());
-    sshMonitor.markFingerprintRevoked(fingerprint.trim(), outcome.revoked_count);
+    sshMonitor.markFingerprintRevoked(fingerprint.trim(), outcome.revoked_count, outcome.killed_pids.length);
     sshMonitor.recordKilledPids(outcome.killed_pids.length);
     sshMonitor.syncTargetSshStatus({
       authorized_keys: outcome.authorized_keys,
@@ -1974,6 +1992,13 @@ app.post('/api/ssh/backdoor-scan', async (_req: Request, res: Response) => {
   try {
     const outcome = await defense.scanTargetBackdoors();
     sshMonitor.setBackdoorReport(outcome.report);
+    if (outcome.authorized_keys) {
+      sshMonitor.syncTargetSshStatus({
+        authorized_keys: outcome.authorized_keys,
+        authorized_keys_backup_active: outcome.authorized_keys_backup_active,
+        agent_reachable: true,
+      });
+    }
     broadcastSshSecurity();
     res.status(200).json({
       success: true,

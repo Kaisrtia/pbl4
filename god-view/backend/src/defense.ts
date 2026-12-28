@@ -938,7 +938,7 @@ export class TargetDefense {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fingerprint }),
-      signal: AbortSignal.timeout(2000),
+      signal: AbortSignal.timeout(3500),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok || data.success === false) {
@@ -982,7 +982,12 @@ export class TargetDefense {
     };
   }
 
-  async scanTargetBackdoors(): Promise<{ agent_synced: boolean; report: BackdoorScanReport }> {
+  async scanTargetBackdoors(): Promise<{
+    agent_synced: boolean;
+    report: BackdoorScanReport;
+    authorized_keys?: AuthorizedKeySummary[];
+    authorized_keys_backup_active?: boolean;
+  }> {
     if (!this.targetAgentUrl) {
       throw new Error('Chưa cấu hình Target Defense Agent (:18080) để quét Backdoor.');
     }
@@ -996,7 +1001,13 @@ export class TargetDefense {
     if (!res.ok || data.success === false || !data.report) {
       throw new Error(typeof data.message === 'string' ? data.message : `Target Agent trả HTTP ${res.status}`);
     }
-    return { agent_synced: true, report: data.report as BackdoorScanReport };
+    return {
+      agent_synced: true,
+      report: data.report as BackdoorScanReport,
+      authorized_keys: Array.isArray(data.authorized_keys) ? (data.authorized_keys as AuthorizedKeySummary[]) : undefined,
+      authorized_keys_backup_active:
+        typeof data.authorized_keys_backup_active === 'boolean' ? data.authorized_keys_backup_active : undefined,
+    };
   }
 
   /**
@@ -1092,7 +1103,7 @@ export class TargetDefense {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ source: 'god-view-1-touch-reset' }),
-          signal: AbortSignal.timeout(1200),
+          signal: AbortSignal.timeout(2500),
         })
           .then((res) => {
             if (res.ok) targetAgentReset = true;

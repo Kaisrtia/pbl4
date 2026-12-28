@@ -258,7 +258,7 @@ export interface SshAuditEvent {
 
 export interface SshSessionCommandEntry {
   timestamp: string;
-  kind: 'auth' | 'exec' | 'sftp' | 'shell' | 'banner' | 'system';
+  kind: 'auth' | 'exec' | 'sftp' | 'shell' | 'banner' | 'blocked' | 'system';
   command: string;
   file_path?: string | null;
   pid?: number | null;
