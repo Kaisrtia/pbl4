@@ -6301,7 +6301,7 @@ body[data-active-workspace="ssh"] #ws-pane-ssh {
    ============================================================================== */
 .ssh-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   flex: 0 0 auto;
 }
@@ -6344,46 +6344,6 @@ body[data-active-workspace="ssh"] #ws-pane-ssh {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.ssh-eval-bar {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  padding: 6px 10px;
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  flex: 0 0 auto;
-}
-
-.ssh-eval-item {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.ssh-eval-label {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 700;
-  color: #64748b;
-  letter-spacing: 0.04em;
-}
-
-.ssh-eval-val {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 800;
-  color: #0f172a;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ssh-eval-val.is-ok { color: #047857; }
-.ssh-eval-val.is-warn { color: #b45309; }
-.ssh-eval-val.is-danger { color: #b91c1c; }
 
 .ssh-guard-feedback {
   padding: 6px 10px;
@@ -6544,7 +6504,7 @@ body[data-active-workspace="ssh"] #ws-pane-ssh {
 
 .ssh-cmd-row {
   display: grid;
-  grid-template-columns: 58px 46px 1fr;
+  grid-template-columns: 58px 56px 1fr;
   gap: 6px;
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -6555,12 +6515,19 @@ body[data-active-workspace="ssh"] #ws-pane-ssh {
   align-items: start;
 }
 
+.ssh-cmd-row.is-blocked {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
 .ssh-cmd-time { color: #64748b; }
 .ssh-cmd-kind { font-weight: 700; text-transform: uppercase; color: #0b3aa8; }
 .ssh-cmd-kind.sftp { color: #b45309; }
 .ssh-cmd-kind.exec { color: #dc2626; }
+.ssh-cmd-kind.blocked { color: #b91c1c; }
 .ssh-cmd-kind.system { color: #059669; }
 .ssh-cmd-text { color: #0f172a; word-break: break-word; }
+.ssh-cmd-row.is-blocked .ssh-cmd-text { color: #991b1b; font-weight: 600; }
 
 .ssh-keys-card,
 .ssh-backdoor-card {
@@ -6640,27 +6607,6 @@ body[data-active-workspace="ssh"] #ws-pane-ssh {
   flex: 1 1 auto;
   min-width: 0;
 }
-
-.ssh-bd-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.ssh-bd-check {
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.ssh-bd-check.clean { border-color: #6ee7b7; background: #ecfdf5; color: #065f46; }
-.ssh-bd-check.suspicious { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }
 
 .ssh-bd-finding {
   padding: 6px 8px;

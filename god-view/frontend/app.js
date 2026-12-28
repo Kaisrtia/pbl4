@@ -5454,37 +5454,6 @@ function renderSshGuardWorkspace() {
     }
   }
 
-  const evalSync = document.getElementById('ssh-eval-sync');
-  if (evalSync) {
-    if (ev.agent_reachable) {
-      evalSync.textContent = ev.ssh_policy_mode ? `SYNCED · ${ev.ssh_policy_mode}` : 'M1 AGENT ONLINE';
-      evalSync.className = 'ssh-eval-val is-ok';
-    } else {
-      evalSync.textContent = 'M1 AGENT OFFLINE (Bấm SYNC M1)';
-      evalSync.className = 'ssh-eval-val is-danger';
-    }
-  }
-  const evalIpt = document.getElementById('ssh-eval-iptables');
-  if (evalIpt) {
-    const dropped = Number(ev.blocked_packets_port22 || 0);
-    const activeBan = Boolean(ev.iptables_ban_active);
-    evalIpt.textContent = `${activeBan ? 'DROP ON' : 'OFF'} · ${dropped} DROPPED`;
-    evalIpt.className = 'ssh-eval-val ' + (activeBan || dropped > 0 ? 'is-ok' : '');
-  }
-  const evalAuthRej = document.getElementById('ssh-eval-auth-rej');
-  if (evalAuthRej) {
-    const rej = Number(ev.auth_rejected_count || 0);
-    evalAuthRej.textContent = `${rej} AUTH BLOCKED`;
-    evalAuthRej.className = 'ssh-eval-val ' + (rej > 0 ? 'is-ok' : '');
-  }
-  const evalKilled = document.getElementById('ssh-eval-killed');
-  if (evalKilled) {
-    const kp = Number(ev.killed_sessions_count || 0);
-    const rk = Number(ev.revoked_keys_count || 0);
-    evalKilled.textContent = `${kp} PID KILLED · ${rk} KEY REVOKED`;
-    evalKilled.className = 'ssh-eval-val ' + (kp > 0 || rk > 0 ? 'is-ok' : '');
-  }
-
   const kpiKeys = document.getElementById('ssh-kpi-keys');
   const kpiBackup = document.getElementById('ssh-kpi-backup');
   const backupBadge = document.getElementById('ssh-backup-badge');
@@ -5492,25 +5461,6 @@ function renderSshGuardWorkspace() {
   if (kpiBackup) kpiBackup.textContent = sec.authorized_keys_backup_active ? 'Backup: ACTIVE (Reset khôi phục)' : 'Auto-Backup: Ready';
   if (backupBadge) {
     backupBadge.textContent = sec.authorized_keys_backup_active ? 'BACKUP ACTIVE' : 'AUTO-BACKUP';
-  }
-
-  const kpiBd = document.getElementById('ssh-kpi-backdoor');
-  const kpiBdSub = document.getElementById('ssh-kpi-backdoor-sub');
-  if (kpiBd) {
-    if (!sec.last_backdoor_scan) {
-      kpiBd.textContent = 'N/A';
-      kpiBd.className = 'ssh-kpi-value';
-      if (kpiBdSub) kpiBdSub.textContent = 'Chưa quét · Bấm QUÉT BACKDOOR';
-    } else {
-      const clean = sec.last_backdoor_scan.status === 'CLEAN';
-      kpiBd.textContent = sec.last_backdoor_scan.status;
-      kpiBd.className = 'ssh-kpi-value ' + (clean ? 'is-ok' : 'is-danger');
-      if (kpiBdSub) {
-        kpiBdSub.textContent = clean
-          ? '4/4 hạng mục sạch'
-          : `${(sec.last_backdoor_scan.findings || []).length} dấu hiệu nghi vấn!`;
-      }
-    }
   }
 
   const cntBadge = document.getElementById('ssh-sessions-count-badge');
@@ -5592,7 +5542,8 @@ function renderSshGuardWorkspace() {
       tlEl.innerHTML = selected.commands
         .map((c) => {
           const tStr = c.timestamp ? new Date(c.timestamp).toTimeString().slice(0, 8) : '--:--:--';
-          return `<div class="ssh-cmd-row">
+          const isBlk = c.kind === 'blocked';
+          return `<div class="ssh-cmd-row${isBlk ? ' is-blocked' : ''}">
             <span class="ssh-cmd-time">${escapeHtml(tStr)}</span>
             <span class="ssh-cmd-kind ${escapeHtml(c.kind || '')}">${escapeHtml(c.kind || 'log')}</span>
             <span class="ssh-cmd-text">${escapeHtml(c.command || '')}</span>
@@ -5625,28 +5576,41 @@ function renderSshGuardWorkspace() {
     }
   }
 
-  // Render Backdoor scan report
+  // Render Backdoor scan report (findings only, no 4-box status grid)
   const bdEl = document.getElementById('ssh-backdoor-report');
-  if (bdEl && sec.last_backdoor_scan) {
-    const rep = sec.last_backdoor_scan;
-    const ch = rep.checks || {};
-    const names = [
-      ['authorized_keys', 'Authorized Keys'],
-      ['scheduled_tasks', 'Cron / Systemd'],
-      ['users_and_sudoers', 'Users / Sudoers'],
-      ['listening_ports', 'Listening Ports'],
-    ];
-    const gridHtml = names
-      .map(([k, title]) => {
-        const info = ch[k] || { status: 'CLEAN', count: 0, added: 0 };
-        const cls = info.status === 'CLEAN' ? 'clean' : 'suspicious';
-        return `<div class="ssh-bd-check ${cls}"><span>${escapeHtml(title)}</span><strong>${escapeHtml(info.status)} (+${info.added || 0})</strong></div>`;
-      })
-      .join('');
-    const findingsHtml = (rep.findings || [])
-      .map((f) => `<div class="ssh-bd-finding"><strong>[${escapeHtml(f.severity)}] ${escapeHtml(f.summary)}</strong><div>${escapeHtml(f.detail)}</div></div>`)
-      .join('');
-    bdEl.innerHTML = `<div class="ssh-bd-grid">${gridHtml}</div>${findingsHtml || '<div class="ssh-tag ok" style="align-self:flex-start;">Không phát hiện cửa hậu mới so với baseline khởi động.</div>'}`;
+  if (bdEl) {
+    if (!sec.last_backdoor_scan) {
+      bdEl.innerHTML = '<div class="sniffer-empty">Bấm QUÉT BACKDOOR để kiểm tra 4 vị trí cửa hậu trên Máy 1 (authorized_keys, cron/systemd, user/sudoers, port lạ).</div>';
+    } else {
+      const rep = sec.last_backdoor_scan;
+      const findings = Array.isArray(rep.findings) ? rep.findings : [];
+      if (findings.length === 0) {
+        bdEl.innerHTML = '<div class="ssh-tag ok" style="align-self:flex-start;">Không phát hiện cửa hậu mới so với baseline khởi động.</div>';
+      } else {
+        bdEl.innerHTML = '';
+        for (const f of findings) {
+          const card = document.createElement('div');
+          card.className = 'ssh-bd-finding';
+          const fpMatch =
+            (typeof f.fingerprint === 'string' && f.fingerprint) ||
+            (typeof f.detail === 'string' && (f.detail.match(/SHA256:[A-Za-z0-9+/=]+/) || [])[0]) ||
+            null;
+          card.innerHTML = `
+            <strong>[${escapeHtml(f.severity)}] ${escapeHtml(f.summary)}</strong>
+            <div>${escapeHtml(f.detail)}</div>
+            ${f.category === 'authorized_keys' && fpMatch ? `<div style="margin-top:5px;"><button type="button" class="cyber-btn btn-sm btn-danger" data-bd-revoke="${escapeHtml(fpMatch)}">THU HỒI KEY LẠ NÀY</button></div>` : ''}
+          `;
+          const btn = card.querySelector('[data-bd-revoke]');
+          if (btn) {
+            btn.addEventListener('click', async () => {
+              await triggerSshRevokeKey(fpMatch);
+              await triggerBackdoorScan();
+            });
+          }
+          bdEl.appendChild(card);
+        }
+      }
+    }
   }
 }
 

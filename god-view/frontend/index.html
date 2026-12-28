@@ -700,31 +700,6 @@
             <div class="ssh-kpi-value" id="ssh-kpi-keys">0</div>
             <div class="ssh-kpi-sub" id="ssh-kpi-backup">Auto-Backup: Ready</div>
           </div>
-          <div class="ssh-kpi-card">
-            <div class="ssh-kpi-label">BACKDOOR SCAN</div>
-            <div class="ssh-kpi-value" id="ssh-kpi-backdoor">N/A</div>
-            <div class="ssh-kpi-sub" id="ssh-kpi-backdoor-sub">4 vectors (keys/cron/user/port)</div>
-          </div>
-        </section>
-
-        <!-- Shield Enforcement & Real Blocking Impact Evaluation Bar -->
-        <section class="ssh-eval-bar" id="ssh-eval-bar" aria-label="Đánh giá Khiên SSH đã chặn thực tế">
-          <div class="ssh-eval-item">
-            <span class="ssh-eval-label">M1 AGENT SYNC</span>
-            <strong id="ssh-eval-sync" class="ssh-eval-val is-warn">CHECKING…</strong>
-          </div>
-          <div class="ssh-eval-item">
-            <span class="ssh-eval-label">IPTABLES :22 (L1)</span>
-            <strong id="ssh-eval-iptables" class="ssh-eval-val">OFF · 0 DROPPED</strong>
-          </div>
-          <div class="ssh-eval-item">
-            <span class="ssh-eval-label">OPENSSH AUTH REJECTED</span>
-            <strong id="ssh-eval-auth-rej" class="ssh-eval-val">0 BLOCKED</strong>
-          </div>
-          <div class="ssh-eval-item">
-            <span class="ssh-eval-label">KILLED / REVOKED</span>
-            <strong id="ssh-eval-killed" class="ssh-eval-val">0 PID · 0 KEY</strong>
-          </div>
         </section>
 
         <div id="ssh-guard-feedback" class="ssh-guard-feedback hidden" role="status" aria-live="polite"></div>
