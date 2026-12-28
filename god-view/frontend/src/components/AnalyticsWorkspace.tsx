@@ -354,35 +354,6 @@ export function AnalyticsWorkspace({
     const p = MULTI_LINE_PALETTE[idx % MULTI_LINE_PALETTE.length];
     return { id: ip, values: vals, stroke: p.stroke, fill: p.fill };
   });
-  const arpServerState = arpDef
-    ? String(arpDef.fsm_state || 'UNKNOWN').toUpperCase()
-    : defense.l1_network
-      ? 'PROTECTED'
-      : networkState.mitm_active
-        ? 'CONFLICT'
-        : 'VERIFIED';
-  const arpServerBadgeCls =
-    arpServerState === 'PROTECTED'
-      ? 'cobalt'
-      : arpServerState === 'CONFLICT'
-        ? 'danger'
-        : arpServerState === 'SUSPICIOUS' || arpServerState === 'RECOVERY'
-          ? 'warn'
-          : arpServerState === 'VERIFIED'
-            ? 'ok'
-            : '';
-  const arpClientRiskRaw = arpDef
-    ? String(arpDef.client_risk || 'NONE').toUpperCase()
-    : networkState.mitm_active
-      ? 'POSSIBLE_MITM'
-      : 'NONE';
-  const arpClientRisk = arpClientRiskRaw.replace(/_/g, ' ');
-  const arpClientBadgeCls =
-    arpClientRiskRaw === 'HIGH'
-      ? 'danger'
-      : arpClientRiskRaw === 'POSSIBLE_MITM' || arpClientRiskRaw === 'MEDIUM'
-        ? 'warn'
-        : '';
 
   const l7Risk = osL7State.l7_risk;
   const l7Threshold = l7Risk && l7Risk.score_threshold > 0 ? l7Risk.score_threshold : 30;
@@ -540,32 +511,6 @@ export function AnalyticsWorkspace({
           <div className="gv-chart-box">
             <div className="gv-section-title" style={{ flexWrap: 'wrap', gap: 6 }}>
               <span>L1 ARP ANOMALY (30s)</span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span className={`gv-badge ${arpServerBadgeCls}`}>SERVER: {arpServerState}</span>
-                <span className={`gv-badge ${arpClientBadgeCls}`}>CLIENT: {arpClientRisk}</span>
-                {arpSeries.length === 0 ? (
-                  <span className="mono" style={{ fontWeight: 700, color: '#059669' }}>
-                    0.00
-                  </span>
-                ) : (
-                  arpSeries.map((s) => {
-                    const latest = s.values[s.values.length - 1] ?? 0;
-                    return (
-                      <span
-                        key={s.id}
-                        className="mono"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, color: s.stroke }}
-                      >
-                        <span
-                          aria-hidden="true"
-                          style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: s.stroke }}
-                        />
-                        <span>{s.id}: {latest.toFixed(2)}</span>
-                      </span>
-                    );
-                  })
-                )}
-              </span>
             </div>
             <MultiLineScoreChart
               series={arpSeries}
