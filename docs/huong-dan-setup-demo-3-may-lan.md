@@ -164,9 +164,10 @@ npm --prefix attacker run build
 
 ### 4.2. Khởi chạy Máy 2 — Attacker (`:19090`)
 
-- **Terminal 1 — Mở giao diện Demo UI (`S1, S2, S3, S5`, đồng bộ lệnh Reset từ Máy 3):**
+- **Terminal 1 — Mở Attacker Controller thật (`S1, S2, S3`, đồng bộ lệnh Reset từ Máy 3):**
+  Cấu hình file `attacker/.env` từ `attacker/.env.lan.example` (đặt `HACKER_API_PORT=19090`, `HACKER_IP=<IP_M2>`, `SERVER_IP=<IP_M1>`, `GODVIEW_IP=<IP_M3>`), rồi chạy:
   ```bash
-  DEMO_IP=<IP_M2> GODVIEW_IP=<IP_M3> node attacker/dist/demo.js
+  node attacker/dist/index.js
   ```
   Mở trình duyệt trên Máy 2 tại: `http://<IP_M2>:19090`.
 - **Terminal 2 — Chuẩn bị sẵn cửa sổ dòng lệnh tại thư mục `pbl4/`** để chạy tấn công L7 thật (`scripts/attack-l7.mjs`) ở Bước 4.

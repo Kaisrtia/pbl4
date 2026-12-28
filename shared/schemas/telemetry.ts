@@ -41,9 +41,10 @@ export interface L7RuleMatch {
 }
 
 /**
- * Hành động xử lý của các lớp phòng thủ (L1/L2/L3)
+ * Hành động xử lý của các lớp phòng thủ (L1/L2/L3).
+ * Backend phát sinh `'allowed' | 'blocked' | 'rate_limited'`; `'detected'` được UI God-View suy diễn cho log Attacker.
  */
-export type DefenseAction = 'allowed' | 'blocked' | 'rate_limited' | 'sanitized' | 'monitored' | (string & {});
+export type DefenseAction = 'allowed' | 'blocked' | 'rate_limited' | 'detected' | (string & {});
 
 /**
  * Tóm tắt dữ liệu payload của request/response
@@ -56,26 +57,20 @@ export interface PayloadSummary {
   /** Trích xuất nội dung body (đã che hoặc cắt ngắn nếu quá dài) */
   body_preview?: string | Record<string, unknown>;
 
-  /** Header liên quan như Content-Type, Authorization preview, User-Agent */
-  headers?: Record<string, string>;
+  /** User-Agent của client gửi request */
+  user_agent?: string;
 
-  /** URL route params (ví dụ: { id: "123" }) */
-  params?: Record<string, unknown>;
-
-  /** MIME type của payload (application/json, multipart/form-data, ...) */
-  content_type?: string;
-
-  /** Kích thước byte của payload */
-  content_length?: number;
-
-  /** Cờ đánh dấu body đã bị cắt ngắn do vượt quá giới hạn ký tự */
-  truncated?: boolean;
-
-  /** Cờ đánh dấu payload có chứa dữ liệu nhạy cảm cần ẩn */
-  has_credentials?: boolean;
-
-  /** Dấu hiệu nghi vấn được phát hiện sơ bộ tại middleware (ví dụ: shell chars ';', '|', '../') */
+  /** Dấu hiệu nghi vấn được phát hiện tại L7RuleMatcher */
   detected_patterns?: string[];
+
+  /** Chuỗi tóm tắt payload vi phạm */
+  offending_payload?: string;
+
+  /** Số lần gửi trong cửa sổ phát hiện */
+  attempts_count?: number;
+
+  /** Tốc độ request/giây ước tính */
+  rate_rps?: number;
 
   /** Cho phép các trường mở rộng linh hoạt */
   [key: string]: unknown;
@@ -121,16 +116,6 @@ export interface TelemetryLog {
   /** IP của node Server tiếp nhận request (mặc định: 172.20.0.20) */
   server_ip?: string;
 
-  /** User-Agent của client */
-  user_agent?: string;
-
-  /** Thông tin user đã đăng nhập nếu có */
-  user_id?: string | number;
-  username?: string;
-
-  /** Thông điệp lỗi nếu status_code >= 400 */
-  error_message?: string;
-
   /** Cờ cảnh báo request bất thường (dấu hiệu tấn công) */
   is_suspicious?: boolean;
 
@@ -140,7 +125,7 @@ export interface TelemetryLog {
   /** Hành động phòng thủ đã áp dụng đối với request này */
   defense_action?: DefenseAction;
 
-  /** Mã luật phát hiện L7 bị vi phạm (ví dụ: L7-SQLI-001, L7-CMDI-001) */
+  /** Mã luật phát hiện L7 bị vi phạm (ví dụ: L7-DOS-001) */
   rule_id?: string;
 
   /** Chi tiết kết quả khớp luật L7 (Rule ID, patterns, offending payload, rate_rps) */
@@ -148,16 +133,6 @@ export interface TelemetryLog {
 
   /** Dữ liệu tùy biến mở rộng khác */
   metadata?: Record<string, unknown>;
-}
-
-/**
- * Định dạng bản tin đóng gói qua WebSocket stream lên God-View Dashboard
- */
-export interface TelemetryStreamMessage<T = TelemetryLog> {
-  event: 'telemetry:log' | 'telemetry:alert' | 'telemetry:batch';
-  node: 'target-server' | 'client' | 'hacker';
-  data: T;
-  sent_at: string | number;
 }
 
 // ==========================================

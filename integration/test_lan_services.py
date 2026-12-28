@@ -224,13 +224,13 @@ class Defense(unittest.TestCase):
 
     @patch("reset_network_os.lan_request")
     def test_reset_requires_verified_agents(self, request):
-        request.side_effect = [dict(execution_mode="simulated"), {"success": True},
-                               dict(execution_mode="simulated", running=False, progress=0, round=1),
+        request.side_effect = [dict(service="attacker", execution_mode="real", status="ok"), {"success": True},
+                               dict(service="attacker", execution_mode="real", status="ok"),
                                {"scope": "target-tv2"},
                                {"success": True, "scope": "target-tv2"},
                                dict(success=True, blocked=False, syn_filter=False, managed_arp=True)]
         result = reset_lan(LAB.target, LAB.peer)
-        self.assertTrue(result["demo"])
+        self.assertTrue(result["attacker"])
         self.assertFalse(result["success"])
 
     @patch("reset_network_os.lan_request", return_value={"status": "ok"})

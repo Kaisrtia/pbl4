@@ -21,11 +21,9 @@ Tài liệu này bổ sung cho [hướng dẫn ba máy](../huong-dan-setup-demo-
 
 Lấy MAC trực tiếp trên từng máy trước khi thử nghiệm. Trên Linux dùng `ip -4 addr show` và `ip link show`. Trên Windows dùng `ipconfig /all`. Kiểm tra lại khi đổi hotspot hoặc bật MAC ngẫu nhiên.
 
-## Chọn đúng controller
+## Controller thực thi
 
-Lệnh `node attacker/dist/demo.js` phát lại vòng S1/S2/S3/S5. `attacker/src/demo.ts` khai báo `execution_mode: simulated` và không gọi các worker tấn công. Bấm Start trên giao diện đó chưa tạo ra các gói của những kịch bản này. Lưu lượng HTTP từ trình duyệt và công cụ L7 chạy riêng có thể được bắt thực tế.
-
-Controller `attacker/dist/index.js` đã chuyển S5 sang `arp_spoof.py` và gắn nhãn `execution_mode=real`. `network_replay.py` còn được giữ làm fixture cho các bài phát lại. Để chạy S5 thật, thay lệnh khởi động `demo.js` trong hướng dẫn ba máy bằng quy trình dưới đây.
+Controller `attacker/dist/index.js` chạy ở chế độ `execution_mode=real`, dùng worker `arp_spoof.py` cho kịch bản ARP Spoofing thật. Để chạy ARP Spoofing thật trên LAN, khởi động controller `attacker/dist/index.js` với file `attacker/.env` theo quy trình dưới đây.
 
 ## Mức bằng chứng cần phân biệt
 

@@ -19,7 +19,6 @@ chưa được partner triển khai. Đọc [hợp đồng Target](../docs/api/a
 S5 thật yêu cầu Attacker Linux, Scapy, iproute2 và iptables với quyền quản lý mạng.
 Xem [cấu hình LAN và kiểm chứng Wireshark](../docs/runbooks/s5-arp-lan-wireshark.md),
 [mẫu LAN](.env.lan.example) và [bài kiểm thử Docker bằng gói thật](../integration/test_s5_live.py).
-`demo.js` vẫn là giao diện phát lại. Dùng `index.js` để chạy controller thật.
 
 ## Chạy phát triển
 

@@ -24,8 +24,7 @@ COPY --from=build /app/target-app/server/node_modules ./node_modules
 COPY target-app/server/data/public ./data/public
 COPY target-app/defense/*.sh ./defense/
 RUN chmod +x ./defense/*.sh
-COPY --from=client /client/index.html /client/app.js /client/style.css ./client/
-COPY --from=client /client/assets ./client/assets
+COPY --from=client /client/dist ./client/
 ENV TARGET_CLIENT_DIR=/app/client
 COPY integration/target-entrypoint.py integration/target-health.py integration/lan_agent.py integration/lan_scope.py integration/lan_packets.py /integration/
 CMD ["python3", "/integration/target-entrypoint.py"]

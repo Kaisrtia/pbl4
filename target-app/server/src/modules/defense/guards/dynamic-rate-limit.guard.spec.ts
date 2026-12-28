@@ -138,4 +138,26 @@ describe('DynamicRateLimitGuard (Token Bucket)', () => {
     }
     expect(guard.getRecordCount()).toBeLessThanOrEqual(2000);
   });
+
+  it('prefers evicting nearly-full buckets over exhausted attacker buckets under spoofed IP flood', () => {
+    const baseMs = 1_700_000_600_000;
+    const attackerIp = '192.168.1.99';
+
+    // Attacker exhausts all 10 tokens at t=0
+    for (let i = 0; i < 5; i++) {
+      expect(guard.consume(attackerIp, 'reports', 2, baseMs, 'L7-DOS-001').allowed).toBe(true);
+    }
+    expect(guard.consume(attackerIp, 'reports', 2, baseMs, 'L7-DOS-001').allowed).toBe(false);
+
+    // 2050 rotating one-hit spoofed IPs flood immediately after (within 50ms)
+    for (let i = 0; i < 2050; i++) {
+      const spoofedIp = `10.1.${(i >> 8) & 255}.${i & 255}`;
+      guard.consume(spoofedIp, 'reports', 1, baseMs + 50, 'L7-DOS-001');
+    }
+
+    expect(guard.getRecordCount()).toBeLessThanOrEqual(2000);
+    // Exhausted attacker bucket must NOT have been evicted by one-hit spoofed IPs
+    const attackerAfterFlood = guard.consume(attackerIp, 'reports', 2, baseMs + 60, 'L7-DOS-001');
+    expect(attackerAfterFlood.allowed).toBe(false);
+  });
 });

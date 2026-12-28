@@ -680,9 +680,22 @@ app.post('/api/telemetry', async (req: Request, res: Response) => {
   lanHeartbeat.recordSighting('target_app_l7');
   telemetryBuffer.push(log);
 
+  let targetPort = 18000;
+  try {
+    const parsedTarget = new URL(config.targetAppUrl);
+    if (parsedTarget.port) {
+      targetPort = parseInt(parsedTarget.port, 10) || 18000;
+    } else {
+      targetPort = parsedTarget.protocol === 'https:' ? 443 : 80;
+    }
+  } catch {
+    targetPort = parseInt(process.env.TARGET_PORT || process.env.SERVER_PORT || '18000', 10) || 18000;
+  }
+
   const l7Detection = detectionEngine.evaluateL7Telemetry(log, defense.getLayersState(), {
     target: config.nodes.target,
     attacker: config.nodes.attacker,
+    targetPort,
   });
   if (l7Detection.rule_hit) {
     await processRuleHitsWithAutoMitigation([l7Detection.rule_hit]);
@@ -1252,23 +1265,6 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
       const stageLabel = typeof p.stage === 'string' ? `ssh (${p.stage})` : 'ssh session active';
       activateSshSessionInTree(stageLabel, 22);
       io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
-    }
-  } else if (event.scenario === 'S2' && event.execution_mode !== 'real') {
-    const cleanupPending =
-      typeof p.cleanup_pending === 'boolean'
-        ? p.cleanup_pending
-        : typeof resultObj.cleanup_pending === 'boolean'
-          ? resultObj.cleanup_pending
-          : undefined;
-    if (stepState === 'STOPPED' || (isTerminal && cleanupPending === false)) {
-      restoreCleanArpTable();
-      io.emit('NETWORK_STATE_UPDATE', { network_state: networkState, metrics: socketMetrics });
-    } else if (!defense.l1Network && p.peer_binding === 'MISMATCH') {
-      poisonArpCache();
-      io.emit('NETWORK_STATE_UPDATE', { network_state: networkState, metrics: socketMetrics });
-    } else if (defense.l1Network) {
-      restoreCleanArpTable();
-      io.emit('NETWORK_STATE_UPDATE', { network_state: networkState, metrics: socketMetrics });
     }
   }
 

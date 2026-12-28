@@ -57,7 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     httpPort, sshPort: port('TARGET_SSH_PORT', 22),
     targetAppUrl,
     telemetryUrl,
-    apiToken: (env.ATTACKER_API_TOKEN || '').trim(),
+    apiToken: (env.ATTACKER_API_TOKEN || env.LAB_ATTACKER_TOKEN || '').trim(),
     python: env.PYTHON_BIN || 'python3',
     scriptsDir: resolve(attackerRoot, 'scripts'),
     dataDir: resolve(env.ATTACKER_DATA_DIR || resolve(attackerRoot, '.data')),
@@ -74,7 +74,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
 }
 export type Config = ReturnType<typeof loadConfig>;
 export function loadEnvFiles() {
-  for (const path of [resolve(attackerRoot, '.env'), resolve(attackerRoot, '../.env')]) {
+  for (const path of [
+    resolve(attackerRoot, '.env'),
+    resolve(attackerRoot, '../.env'),
+    resolve(attackerRoot, '../integration/.env.local'),
+  ]) {
     if (existsSync(path)) process.loadEnvFile(path);
   }
 }

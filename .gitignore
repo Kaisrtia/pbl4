@@ -73,3 +73,6 @@ target-app/client/assets/icons-LICENSE.txt
 # Local developer workspace & personal notes
 local/
 TASKS_NGUYEN.md
+docs/attacks/metrics-va-realtime-god-view.md
+.agents/
+skills-lock.json

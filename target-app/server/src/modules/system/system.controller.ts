@@ -153,7 +153,6 @@ export class SystemController {
       stdout: stdout.trim(),
       stderr: stderr.trim(),
       defense_mode: 'SECURED_SANITIZED',
-      command_injection_bypassed: false,
     };
   }
 

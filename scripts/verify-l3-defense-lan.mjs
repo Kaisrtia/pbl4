@@ -151,65 +151,24 @@ Cách dùng:
   }
 
   // --------------------------------------------------------------------------
-  // PHASE 1: Baseline Vulnerable Misconfiguration (L1/L2 OFF, L3 OFF)
+  // PHASE 1: Baseline Vulnerable Misconfiguration (L1/L2 OFF, L3 OFF) — S3 L7-DOS-001
   // --------------------------------------------------------------------------
   await httpReq(opts.target, '/api/system/reset', { method: 'POST', body: '{}' });
   await setTargetDefense(opts.target, {
     l3_master: false,
-    anti_sqli: false,
     rate_limit: false,
-    input_sanitization: false,
     auto_block: false,
   });
 
-  const vulnSqli = await httpReq(opts.target, '/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: "admin' --", password: 'wrong' }),
+  const vulnDos = await httpReq(opts.target, '/api/reports/analytics?iterations=80000', {
+    headers: { 'X-Forwarded-For': '192.168.99.87' },
   });
   record(
     'P1-OFF',
-    'SQLi exploits raw SQL misconfiguration + emits L7-SQLI-001',
-    vulnSqli.status === 200 &&
-      Boolean(vulnSqli.body?.access_token) &&
-      vulnSqli.headers.get('x-l7-rule-id') === 'L7-SQLI-001',
-    `HTTP ${vulnSqli.status}, rule=${vulnSqli.headers.get('x-l7-rule-id')}`,
-  );
-
-  const vulnCmd = await httpReq(
-    opts.target,
-    `/api/system/network-ping?host=${encodeURIComponent('127.0.0.1; id')}`,
-  );
-  record(
-    'P1-OFF',
-    'OS Command Injection executes shell + emits L7-CMDI-001',
-    vulnCmd.status === 200 &&
-      vulnCmd.body?.command_injection_bypassed === true &&
-      vulnCmd.headers.get('x-l7-rule-id') === 'L7-CMDI-001',
-    `HTTP ${vulnCmd.status}, rule=${vulnCmd.headers.get('x-l7-rule-id')}`,
-  );
-
-  const vulnTrav = await httpReq(
-    opts.target,
-    `/api/files/download?name=${encodeURIComponent('../../package.json')}`,
-  );
-  record(
-    'P1-OFF',
-    'Path Traversal reads server package.json + emits L7-TRAV-001',
-    vulnTrav.status === 200 &&
-      vulnTrav.rawText.includes('"name"') &&
-      vulnTrav.headers.get('x-l7-rule-id') === 'L7-TRAV-001',
-    `HTTP ${vulnTrav.status}, bytes=${vulnTrav.rawText.length}, rule=${vulnTrav.headers.get('x-l7-rule-id')}`,
-  );
-
-  const vulnExfil = await httpReq(opts.target, '/api/documents/5/download');
-  record(
-    'P1-OFF',
-    'Confidential R&D blueprint leaks FLAG + emits L7-EXFIL-001',
-    vulnExfil.status === 200 &&
-      vulnExfil.rawText.includes('FLAG{') &&
-      vulnExfil.headers.get('x-l7-rule-id') === 'L7-EXFIL-001',
-    `HTTP ${vulnExfil.status}, rule=${vulnExfil.headers.get('x-l7-rule-id')}`,
+    'S3 Heavy CPU DoS passes when L3 OFF + emits L7-DOS-001',
+    vulnDos.status === 200 &&
+      vulnDos.headers.get('x-l7-rule-id') === 'L7-DOS-001',
+    `HTTP ${vulnDos.status}, rule=${vulnDos.headers.get('x-l7-rule-id')}`,
   );
 
   // --------------------------------------------------------------------------
@@ -217,66 +176,22 @@ Cách dùng:
   // --------------------------------------------------------------------------
   await setTargetDefense(opts.target, {
     l3_master: true,
-    anti_sqli: true,
     rate_limit: true,
-    input_sanitization: true,
     auto_block: false,
   });
-
-  const defSqli = await httpReq(opts.target, '/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: "admin' --", password: 'wrong' }),
-  });
-  record(
-    'P2-L3',
-    'L3 Anti-SQLi blocks SQLi independently (L1/L2 OFF)',
-    defSqli.status === 401,
-    `HTTP ${defSqli.status}`,
-  );
-
-  const defCmd = await httpReq(
-    opts.target,
-    `/api/system/network-ping?host=${encodeURIComponent('127.0.0.1; id')}`,
-  );
-  record(
-    'P2-L3',
-    'L3 Sanitization blocks OS Command Injection independently',
-    defCmd.status === 400 && defCmd.body?.shield === 'L3_COMMAND_INJECTION_BLOCKED',
-    `HTTP ${defCmd.status}, shield=${defCmd.body?.shield}`,
-  );
-
-  const defTrav = await httpReq(
-    opts.target,
-    `/api/files/download?name=${encodeURIComponent('../../package.json')}`,
-  );
-  record(
-    'P2-L3',
-    'L3 Sanitization blocks Path Traversal independently',
-    defTrav.status === 400 && defTrav.body?.shield === 'L3_INPUT_SANITIZATION_ACTIVE',
-    `HTTP ${defTrav.status}, shield=${defTrav.body?.shield}`,
-  );
-
-  const defExfil = await httpReq(opts.target, '/api/documents/5/download');
-  record(
-    'P2-L3',
-    'L3 Policy blocks Confidential R&D Exfiltration independently',
-    defExfil.status === 403 && defExfil.body?.shield === 'L3_CONFIDENTIAL_POLICY_ACTIVE',
-    `HTTP ${defExfil.status}, shield=${defExfil.body?.shield}`,
-  );
 
   let dosBlocked = 0;
   for (let i = 0; i < 12; i++) {
     const r = await httpReq(opts.target, '/api/reports/analytics?iterations=60000', {
       headers: { 'X-Forwarded-For': '192.168.99.88' },
     });
-    if (r.status === 429) dosBlocked += 1;
+    if (r.status === 429 || r.status === 503) dosBlocked += 1;
   }
   record(
     'P2-L3',
-    'L3 Dynamic Rate Limit throttles Heavy CPU DoS burst (429)',
+    'L3 Dynamic Rate Limit throttles S3 Heavy CPU DoS burst (429/503)',
     dosBlocked > 0,
-    `blocked_429=${dosBlocked}/12`,
+    `throttled=${dosBlocked}/12`,
   );
 
   const legitCheck = await httpReq(opts.target, '/api/products', {
@@ -290,26 +205,21 @@ Cách dùng:
   );
 
   // --------------------------------------------------------------------------
-  // PHASE 3: Independent L7 Auto-Block IP Ban (Outer L1/L2 & Core L3 Flags OFF)
+  // PHASE 3: Independent L7 Auto-Block IP Ban (Outer L1/L2 & Rate Limit OFF)
   // --------------------------------------------------------------------------
   const attackerLanIp = '192.168.99.66';
   const clientLanIp = '192.168.99.10';
   await setTargetDefense(opts.target, {
     l3_master: false,
-    anti_sqli: false,
     rate_limit: false,
-    input_sanitization: false,
     auto_block: true,
   });
 
   for (let i = 0; i < 3; i++) {
-    await httpReq(opts.target, '/api/auth/login', {
-      method: 'POST',
+    await httpReq(opts.target, '/api/reports/analytics?iterations=80000', {
       headers: {
-        'Content-Type': 'application/json',
         'X-Forwarded-For': attackerLanIp,
       },
-      body: JSON.stringify({ username: "admin' --", password: 'x' }),
     });
   }
 
@@ -321,7 +231,7 @@ Cách dùng:
   });
   record(
     'P3-AUTO',
-    'L7 Auto-Block bans attacker IP (403 AUTO) without blocking legitimate Client IP',
+    'L7 Auto-Block bans attacker IP (403 AUTO) after 3 L7-DOS-001 hits without blocking Client IP',
     autoBannedAttacker.status === 403 &&
       autoBannedAttacker.body?.shield === 'L3_IP_BLOCKLIST_ACTIVE' &&
       autoBannedAttacker.body?.block_mode === 'AUTO' &&

@@ -155,7 +155,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       const seedUsers = [
         [
           'admin',
-          'adminPassword2026!',
+          'admin',
           'admin',
           'System Administrator',
           'admin@devsec.pbl4',
@@ -194,6 +194,19 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         insert.run(...user);
       }
       this.logger.log('Default users successfully seeded.');
+    }
+
+    // Đồng bộ mật khẩu admin cũ ('adminPassword2026!') sang 'admin' cho DB đã tồn tại
+    try {
+      const updateAdmin = this.db.prepare(
+        "UPDATE users SET password = 'admin' WHERE username = 'admin' AND password = 'adminPassword2026!'",
+      );
+      const updated = updateAdmin.run();
+      if (updated.changes > 0) {
+        this.logger.log("Updated existing admin password to 'admin'.");
+      }
+    } catch {
+      // Bỏ qua nếu bảng chưa sẵn sàng
     }
 
     // Đảm bảo tài khoản engineer_user phục vụ Client Bot (W3-T3) luôn tồn tại

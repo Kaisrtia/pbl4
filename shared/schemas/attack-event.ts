@@ -9,6 +9,6 @@ export interface AttackEvent {
   target_ip: string;
   scenario: 'S1' | 'S2' | 'S3';
   event_type: 'RUN_STATE' | 'WORKER_EVENT';
-  execution_mode: 'real' | 'simulated';
+  execution_mode: 'real';
   payload: Record<string, unknown>;
 }

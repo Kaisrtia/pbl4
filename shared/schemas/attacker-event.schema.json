@@ -15,7 +15,7 @@
     "target_ip": { "type": "string" },
     "scenario": { "enum": ["S1", "S2", "S3"] },
     "event_type": { "enum": ["RUN_STATE", "WORKER_EVENT"] },
-    "execution_mode": { "enum": ["real", "simulated"] },
+    "execution_mode": { "const": "real" },
     "payload": { "type": "object" }
   },
   "allOf": [{

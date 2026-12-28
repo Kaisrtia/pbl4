@@ -45,7 +45,7 @@ export interface L7EvaluationInput {
 export interface L7EvaluationResult {
   is_suspicious: boolean;
   attack_tag?: L7RuleCategory;
-  defense_action: 'allowed' | 'blocked' | 'rate_limited' | 'monitored';
+  defense_action: 'allowed' | 'blocked' | 'rate_limited';
   rule_match?: L7RuleMatch;
 }
 

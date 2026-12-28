@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { attackerRoot, InputError, type Config } from './config.js';
@@ -8,6 +8,25 @@ import { scenarioCatalog } from './attacks/catalog.js';
 import { ConflictError, Runs, type Launch } from './services/runs.js';
 import type { L7Runner } from './services/l7.js';
 import { Telemetry } from './services/telemetry.js';
+
+const STATIC_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+function resolveStaticFile(webDir: string, pathname: string): string | null {
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const full = resolve(webDir, rel);
+  if (full !== webDir && !full.startsWith(webDir + sep)) return null;
+  if (!existsSync(full) || !statSync(full).isFile()) return null;
+  return full;
+}
 
 async function jsonBody(req: IncomingMessage) {
   if (!req.headers['content-type']?.startsWith('application/json')) throw new InputError('Content-Type must be application/json');
@@ -53,6 +72,8 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
   const runs = new Runs(config, telemetry, options.launch, options.graceMs, options.watchdogMs, options.l7Runner);
   const monitorHost = new URL(config.telemetryUrl).hostname;
 
+  const webDir = resolve(process.env.ATTACKER_WEB_DIR || join(attackerRoot, 'web/dist'));
+
   const server = createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -60,24 +81,18 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
     };
     try {
       const url = new URL(req.url || '/', 'http://localhost');
-      if (url.pathname === '/' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(readFileSync(join(attackerRoot, 'public/index.html'))); return;
-      }
-      if (url.pathname === '/app.js' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(readFileSync(join(attackerRoot, 'public/app.js'))); return;
-      }
-      if (url.pathname === '/style.css' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(readFileSync(join(attackerRoot, 'public/style.css'))); return;
-      }
-      if (url.pathname === '/vendor/agentation-toolbar.js' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end(readFileSync(join(attackerRoot, 'public/vendor/agentation-toolbar.js'))); return;
+      if (req.method === 'GET' && !url.pathname.startsWith('/api/') && url.pathname !== '/health') {
+        const staticFile = resolveStaticFile(webDir, url.pathname);
+        if (staticFile) {
+          const mime = STATIC_MIME_TYPES[extname(staticFile).toLowerCase()] || 'application/octet-stream';
+          const cache = url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-store';
+          res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': cache });
+          res.end(readFileSync(staticFile));
+          return;
+        }
       }
       if (url.pathname === '/health' && req.method === 'GET') {
-        send(200, { status: 'ok', service: 'attacker' }); return;
+        send(200, { status: 'ok', service: 'attacker', execution_mode: 'real' }); return;
       }
 
       const supplied = extractBearerToken(typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined);
@@ -110,7 +125,7 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
           target_ip: config.targetIp, ssh_port: config.sshPort, http_port: config.httpPort,
           target_app_url: config.targetAppUrl, attacker_ip: config.attackerIp, limits: config.limits,
           telemetry: telemetry.status(), journal_error: runs.journalError, corrupted_run_files: runs.corruptedFiles,
-          arp: config.arp, execution_mode: 'real', execution_modes: ['real'],
+          arp: config.arp, execution_mode: 'real',
         }); return;
       }
       if (url.pathname === '/api/v1/preflight' && req.method === 'GET') {

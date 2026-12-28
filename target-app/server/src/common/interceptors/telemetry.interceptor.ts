@@ -258,7 +258,6 @@ export class TelemetryInterceptor implements NestInterceptor {
         user_agent: req.headers['user-agent'],
         ...(ruleMatch
           ? {
-              rule_id: ruleMatch.rule_id,
               detected_patterns: ruleMatch.matched_patterns,
               offending_payload: ruleMatch.offending_payload,
               attempts_count: ruleMatch.attempts_count,
@@ -275,21 +274,17 @@ export class TelemetryInterceptor implements NestInterceptor {
         ? {
             rule_id: ruleMatch.rule_id,
             rule_match: ruleMatch,
-            metadata: {
-              layer: ruleMatch.layer,
-              rule_id: ruleMatch.rule_id,
-              rule_name: ruleMatch.rule_name,
-              severity: ruleMatch.severity,
-              threshold: ruleMatch.threshold,
-              observed_value: ruleMatch.observed_value,
-              ...(violationResult
-                ? {
+            ...(violationResult
+              ? {
+                  metadata: {
                     l7_violation_count: violationResult.violation_count,
                     l7_auto_blocked: violationResult.auto_blocked,
-                    l7_block_entry: violationResult.entry,
-                  }
-                : {}),
-            },
+                    ...(violationResult.entry
+                      ? { l7_block_entry: violationResult.entry }
+                      : {}),
+                  },
+                }
+              : {}),
           }
         : {}),
     };

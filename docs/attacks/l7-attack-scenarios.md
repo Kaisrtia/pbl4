@@ -128,7 +128,7 @@ Nguồn: [telemetry.interceptor.ts](file:///D:/Dev/SEM4/pbl4/target-app/server/s
 | `server_ip` | `"172.20.10.2"` | Địa chỉ IP của Target Server nhận request. |
 | `is_suspicious` | `true` / `false` | `true` nếu khớp rule phát hiện hoặc bị chặn. |
 | `attack_tag` | `"HEAVY_DOS"` | Nhãn loại tấn công (`NORMAL`, `SSH_CHAIN`, `ARP_SPOOF`, `HEAVY_DOS`). |
-| `defense_action` | `"rate_limited"` | Hành động phòng thủ phía server: `allowed`, `blocked`, `rate_limited`, `sanitized`, `monitored`. |
+| `defense_action` | `"rate_limited"` | Hành động phòng thủ phía server: `allowed`, `blocked`, `rate_limited` (ngoài ra UI God-View gán `detected` cho log từ Attacker khi chưa bị chặn). |
 | `rule_id` | `"L7-DOS-001"` | Mã luật bị vi phạm (chỉ có khi khớp rule hoặc bị IP Ban). |
 | `payload_summary` | `{ query, body_preview, user_agent, ... }` | Tóm tắt đầu vào của request để hiển thị gọn trên UI. |
 | `payload_summary.detected_patterns` | `["heavy_cpu_iterations>=50000", "http_429_rate_limited"]` | Các dấu hiệu cụ thể khiến request bị gắn cờ. |
@@ -139,14 +139,12 @@ Nguồn: [telemetry.interceptor.ts](file:///D:/Dev/SEM4/pbl4/target-app/server/s
 | `rule_match.observed_value` | `80000` | Giá trị đo được (số `iterations` hoặc số request). |
 | `rule_match.threshold` | `"iterations >= 50000 or >= 5 req / 5s"` | Ngưỡng kích hoạt của rule. |
 | `metadata.l7_violation_count` | `3` | Số lần vi phạm của IP trong cửa sổ `30s`. |
-| `metadata.l7_auto_blocked` | `true` | `true` nếu chính request này vừa khiến IP bị tự động cấm. |
+| `metadata.l7_auto_blocked` | `true` | `true` nếu chính request này vừa khiến IP bị tự động cấm (hoặc bị chặn bởi ban `AUTO`). |
 | `metadata.l7_ip_ban` | `true` | `true` khi request bị chặn sớm bởi `L7IpBlockGuard` (`403`). |
-| `metadata.block_mode` | `"AUTO"` / `"MANUAL"` | Chế độ cấm IP (tự động do vượt điểm rủi ro hay admin cấm tay). |
-| `metadata.hits_blocked` | `12` | Tổng số request bị chặn thêm kể từ lúc IP bị cấm. |
-| `metadata.l7_block_entry` | `{ ip, mode, reason, blocked_at, expires_at, ... }` | Bản ghi chi tiết trong Blocklist của server. |
+| `metadata.l7_block_entry` | `{ ip, mode, reason, rule_id, blocked_at, expires_at, hits_blocked, ... }` | Bản ghi chi tiết trong Blocklist của server (chứa `mode: "AUTO"/"MANUAL"`, `reason`, `expires_at`, `hits_blocked`). |
 
 ### 3.2. Log Attacker (`atk-*` và `raw_attack_event`) (M2 → M3)
-Nguồn: M2 gửi `AttackEvent` ([attack-event.ts](file:///D:/Dev/SEM4/pbl4/shared/schemas/attack-event.ts)), sau đó frontend God-View ([app.js](file:///D:/Dev/SEM4/pbl4/god-view/frontend/app.js#L3305-L3355)) chuẩn hóa thành dòng log có tiền tố `id: "atk-..."`.
+Nguồn: M2 gửi `AttackEvent` ([attack-event.ts](file:///D:/Dev/SEM4/pbl4/shared/schemas/attack-event.ts)), sau đó frontend God-View ([app.js](file:///D:/Dev/SEM4/pbl4/god-view/frontend/app.js#L3650-L3700)) chuẩn hóa thành dòng log có tiền tố `id: "atk-..."`.
 
 **Các key bên ngoài (sau khi God-View chuẩn hóa):**
 
@@ -180,7 +178,7 @@ Nguồn: M2 gửi `AttackEvent` ([attack-event.ts](file:///D:/Dev/SEM4/pbl4/shar
 | `source_ip` / `target_ip` | `"172.20.10.4"` / `"172.20.10.2"` | IP nguồn tấn công và IP mục tiêu. |
 | `scenario` | `"S3"` | Kịch bản (`S1`, `S2`, `S3`). |
 | `event_type` | `"WORKER_EVENT"` | `"RUN_STATE"` (bắt đầu/kết thúc cả run) hoặc `"WORKER_EVENT"` (từng bước/request do worker bắn). |
-| `execution_mode` | `"real"` | `"real"` (bắn thật qua mạng LAN) hoặc `"simulated"` (mô phỏng). |
+| `execution_mode` | `"real"` | Luôn là `"real"` (chạy thật qua mạng LAN). |
 | `payload.attempt` | `449` | Số thứ tự request trong `run_id` đó. |
 | `payload.status` | `200` / `429` / `403` / `503` | Mã HTTP thực tế nhận được từ M1. |
 | `payload.latency_ms` | `73` | Độ trễ (ms) từ lúc M2 gửi request đến khi nhận phản hồi. |
@@ -198,8 +196,8 @@ Nguồn: [lan-v2.ts](file:///D:/Dev/SEM4/pbl4/shared/schemas/lan-v2.ts) & [detec
 | `osi_layer` | `7` | Tầng OSI (`2`, `3`, `4`, `7`). |
 | `protocol` | `"HTTP"` | Giao thức (`ARP`, `TCP`, `UDP`, `ICMP`, `HTTP`, `SSH`, `DNS`). |
 | `src_ip` / `dst_ip` | `"172.20.10.4"` / `"172.20.10.2"` | IP nguồn và IP đích. |
-| `src_port` / `dst_port` | `null` / `18000` | Cổng nguồn/đích (nếu có). |
-| `length_bytes` | `128` | Kích thước dữ liệu tóm tắt (byte). |
+| `src_port` / `dst_port` | `null` / `18000` | Cổng nguồn/đích (với HTTP L7, `dst_port` lấy động theo cấu hình Target App / `TARGET_PORT`, mặc định `18000`). |
+| `length_bytes` / `metadata.summary_bytes` | `128` | Ước lượng kích thước (byte) của HTTP telemetry summary (không phải kích thước frame L2/TCP trên dây mạng). |
 | `http_method` / `http_path` | `"GET"` / `"/api/reports/analytics?..."` | Method và path với gói HTTP. |
 | `verdict` | `"DROPPED"` | **`OBSERVED`** (bình thường), **`FLAGGED`** (khớp rule nhưng chưa chặn), **`DROPPED`** (đã bị chặn). |
 | `matched_rule_id` | `"L7-DOS-001"` | Rule mà gói tin khớp (hoặc `null`). |
@@ -249,6 +247,16 @@ Nguồn: [correlation-engine.ts](file:///D:/Dev/SEM4/pbl4/god-view/backend/src/c
 | `verdict` | `CapturedPacketEvent` | `OBSERVED`, `FLAGGED`, `DROPPED` | Kết luận ở tầng **bắt & phân tích gói tin** (bình thường / nghi vấn / đã đánh chặn). |
 | `mitigation_applied` | `DetectionRuleHitEvent` | `NONE`, `SHIELD_BLOCKED`, `AUTO_BLOCKED`, `MANUAL_BLOCKED` | **Biện pháp giảm thiểu** nào đã áp dụng cho cảnh báo rule đó. |
 | `status` | `CoordinatedIncident` | `DETECTED`, `ESCALATED`, `WHITELIST_PROTECTED` | Trạng thái vòng đời của **sự cố gom nhóm**. |
+
+### 3.7. JSON rút gọn hiển thị trên Inspector God-View (`formatInspectorDetails`)
+Từ bản cập nhật UI mới nhất ([app.js](file:///D:/Dev/SEM4/pbl4/god-view/frontend/app.js#L2785-L2853)), khi bạn bấm vào một dòng log/gói tin để mở **Inspector**, God-View không in toàn bộ object thô nữa mà **rút gọn thành các key cốt lõi** theo 3 nhóm:
+
+1. **Packet Capture (`CapturedPacketEvent`):**
+   - `time`, `protocol`, `layer` (vd: `"L7"`), `src` (`ip:port`), `dst` (`ip:port`), `request` (`GET /api/...`), `verdict`, `blocked_by`, `rule_id`, `payload`.
+2. **Tấn công phi-HTTP (S1 `SSH`, S2 `ARP`):**
+   - `time`, `protocol`, `src_ip`, `target`, `stage`, `tag`, `defense`, `detail`.
+3. **HTTP Telemetry / S3 App DDoS:**
+   - `time`, `src_ip`, `dst_ip`, `method`, `endpoint`, `status`, `latency_ms`, `tag`, `defense`, `rule_id`, `reason`, kèm theo `query`, `params`, `body`, `detail` (hoặc `payload`).
 
 ---
 

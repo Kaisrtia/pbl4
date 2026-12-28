@@ -8,7 +8,7 @@ DynamicUser=yes
 User=pbl4-target
 WorkingDirectory=/opt/pbl4/target-app/server
 StateDirectory=pbl4-target
-Environment=PORT=18000 DATABASE_PATH=/var/lib/pbl4-target/devsec.sqlite PUBLIC_FILES_DIR=/var/lib/pbl4-target/public TARGET_CLIENT_DIR=../client
+Environment=PORT=18000 DATABASE_PATH=/var/lib/pbl4-target/devsec.sqlite PUBLIC_FILES_DIR=/var/lib/pbl4-target/public TARGET_CLIENT_DIR=../client/dist
 EnvironmentFile=/etc/pbl4/target.env
 ExecStart=/usr/bin/node dist/main.js
 LimitNOFILE=1024:1024
