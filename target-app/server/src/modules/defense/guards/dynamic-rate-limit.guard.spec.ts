@@ -1,6 +1,8 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { DynamicRateLimitGuard } from './dynamic-rate-limit.guard';
 import { IDefenseService } from '../defense.constants';
+import * as telemetryModule from '../../../common/interceptors/telemetry.interceptor';
+import { IpBlocklistService } from '../ip-blocklist.service';
 
 describe('DynamicRateLimitGuard (Token Bucket)', () => {
   let rateLimitEnabled = true;
@@ -159,5 +161,74 @@ describe('DynamicRateLimitGuard (Token Bucket)', () => {
     // Exhausted attacker bucket must NOT have been evicted by one-hit spoofed IPs
     const attackerAfterFlood = guard.consume(attackerIp, 'reports', 2, baseMs + 60, 'L7-DOS-001');
     expect(attackerAfterFlood.allowed).toBe(false);
+  });
+
+  it('emits rate_limited telemetry on 429 and escalates to blocked when IpBlocklistService auto-blocks', () => {
+    const sendSpy = vi
+      .spyOn(telemetryModule, 'sendTelemetryPayload')
+      .mockImplementation(() => undefined);
+    const mockDefense: Partial<IDefenseService> = {
+      isRateLimitEnabled: () => true,
+      isAutoBlockEnabled: () => true,
+    };
+    const recordViolation = vi
+      .fn()
+      .mockReturnValueOnce({ violation_count: 1, auto_blocked: false, entry: null })
+      .mockReturnValueOnce({
+        violation_count: 3,
+        auto_blocked: true,
+        entry: { ip: '10.0.0.99', mode: 'AUTO', reason: 'Auto-blocked' },
+      });
+    const guardWithBlocklist = new DynamicRateLimitGuard(
+      mockDefense as IDefenseService,
+      { recordViolation } as unknown as IpBlocklistService,
+    );
+
+    // Exhaust capacity (10 tokens / cost 2 = 5 requests)
+    for (let i = 0; i < 5; i++) {
+      expect(
+        guardWithBlocklist.canActivate(
+          makeCtx('/api/reports/analytics?iterations=80000', '10.0.0.99', {
+            iterations: '80000',
+          }).ctx,
+        ),
+      ).toBe(true);
+    }
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    // 6th request -> 429 rate_limited telemetry
+    expect(() =>
+      guardWithBlocklist.canActivate(
+        makeCtx('/api/reports/analytics?iterations=80000', '10.0.0.99', {
+          iterations: '80000',
+        }).ctx,
+      ),
+    ).toThrow(HttpException);
+    expect(sendSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status_code: HttpStatus.TOO_MANY_REQUESTS,
+        attack_tag: 'HEAVY_DOS',
+        defense_action: 'rate_limited',
+        rule_id: 'L7-DOS-001',
+      }),
+    );
+
+    // 7th request -> auto_blocked -> blocked telemetry
+    expect(() =>
+      guardWithBlocklist.canActivate(
+        makeCtx('/api/reports/analytics?iterations=80000', '10.0.0.99', {
+          iterations: '80000',
+        }).ctx,
+      ),
+    ).toThrow(HttpException);
+    expect(sendSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        status_code: HttpStatus.TOO_MANY_REQUESTS,
+        defense_action: 'blocked',
+        metadata: expect.objectContaining({ l7_auto_blocked: true }),
+      }),
+    );
+
+    sendSpy.mockRestore();
   });
 });

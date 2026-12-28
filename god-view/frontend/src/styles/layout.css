@@ -734,214 +734,444 @@
   background: var(--cobalt-bright);
 }
 
-/* Topology Canvas Stage */
-.topo-stage {
-  position: relative;
+/* Topology Canvas Stage (Exact Tactile 2D Isometric + 3D Digital Twin) */
+.canvas-container {
+  width: 100%;
   flex: 1 1 auto;
   min-height: 280px;
-  background: #f8fafc;
+  position: relative;
+  background-color: #f8fafc;
   overflow: hidden;
 }
 
-.topo-stage.mode-3d {
-  background: #eef4fb;
+.pe-view-switch {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid #c9d6ec;
+  border-radius: 3px;
+  background: rgba(254, 254, 255, 0.92);
+  pointer-events: none;
 }
 
-.topo-3d-host,
-.topo-3d-overlay,
-.topo-2d-canvas {
-  position: absolute;
-  inset: 0;
+.pe-view-switch.pe-view-switch-interactive {
+  pointer-events: auto;
+  gap: 2px;
+  border-radius: 999px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(8px);
+}
+
+.pe-view-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #475569;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.pe-view-switch.pe-view-switch-interactive .pe-view-pill:hover:not(.is-active):not(:disabled) {
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+}
+
+.pe-view-switch.pe-view-switch-interactive .pe-view-pill.is-active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.pe-view-switch.pe-view-switch-interactive .pe-view-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#topology-canvas {
   width: 100%;
   height: 100%;
+  display: block;
 }
 
-.topo-3d-host {
-  cursor: grab;
-  z-index: 1;
-}
-.topo-3d-host:active {
-  cursor: grabbing;
-}
-
-.topo-3d-overlay {
-  z-index: 3;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.topo-mode-switch {
+.topology-nodes {
   position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 6;
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
-.topo-mode-btn {
+.topo-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: transparent;
+  border: none;
+  padding: 4px 8px;
+  box-shadow: none;
+  pointer-events: auto;
+}
+
+.client-node {
+  top: 46%;
+  left: 9%;
+  transform: translateY(-50%);
+}
+
+.server-node {
+  top: 46%;
+  right: 12%;
+  transform: translateY(-50%);
+}
+
+.hacker-node {
+  bottom: 4%;
+  left: 41%;
+  transform: translateX(-50%);
+}
+
+.node-icon.pe-iso-device {
+  width: 98px;
+  height: 84px;
+  background: transparent;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.node-svg-icon {
+  width: 98px;
+  height: 84px;
+  overflow: visible;
+}
+
+.node-content {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1px;
+  margin-top: -3px;
+  background: #ffffff;
+  border: 1.25px solid #1e293b;
+  border-radius: 999px;
+  padding: 4px 13px;
+  box-shadow: 0 2px 0 rgba(15, 23, 42, 0.08);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.node-role {
+  display: none;
+}
+
+.node-name {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: #0f172a;
+  white-space: nowrap;
+}
+
+.node-ip {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.node-status {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 9px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 8.5px;
   font-weight: 700;
-  cursor: pointer;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  color: #059669;
+  white-space: nowrap;
 }
 
-.topo-mode-btn.is-active {
-  background: #2563eb;
-  color: #ffffff;
+.node-status::before {
+  content: '';
+  display: inline-block;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.hacker-node .node-status {
+  color: #64748b;
+}
+
+.topo-node.compromised .node-name {
+  color: #dc2626 !important;
+}
+
+.topo-node.compromised .node-content {
+  border-color: #dc2626;
+  background: #fef2f2;
+  box-shadow: 0 2px 0 rgba(220, 38, 38, 0.16);
+}
+
+.topo-node.compromised .node-status {
+  color: #dc2626;
+}
+
+/* 3D Isometric Digital Twin Stage */
+.topology-3d-host {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: none;
+  overflow: hidden;
+  cursor: grab;
+}
+
+.topology-3d-host:active {
+  cursor: grabbing;
+}
+
+.topology-3d-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.topology-3d-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  display: none;
+  overflow: hidden;
+}
+
+.canvas-container.mode-3d {
+  background-color: #eef4fb;
+}
+
+.canvas-container.mode-3d .topology-3d-host,
+.canvas-container.mode-3d .topology-3d-overlay {
+  display: block;
+}
+
+.canvas-container.mode-3d #topology-canvas {
+  display: none;
+}
+
+.canvas-container.mode-3d .topology-nodes {
+  z-index: 3;
+}
+
+.canvas-container.mode-3d .topo-node {
+  padding: 0;
+  pointer-events: none;
+}
+
+.canvas-container.mode-3d .topo-node .node-icon {
+  display: none;
+}
+
+.canvas-container.mode-3d .topo-node .node-content {
+  margin-top: 0;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(30, 41, 59, 0.18);
+  border-radius: 8px;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  backdrop-filter: blur(6px);
+  padding: 2px 7px;
+  gap: 0;
+}
+
+.canvas-container.mode-3d .topo-node .node-role {
+  display: none;
+}
+
+.canvas-container.mode-3d .topo-node .node-name {
+  font-size: 9.5px;
+  line-height: 1.15;
+}
+
+.canvas-container.mode-3d .topo-node .node-ip {
+  font-size: 8px;
+  line-height: 1.15;
+}
+
+.canvas-container.mode-3d .topo-node .node-status {
+  font-size: 7px;
+  line-height: 1.15;
+  gap: 3px;
+}
+
+.canvas-container.mode-3d .topo-node .node-status::before {
+  width: 4px;
+  height: 4px;
+}
+
+.canvas-container.mode-3d .topo-node.compromised .node-content {
+  background: rgba(254, 242, 242, 0.95);
+  border-color: rgba(220, 38, 38, 0.65);
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.16);
 }
 
 .topo-3d-toolbar {
   position: absolute;
-  right: 10px;
+  right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  z-index: 6;
-  display: flex;
+  z-index: 5;
+  display: none;
   flex-direction: column;
   align-items: center;
   gap: 3px;
   padding: 5px;
-  border-radius: 12px;
+  border-radius: 14px;
   background: rgba(255, 255, 255, 0.94);
   border: 1px solid rgba(148, 163, 184, 0.32);
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(10px);
 }
 
-.topo-tool-btn {
-  width: 28px;
-  height: 26px;
-  border: 0;
-  border-radius: 7px;
+.canvas-container.mode-3d .topo-3d-toolbar {
+  display: flex;
+}
+
+.topo-3d-tool-btn {
+  width: 30px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
+  color: #334155;
   display: grid;
   place-items: center;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 800;
   cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.topo-tool-btn:hover {
-  background: var(--cobalt-bg);
-  color: var(--cobalt-bright);
+.topo-3d-tool-btn:hover {
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
-.topo-tool-btn.is-active {
+.topo-3d-tool-btn.is-active {
   background: #2563eb;
   color: #ffffff;
 }
 
-.topo-tool-sep {
-  width: 16px;
+.topo-3d-tool-text {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.topo-3d-tool-sep {
+  width: 18px;
   height: 1px;
-  background: var(--border);
+  background: rgba(148, 163, 184, 0.35);
   margin: 2px 0;
 }
 
 .topo-3d-hint {
   position: absolute;
-  left: 10px;
+  left: 12px;
   bottom: 10px;
-  z-index: 5;
-  padding: 3px 9px;
+  z-index: 4;
+  display: none;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.86);
-  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #64748b;
   font-family: var(--font-mono);
   font-size: 9.5px;
-  color: var(--text-muted);
+  font-weight: 600;
+  letter-spacing: 0.02em;
   pointer-events: none;
+  backdrop-filter: blur(6px);
+  transition: opacity 0.5s ease;
 }
 
-/* Projected 3D & 2D Node Telemetry Pills */
-.topo-node-pill {
+.canvas-container.mode-3d .topo-3d-hint {
+  display: inline-flex;
+  align-items: center;
+}
+
+.topo-3d-hint.is-faded {
+  opacity: 0.32;
+}
+
+.topo-3d-pill {
   position: absolute;
   transform: translate(-50%, -50%);
-  z-index: 4;
-  pointer-events: none;
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
-  padding: 3px 9px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.93);
-  border: 1px solid rgba(30, 41, 59, 0.22);
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
-  white-space: nowrap;
-}
-
-.topo-node-pill.is-compromised {
-  background: rgba(254, 242, 242, 0.96);
-  border-color: var(--danger);
-}
-
-.topo-node-name {
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--text-primary);
-  line-height: 1.15;
-}
-
-.topo-node-ip {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  color: var(--text-muted);
-  line-height: 1.15;
-}
-
-.topo-node-status {
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #1e293b;
+  color: #0f172a;
   font-family: var(--font-mono);
   font-size: 7.5px;
-  font-weight: 700;
-  color: var(--safe);
-  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
-.topo-node-pill.is-compromised .topo-node-status {
-  color: var(--danger);
+.topo-3d-pill-danger {
+  border-color: #dc2626;
+  color: #991b1b;
+  background: rgba(254, 242, 242, 0.95);
 }
 
-.topo-3d-pill,
+.topo-3d-pill-amber {
+  border-color: #d97706;
+  color: #92400e;
+  background: rgba(255, 251, 235, 0.95);
+}
+
 .topo-3d-float-label {
   position: absolute;
   transform: translate(-50%, -50%);
   padding: 1px 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.94);
-  border: 1px solid #1e293b;
-  color: var(--text-primary);
+  border: 1px solid #1d4ed8;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 7.5px;
   font-weight: 800;
+  letter-spacing: 0.02em;
   white-space: nowrap;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
-}
-
-.topo-3d-pill-danger {
-  border-color: var(--danger);
-  color: var(--danger-text);
-  background: rgba(254, 242, 242, 0.95);
-}
-
-.topo-3d-pill-amber {
-  border-color: var(--warn);
-  color: var(--warn-text);
-  background: rgba(255, 251, 235, 0.95);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
 }
 
 /* ── PACKET TABLE ─────────────────────────────────────────────────────────── */

@@ -55,6 +55,21 @@ function classifyTrafficAction(log?: TelemetryLog | null): keyof TrafficActionBu
   return null;
 }
 
+// Khi L1 iptables drop gói tin S3 trước khi tới Target App, Target không gửi HTTP telemetry —
+// dùng sự kiện PROGRESS status=0 của Attacker (khi IP đang bị block) để vẫn vẽ cột Blocked.
+function isL1DroppedS3AttackEvent(
+  event: AttackEvent,
+  nodes: NodesMap,
+  autoMit: AutoMitigationState,
+): boolean {
+  if (event.scenario !== 'S3') return false;
+  const p = event.payload || {};
+  if (String(p.type || '').toUpperCase() !== 'PROGRESS') return false;
+  if (Number(p.status) !== 0) return false;
+  const srcIp = event.source_ip || nodes.attacker;
+  return autoMit.active_blocklist.some((b) => b.ip === srcIp);
+}
+
 const INITIAL_DEFENSE: DefenseLayersState = {
   l1_network: false,
   l2_os: false,
@@ -366,6 +381,15 @@ export function useGodViewStore() {
           seededTraffic[29 - ageSec][kind] += 1;
         }
       }
+      for (const ev of attackEvs) {
+        if (!isL1DroppedS3AttackEvent(ev, nextNodes, nextAutoMit)) continue;
+        const ts = parseTimestampMs(ev.timestamp);
+        if (!ts) continue;
+        const ageSec = Math.floor((nowMs - ts) / 1000);
+        if (ageSec >= 0 && ageSec < 30) {
+          seededTraffic[29 - ageSec].blocked += 1;
+        }
+      }
       currentSecTrafficRef.current = EMPTY_TRAFFIC_BUCKET();
       setTrafficTimeline(seededTraffic);
     });
@@ -388,6 +412,9 @@ export function useGodViewStore() {
 
     socket.on('ATTACK_EVENT', (event: AttackEvent) => {
       if (!isVisibleAttackEvent(event)) return;
+      if (isL1DroppedS3AttackEvent(event, nodesRef.current, autoMitRef.current)) {
+        currentSecTrafficRef.current.blocked += 1;
+      }
       const mapped = attackEventToTelemetryLog(
         event,
         nodesRef.current,

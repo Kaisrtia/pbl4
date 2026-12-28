@@ -5,10 +5,16 @@ import {
   HttpException,
   HttpStatus,
   Inject,
+  Optional,
 } from '@nestjs/common';
 import { DEFENSE_SERVICE_TOKEN, IDefenseService } from '../defense.constants';
 import { envConfig } from '../../../config/env.config';
-import { extractClientIp } from '../../../common/interceptors/telemetry.interceptor';
+import {
+  extractClientIp,
+  sendTelemetryPayload,
+} from '../../../common/interceptors/telemetry.interceptor';
+import { evaluateL7Rules } from '../../../common/rules/l7-rule-matcher';
+import { IpBlocklistService } from '../ip-blocklist.service';
 import {
   DEFAULT_HEAVY_ITERATIONS,
   parseHeavyIterations,
@@ -43,6 +49,8 @@ export class DynamicRateLimitGuard implements CanActivate {
   constructor(
     @Inject(DEFENSE_SERVICE_TOKEN)
     private readonly defenseService: IDefenseService,
+    @Optional()
+    private readonly ipBlocklistService?: IpBlocklistService,
   ) {}
 
   private resolveScopeAndCost(request: any): {
@@ -203,6 +211,74 @@ export class DynamicRateLimitGuard implements CanActivate {
     }
 
     if (!decision.allowed) {
+      const endpoint = String(request?.originalUrl || request?.url || '');
+      const method = String(request?.method || 'GET');
+      const evaluation = evaluateL7Rules({
+        method,
+        endpoint,
+        clientIp,
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        query: request?.query || {},
+        body: request?.body && typeof request.body === 'object' ? request.body : {},
+        errorBody: { shield: 'L3_RATE_LIMIT_ACTIVE' },
+      });
+      const ruleMatch = evaluation.rule_match;
+      const violationResult =
+        ruleMatch && this.ipBlocklistService
+          ? this.ipBlocklistService.recordViolation(
+              clientIp,
+              ruleMatch.rule_id,
+              ruleMatch.rule_name,
+            )
+          : null;
+
+      if (
+        violationResult?.auto_blocked &&
+        typeof response?.setHeader === 'function' &&
+        !response.headersSent
+      ) {
+        response.setHeader('X-L7-Blocked-By', 'L7_IP_BAN_AUTO');
+      }
+
+      // Đẩy ngay telemetry về God-View vì NestJS Guard chạy trước TelemetryInterceptor
+      sendTelemetryPayload({
+        timestamp: new Date().toISOString(),
+        method,
+        endpoint,
+        status_code: HttpStatus.TOO_MANY_REQUESTS,
+        response_time: 1,
+        client_ip: clientIp,
+        server_ip: process.env.TARGET_LAN_IP || envConfig.targetLanIp,
+        payload_summary: {
+          query: request?.query || {},
+          user_agent: request?.headers?.['user-agent'],
+          ...(ruleMatch
+            ? {
+                detected_patterns: ruleMatch.matched_patterns,
+                offending_payload: ruleMatch.offending_payload,
+                attempts_count: ruleMatch.attempts_count,
+                rate_rps: ruleMatch.rate_rps,
+              }
+            : {}),
+        },
+        is_suspicious: true,
+        attack_tag: evaluation.attack_tag || 'HEAVY_DOS',
+        defense_action: violationResult?.auto_blocked ? 'blocked' : 'rate_limited',
+        rule_id: ruleMatch?.rule_id || decision.ruleId,
+        ...(ruleMatch ? { rule_match: ruleMatch } : {}),
+        ...(violationResult
+          ? {
+              metadata: {
+                l7_violation_count: violationResult.violation_count,
+                l7_auto_blocked: violationResult.auto_blocked,
+                ...(violationResult.entry
+                  ? { l7_block_entry: violationResult.entry }
+                  : {}),
+              },
+            }
+          : {}),
+      });
+
       throw new HttpException(
         {
           statusCode: HttpStatus.TOO_MANY_REQUESTS,

@@ -122,7 +122,6 @@ export function App() {
   });
 
   const requestedRunRef = useRef<string | null>(null);
-  const tokenInputRef = useRef<HTMLInputElement>(null);
   const consoleScrollRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const splitTopRef = useRef<HTMLDivElement>(null);
@@ -386,18 +385,6 @@ export function App() {
 
         <nav className="sb-nav">
           <div>
-            <div className="sb-group-label">TARGET</div>
-            <button
-              type="button"
-              className="sb-item"
-              onClick={() => tokenInputRef.current?.focus()}
-            >
-              <Radar size={14} aria-hidden="true" />
-              <span className="sb-item-text">Preflight / Conn</span>
-            </button>
-          </div>
-
-          <div>
             <div className="sb-group-label">SCENARIOS ({scenarios.length})</div>
             {scenarios.map((sc) => {
               const Icon = sc.id === 'S1' ? Terminal : sc.id === 'S2' ? Radar : Cpu;
@@ -451,7 +438,6 @@ export function App() {
               API Token
             </label>
             <input
-              ref={tokenInputRef}
               id="attacker-api-token"
               type="password"
               autoComplete="off"
