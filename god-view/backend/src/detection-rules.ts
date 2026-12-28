@@ -7,6 +7,8 @@ import type {
   OsiLayerNumber,
   PacketProtocol,
   PacketVerdict,
+  SshAuditEvent,
+  SshTrackedSession,
   TelemetryLog,
   ThreeLayerDefenseState,
 } from '@shared/schemas';
@@ -95,13 +97,13 @@ export function createDefaultDetectionRules(): DetectionRuleDefinition[] {
     },
     {
       rule_id: 'L1-SSH-001',
-      name: 'Unauthorized SSH Access to Server (S1)',
-      description: 'Phát hiện phiên SSH từ máy tấn công kết nối vào cổng 22 của Target Server.',
+      name: 'Leaked SSH Key / Unauthorized SSH Access (S1)',
+      description: 'Phát hiện phiên SSH từ IP ngoài Whitelist, ngoài giờ làm việc, client tự động hoặc SFTP/exec bất thường theo SSH Key Fingerprint.',
       attack_category: 'SSH_CHAIN',
       defense_layer: 'L2_OS',
       osi_layer: 'OS',
-      metric: 'ssh_session_attempt',
-      threshold_label: 'SSH connection from attacker >= 1',
+      metric: 'ssh_context_anomaly',
+      threshold_label: 'Non-whitelist IP / Fingerprint anomaly >= 1',
       threshold_value: 1,
       window_sec: 10,
       severity: 'HIGH',
@@ -810,6 +812,41 @@ export class DetectionRulesEngine {
     }
 
     return newHits;
+  }
+
+  evaluateSshAuditEvent(
+    event: SshAuditEvent,
+    session: SshTrackedSession,
+    defenseState: ThreeLayerDefenseState,
+    targetIp: string,
+  ): DetectionRuleHitEvent | null {
+    const sshRule = this.rules.get('L1-SSH-001');
+    if (!sshRule || !sshRule.enabled) return null;
+    if (!session.suspicious && event.event_type !== 'AUTH_FAILED') return null;
+
+    const blocked = event.event_type === 'AUTH_FAILED' || Boolean(session.contained || defenseState.l2_os);
+    const anomalyLabel = session.anomalies.length > 0 ? session.anomalies.join('+') : event.event_type;
+    const fpLabel = session.fingerprint ? ` [${session.fingerprint.slice(0, 19)}…]` : '';
+    const detail =
+      event.command ||
+      (event.file_path ? `SFTP ${event.file_path}` : `${event.event_type} ${session.user}@${session.src_ip}${fpLabel}`);
+
+    return this.recordRuleHit(sshRule, {
+      src_ip: session.src_ip,
+      dst_ip: targetIp,
+      observed_value: `${anomalyLabel}${fpLabel}`,
+      payload_preview: detail.slice(0, 180),
+      mitigation_applied: blocked ? 'SHIELD_BLOCKED' : 'NONE',
+      timestamp: event.timestamp,
+      cooldownKey: `ssh-audit:${session.session_id}:${event.event_type}`,
+      cooldownMs: event.event_type === 'AUTH_ACCEPTED' || event.event_type === 'SFTP_ACCESS' ? 0 : 1200,
+      metadata: {
+        session_id: session.session_id,
+        fingerprint: session.fingerprint,
+        anomalies: session.anomalies,
+        event_type: event.event_type,
+      },
+    });
   }
 
   evaluateAttackEvent(

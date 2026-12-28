@@ -1,5 +1,7 @@
 import type {
+  AuthorizedKeySummary,
   AutoMitigationState,
+  BackdoorScanReport,
   DefenseLayerId,
   DetectionRuleDefinition,
   DetectionRuleHitEvent,
@@ -97,6 +99,7 @@ export class TargetDefense {
   currentState: DefenseStateFlags | null = null;
   l1Network: boolean = false;
   l2Os: boolean = false;
+  l2AgentSynced: boolean = false;
 
   private targetUrl: string;
   private targetAgentUrl: string;
@@ -754,6 +757,21 @@ export class TargetDefense {
     };
   }
 
+  /**
+   * Effective layers state for rule verdicts: prevents false "DROPPED/SHIELD_BLOCKED" on SSH
+   * when L2 toggle was clicked locally while Target Defense Agent (:18080) was offline/unsynced.
+   */
+  getEffectiveLayersState(): ThreeLayerDefenseState {
+    const l2Enforced = this.l2Os && (!this.targetAgentUrl || this.l2AgentSynced);
+    return {
+      l1_network: this.l1Network,
+      l2_os: l2Enforced,
+      l3_app: this.state,
+      l3_subflags: this.currentState ? { rate_limit: this.currentState.rate_limit } : null,
+      updated_at: new Date().toISOString(),
+    };
+  }
+
   setLayer(layer: 'l1' | 'l2', enabled?: boolean): boolean {
     if (layer === 'l1') {
       this.l1Network = typeof enabled === 'boolean' ? enabled : !this.l1Network;
@@ -770,8 +788,17 @@ export class TargetDefense {
   async setLayerAndSync(
     layer: 'l1' | 'l2',
     enabled?: boolean,
-  ): Promise<{ active: boolean; agent_synced: boolean; agent_error?: string }> {
+  ): Promise<{
+    active: boolean;
+    agent_synced: boolean;
+    agent_error?: string;
+    ssh_policy_mode?: string | null;
+    killed_pids?: number[];
+  }> {
     const active = this.setLayer(layer, enabled);
+    if (layer === 'l2' && !active) {
+      this.l2AgentSynced = false;
+    }
     if (!this.targetAgentUrl) {
       return { active, agent_synced: false };
     }
@@ -785,6 +812,7 @@ export class TargetDefense {
       const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       const explicitReject = body !== null && body.success === false;
       if (!res.ok || explicitReject) {
+        if (layer === 'l2') this.l2AgentSynced = false;
         const detail =
           (typeof body?.message === 'string' && body.message) ||
           (typeof body?.error === 'string' && body.error) ||
@@ -793,11 +821,182 @@ export class TargetDefense {
         console.warn(`[TargetDefense] ${agentError}`);
         return { active, agent_synced: false, agent_error: agentError };
       }
-      return { active, agent_synced: true };
+      if (layer === 'l2') this.l2AgentSynced = true;
+      return {
+        active,
+        agent_synced: true,
+        ssh_policy_mode: typeof body?.ssh_policy_mode === 'string' ? body.ssh_policy_mode : null,
+        killed_pids: Array.isArray(body?.killed_pids) ? (body.killed_pids as number[]) : [],
+      };
     } catch {
+      if (layer === 'l2') this.l2AgentSynced = false;
       // Agent offline / standalone Docker mode -> giữ nguyên trạng thái cục bộ
       return { active, agent_synced: false };
     }
+  }
+
+  /**
+   * Real SSH Incident Response proxies to Machine 1 Defense Agent (:18080)
+   */
+  async fetchTargetSshStatus(): Promise<{
+    reachable: boolean;
+    ssh_user?: string;
+    authorized_keys?: AuthorizedKeySummary[];
+    authorized_keys_backup_active?: boolean;
+    ssh_policy_active?: boolean;
+    ssh_policy_mode?: string | null;
+    blocked?: boolean;
+    active_peer_pids?: number[];
+  }> {
+    if (!this.targetAgentUrl) return { reachable: false };
+    try {
+      const res = await fetch(`${this.targetAgentUrl}/api/ssh/status`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!res.ok) return { reachable: false };
+      const data = (await res.json()) as Record<string, unknown>;
+      return {
+        reachable: true,
+        ssh_user: typeof data.ssh_user === 'string' ? data.ssh_user : undefined,
+        authorized_keys: Array.isArray(data.authorized_keys) ? (data.authorized_keys as AuthorizedKeySummary[]) : [],
+        authorized_keys_backup_active: Boolean(data.authorized_keys_backup_active),
+        ssh_policy_active: Boolean(data.ssh_policy_active),
+        ssh_policy_mode: typeof data.ssh_policy_mode === 'string' ? data.ssh_policy_mode : null,
+        blocked: Boolean(data.blocked),
+        active_peer_pids: Array.isArray(data.active_peer_pids) ? (data.active_peer_pids as number[]) : [],
+      };
+    } catch {
+      return { reachable: false };
+    }
+  }
+
+  async containSshSession(ip: string, reason?: string): Promise<{
+    blocked: boolean;
+    agent_synced: boolean;
+    killed_pids: number[];
+    ssh_policy_mode: string | null;
+    entry: IpBlockEntry | null;
+  }> {
+    let agentSynced = false;
+    let killedPids: number[] = [];
+    let sshPolicyMode: string | null = null;
+
+    // 1. Block IP on L1 iptables + L3 blocklist (honors whitelist)
+    let entry: IpBlockEntry | null = null;
+    if (ip && !this.isWhitelisted(ip)) {
+      const res = await this.blockIp({
+        ip,
+        reason: reason || 'SSH Incident Containment (iptables DROP :22 + Kill active session)',
+        source: 'MANUAL_ADMIN',
+        enforcement: 'BOTH',
+        rule_id: 'L1-SSH-001',
+      });
+      entry = res.entry;
+    }
+
+    // 2. Kill active sshd session & enforce L2 sshd_config.d policy on Target Agent
+    this.l2Os = true;
+    if (this.targetAgentUrl) {
+      try {
+        const res = await fetch(`${this.targetAgentUrl}/api/ssh/contain`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+          signal: AbortSignal.timeout(2000),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as Record<string, unknown>;
+          agentSynced = true;
+          this.l2AgentSynced = true;
+          killedPids = Array.isArray(data.killed_pids) ? (data.killed_pids as number[]) : [];
+          sshPolicyMode = typeof data.ssh_policy_mode === 'string' ? data.ssh_policy_mode : null;
+        }
+      } catch {
+        agentSynced = false;
+      }
+    }
+    return {
+      blocked: Boolean(entry || agentSynced),
+      agent_synced: agentSynced,
+      killed_pids: killedPids,
+      ssh_policy_mode: sshPolicyMode,
+      entry,
+    };
+  }
+
+  async revokeSshKey(fingerprint: string): Promise<{
+    agent_synced: boolean;
+    revoked_count: number;
+    killed_pids: number[];
+    authorized_keys: AuthorizedKeySummary[];
+    backup_active: boolean;
+  }> {
+    if (!this.targetAgentUrl) {
+      throw new Error('Chưa cấu hình Target Defense Agent (:18080) để thu hồi khóa.');
+    }
+    const res = await fetch(`${this.targetAgentUrl}/api/ssh/keys/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fingerprint }),
+      signal: AbortSignal.timeout(2000),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok || data.success === false) {
+      throw new Error(typeof data.message === 'string' ? data.message : `Target Agent trả HTTP ${res.status}`);
+    }
+    return {
+      agent_synced: true,
+      revoked_count: Number(data.revoked_count ?? 0),
+      killed_pids: Array.isArray(data.killed_pids) ? (data.killed_pids as number[]) : [],
+      authorized_keys: Array.isArray(data.authorized_keys) ? (data.authorized_keys as AuthorizedKeySummary[]) : [],
+      backup_active: Boolean(data.backup_active),
+    };
+  }
+
+  async addSshPublicKey(publicKey: string): Promise<{
+    agent_synced: boolean;
+    added: boolean;
+    duplicate: boolean;
+    authorized_keys: AuthorizedKeySummary[];
+    backup_active: boolean;
+  }> {
+    if (!this.targetAgentUrl) {
+      throw new Error('Chưa cấu hình Target Defense Agent (:18080) để nạp Public Key.');
+    }
+    const res = await fetch(`${this.targetAgentUrl}/api/ssh/keys/add`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ public_key: publicKey }),
+      signal: AbortSignal.timeout(2000),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok || data.success === false) {
+      throw new Error(typeof data.message === 'string' ? data.message : `Target Agent trả HTTP ${res.status}`);
+    }
+    return {
+      agent_synced: true,
+      added: Boolean(data.added),
+      duplicate: Boolean(data.duplicate),
+      authorized_keys: Array.isArray(data.authorized_keys) ? (data.authorized_keys as AuthorizedKeySummary[]) : [],
+      backup_active: Boolean(data.backup_active),
+    };
+  }
+
+  async scanTargetBackdoors(): Promise<{ agent_synced: boolean; report: BackdoorScanReport }> {
+    if (!this.targetAgentUrl) {
+      throw new Error('Chưa cấu hình Target Defense Agent (:18080) để quét Backdoor.');
+    }
+    const res = await fetch(`${this.targetAgentUrl}/api/ssh/backdoor-scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(3500),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok || data.success === false || !data.report) {
+      throw new Error(typeof data.message === 'string' ? data.message : `Target Agent trả HTTP ${res.status}`);
+    }
+    return { agent_synced: true, report: data.report as BackdoorScanReport };
   }
 
   /**
@@ -810,6 +1009,7 @@ export class TargetDefense {
   async resetTargetAndLayers(): Promise<ThreeMachineResetResult> {
     this.l1Network = false;
     this.l2Os = false;
+    this.l2AgentSynced = false;
     this.blocklist.clear();
     this.inFlightBlocks.clear();
     this.lastReactionMs = null;

@@ -20,12 +20,14 @@ import type {
   CapturedPacketEvent,
   DetectionRuleHitEvent,
   IpBlockEnforcementLayer,
+  SshAuditEvent,
 } from '@shared/schemas';
 import type { AttackEvent } from '@shared/schemas/attack-event';
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 import { TargetDefense, isDefenseSubFlag, isDefenseLayerId } from './defense';
 import { MultiLayerCorrelationEngine } from './correlation-engine';
+import { SshSecurityMonitor, validateAdminPublicKeyInput } from './ssh-monitor';
 
 const app = express();
 const server = http.createServer(app);
@@ -48,6 +50,8 @@ const defense = new TargetDefense(initialLanEndpoints.target_app_url, {
 });
 const detectionEngine = new DetectionRulesEngine({ maxPackets: 300, maxHits: 200 });
 const correlationEngine = new MultiLayerCorrelationEngine({ windowMs: 25_000 });
+const sshMonitor = new SshSecurityMonitor();
+sshMonitor.setWhitelistIps(initialLanEndpoints.whitelist_ips);
 const pendingEscalationIps = new Set<string>();
 let correlationDirty = false;
 let isResettingLab = false;
@@ -76,6 +80,12 @@ function broadcastCorrelation() {
 function broadcastAutoMitigation() {
   io.emit('AUTO_MITIGATION_UPDATE', {
     auto_mitigation: defense.getAutoMitigationState(),
+  });
+}
+
+function broadcastSshSecurity() {
+  io.emit('SSH_SECURITY_UPDATE', {
+    ssh_security: sshMonitor.getSnapshot(),
   });
 }
 
@@ -797,6 +807,7 @@ function clearLocalTelemetryState() {
   resetOsL7State();
   detectionEngine.reset();
   correlationEngine.reset();
+  sshMonitor.reset();
   pendingEscalationIps.clear();
   correlationDirty = false;
 }
@@ -839,6 +850,7 @@ async function performFullLabReset(): Promise<LabResetSummary> {
     broadcastDefense();
     broadcastAutoMitigation();
     broadcastCorrelation();
+    broadcastSshSecurity();
     io.emit('GOD_VIEW_RESET', {
       message: `Khôi phục trạng thái sạch toàn Lab (1-Touch Reset) hoàn tất trong ${elapsedMs}ms.`,
       timestamp: now,
@@ -855,6 +867,7 @@ async function performFullLabReset(): Promise<LabResetSummary> {
       defense_layers: defense.getLayersState(),
       detection_snapshot: detectionEngine.getSnapshot(),
       auto_mitigation: defense.getAutoMitigationState(),
+      ssh_security: sshMonitor.getSnapshot(),
       incidents: correlationEngine.getIncidents(),
       correlation_summary: correlationEngine.getSummary(),
     });
@@ -1126,10 +1139,24 @@ app.post('/api/defense/toggle', async (req: Request, res: Response) => {
   }
 
   if (layer === 'l1' || layer === 'l2') {
-    const { active: newLayerState, agent_synced, agent_error } = await defense.setLayerAndSync(layer, enabled);
+    const { active: newLayerState, agent_synced, agent_error, ssh_policy_mode, killed_pids } =
+      await defense.setLayerAndSync(layer, enabled);
+    if (layer === 'l2') {
+      defense.l2AgentSynced = agent_synced;
+      sshMonitor.setL2SshPolicyActive(newLayerState && agent_synced);
+      sshMonitor.setEnforcementStatus({
+        agentReachable: agent_synced,
+        l2AgentSynced: agent_synced,
+        sshPolicyMode: newLayerState && agent_synced ? (ssh_policy_mode ?? 'sshd_dropin') : null,
+      });
+      if (Array.isArray(killed_pids) && killed_pids.length > 0) {
+        sshMonitor.recordKilledPids(killed_pids.length);
+      }
+      broadcastSshSecurity();
+    }
     applyLayerSideEffects(layer, newLayerState);
     broadcastDefense();
-    const label = layer === 'l1' ? 'Khiên Mạng L1 (Static ARP & iptables)' : 'Khiên HĐH L2 (SSH Access Control)';
+    const label = layer === 'l1' ? 'Khiên Mạng L1 (Static ARP & iptables)' : 'Khiên HĐH L2 (Real SSH Access Control)';
     res.json({
       success: true,
       layer,
@@ -1228,14 +1255,15 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
   const p = (event.payload || {}) as Record<string, unknown>;
   const stepState = String(p.state || p.type || '').toUpperCase();
 
-  const atkRuleHit = detectionEngine.evaluateAttackEvent(event, defense.getLayersState());
+  const effectiveDefenseState = defense.getEffectiveLayersState();
+  const atkRuleHit = detectionEngine.evaluateAttackEvent(event, effectiveDefenseState);
   if (atkRuleHit) await processRuleHitsWithAutoMitigation([atkRuleHit]);
   await flushCorrelationEscalations();
   if (isResettingLab || requestResetEpoch !== labResetEpoch) {
     res.status(200).json({ success: true, ignored_during_reset: true });
     return;
   }
-  const atkPacket = detectionEngine.recordAttackEventPacket(event, defense.getLayersState(), atkRuleHit);
+  const atkPacket = detectionEngine.recordAttackEventPacket(event, defense.getEffectiveLayersState(), atkRuleHit);
 
   const resultObj =
     typeof p.result === 'object' && p.result !== null ? (p.result as Record<string, unknown>) : {};
@@ -1245,6 +1273,83 @@ app.post('/api/events/attack', async (req: Request, res: Response) => {
 
   if (event.scenario === 'S1') {
     const blocked = Boolean(defense.l2Os || outcomeBlocked);
+    const measurements =
+      typeof p.measurements === 'object' && p.measurements !== null
+        ? (p.measurements as Record<string, unknown>)
+        : {};
+    const stageName = typeof p.stage === 'string' ? p.stage : '';
+    const s1SessionId = `s1-${event.run_id.slice(0, 8)}-${event.source_ip}`;
+    if (stageName === '1_SSH_BANNER') {
+      sshMonitor.ingestEvent({
+        timestamp: event.timestamp,
+        event_type: 'CLIENT_BANNER',
+        src_ip: event.source_ip,
+        user: 'ssh-peer',
+        client_banner: 'paramiko (S1 automated worker)',
+        session_id: s1SessionId,
+      });
+      broadcastSshSecurity();
+    } else if (stageName === '2_SSH_CONNECTED') {
+      sshMonitor.ingestEvent({
+        timestamp: event.timestamp,
+        event_type: 'AUTH_ACCEPTED',
+        src_ip: event.source_ip,
+        user: typeof measurements.hostname === 'string' ? `uid:${measurements.uid ?? '?'}@${measurements.hostname}` : 'lab',
+        key_type: typeof measurements.auth_method === 'string' ? measurements.auth_method : 'publickey',
+        client_banner: 'paramiko (S1 automated worker)',
+        session_id: s1SessionId,
+      });
+      sshMonitor.ingestEvent({
+        timestamp: event.timestamp,
+        event_type: 'COMMAND_EXEC',
+        src_ip: event.source_ip,
+        user: typeof measurements.hostname === 'string' ? `uid:${measurements.uid ?? '?'}@${measurements.hostname}` : 'lab',
+        command: 'python3 -u - (OS identity & path discovery)',
+        session_id: s1SessionId,
+      });
+      broadcastSshSecurity();
+    } else if (stageName === '3_FILE_EXTRACTED') {
+      sshMonitor.ingestEvent({
+        timestamp: event.timestamp,
+        event_type: 'SFTP_ACCESS',
+        src_ip: event.source_ip,
+        user: 'lab',
+        command: `sftp read ${String(measurements.remote_path || measurements.filename || '')} (${measurements.size_bytes ?? '?'}B)`,
+        file_path: typeof measurements.remote_path === 'string' ? measurements.remote_path : null,
+        session_id: s1SessionId,
+      });
+      broadcastSshSecurity();
+    } else if (stageName === '3B_BACKDOOR_PLANTED') {
+      sshMonitor.ingestEvent({
+        timestamp: event.timestamp,
+        event_type: 'COMMAND_EXEC',
+        src_ip: event.source_ip,
+        user: 'lab',
+        command: `BACKDOOR PLANTED: injected ${String(measurements.backdoor_comment || 'ssh-key')} into authorized_keys + bind 127.0.0.1:${measurements.backdoor_port ?? 4444}`,
+        session_id: s1SessionId,
+      });
+      broadcastSshSecurity();
+    } else if (outcomeBlocked) {
+      sshMonitor.ingestEvent({
+        timestamp: event.timestamp,
+        event_type: 'AUTH_FAILED',
+        src_ip: event.source_ip,
+        user: 'lab',
+        key_type: 'publickey-rejected',
+        session_id: s1SessionId,
+      });
+      broadcastSshSecurity();
+    } else if (isTerminal) {
+      sshMonitor.ingestEvent({
+        timestamp: event.timestamp,
+        event_type: 'SESSION_CLOSED',
+        src_ip: event.source_ip,
+        user: 'lab',
+        session_id: s1SessionId,
+      });
+      broadcastSshSecurity();
+    }
+
     if (isTerminal) {
       if (osL7State.reverse_shell.active) clearSshSessionInTree();
       io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
@@ -1329,7 +1434,7 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
 
   for (const item of rawList.slice(0, 100)) {
     try {
-      const defenseState = defense.getLayersState();
+      const defenseState = defense.getEffectiveLayersState();
       const srcIpBlocked = typeof item?.src_ip === 'string' && defense.isIpBlocked(item.src_ip);
       let normalizedItem: Partial<CapturedPacketEvent> =
         srcIpBlocked && item.verdict !== 'DROPPED'
@@ -1431,6 +1536,17 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
     packets: acceptedPackets,
     packet_stats: detectionEngine.getPacketStats(),
   });
+
+  let droppedPort22 = 0;
+  for (const pkt of acceptedPackets) {
+    if (pkt.verdict === 'DROPPED' && (pkt.dst_port === 22 || pkt.protocol === 'SSH')) {
+      droppedPort22 += 1;
+    }
+  }
+  if (droppedPort22 > 0) {
+    sshMonitor.recordDroppedPort22Packet(droppedPort22);
+    broadcastSshSecurity();
+  }
 
   for (const pkt of acceptedPackets) {
     if (pkt.protocol === 'ARP' && pkt.arp_opcode === 'REPLY' && pkt.matched_rule_id === 'L1-ARP-001') {
@@ -1587,6 +1703,10 @@ app.post('/api/defense/blocklist/block', async (req: Request, res: Response) => 
       enforcement: result.entry.enforcement,
       l1ShieldEnabled: defense.l1Network,
     });
+    if (result.l1_synced) {
+      sshMonitor.setEnforcementStatus({ agentReachable: true, iptablesBanActive: true });
+      broadcastSshSecurity();
+    }
     broadcastAutoMitigation();
     if (escalatedIncident) broadcastCorrelation();
     res.status(200).json({
@@ -1610,6 +1730,10 @@ app.post('/api/defense/blocklist/unblock', async (req: Request, res: Response) =
     return;
   }
   const result = await defense.unblockIp(ip);
+  if (result.l1_synced) {
+    sshMonitor.setEnforcementStatus({ iptablesBanActive: false });
+    broadcastSshSecurity();
+  }
   broadcastAutoMitigation();
   res.status(200).json({
     success: true,
@@ -1621,6 +1745,10 @@ app.post('/api/defense/blocklist/unblock', async (req: Request, res: Response) =
 
 app.delete('/api/defense/blocklist', async (_req: Request, res: Response) => {
   const result = await defense.clearBlocklist();
+  if (result.l1_synced) {
+    sshMonitor.setEnforcementStatus({ iptablesBanActive: false });
+    broadcastSshSecurity();
+  }
   broadcastAutoMitigation();
   res.status(200).json({
     success: true,
@@ -1630,13 +1758,249 @@ app.delete('/api/defense/blocklist', async (_req: Request, res: Response) => {
   });
 });
 
+// ==========================================
+// SSH LEAKED-KEY SIEM, CONTAINMENT, KEY LIFECYCLE & BACKDOOR SCAN APIs
+// ==========================================
+
+app.post('/api/telemetry/ssh', async (req: Request, res: Response) => {
+  if (isResettingLab) {
+    res.status(200).json({ success: true, ignored_during_reset: true });
+    return;
+  }
+  const requestResetEpoch = labResetEpoch;
+  const body = req.body;
+  const rawList: Partial<SshAuditEvent>[] = Array.isArray(body?.events)
+    ? body.events
+    : Array.isArray(body)
+      ? body
+      : body && typeof body === 'object'
+        ? [body]
+        : [];
+  if (rawList.length === 0) {
+    res.status(400).json({ success: false, message: 'Payload SSH audit trống.' });
+    return;
+  }
+
+  const hits: DetectionRuleHitEvent[] = [];
+  let accepted = 0;
+
+  for (const raw of rawList.slice(0, 100)) {
+    if (!raw || typeof raw !== 'object' || !raw.event_type || !raw.src_ip) continue;
+    const ev: SshAuditEvent = {
+      schema_version: '2.0',
+      event_id: typeof raw.event_id === 'string' ? raw.event_id : undefined,
+      timestamp: typeof raw.timestamp === 'string' && raw.timestamp ? raw.timestamp : new Date().toISOString(),
+      event_type: raw.event_type,
+      src_ip: String(raw.src_ip),
+      src_port: typeof raw.src_port === 'number' ? raw.src_port : null,
+      user: typeof raw.user === 'string' && raw.user ? raw.user : 'unknown',
+      fingerprint: typeof raw.fingerprint === 'string' ? raw.fingerprint : null,
+      key_type: typeof raw.key_type === 'string' ? raw.key_type : null,
+      client_banner: typeof raw.client_banner === 'string' ? raw.client_banner : null,
+      pid: typeof raw.pid === 'number' ? raw.pid : null,
+      session_id: typeof raw.session_id === 'string' ? raw.session_id : null,
+      command: typeof raw.command === 'string' ? raw.command : null,
+      file_path: typeof raw.file_path === 'string' ? raw.file_path : null,
+      raw_line: typeof raw.raw_line === 'string' ? raw.raw_line : null,
+    };
+    const { session } = sshMonitor.ingestEvent(ev);
+    accepted += 1;
+
+    if (session.active && session.suspicious && !defense.l2Os) {
+      activateSshSessionInTree(
+        ev.command || `SSH ${session.user}@${session.src_ip}${session.fingerprint ? ` (${session.fingerprint.slice(0, 16)}…)` : ''}`,
+        22,
+      );
+      io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
+    } else if (ev.event_type === 'SESSION_CLOSED' && osL7State.reverse_shell.active) {
+      clearSshSessionInTree();
+      io.emit('OS_L7_STATE_UPDATE', { os_l7_state: osL7State, metrics: socketMetrics });
+    }
+
+    const hit = detectionEngine.evaluateSshAuditEvent(ev, session, defense.getEffectiveLayersState(), config.nodes.target);
+    if (hit) hits.push(hit);
+  }
+
+  if (accepted === 0) {
+    res.status(400).json({ success: false, message: 'Không có bản tin SSH audit hợp lệ.' });
+    return;
+  }
+
+  if (hits.length > 0) {
+    const mit = await processRuleHitsWithAutoMitigation(hits);
+    if (mit.blockedIps.size > 0) {
+      for (const ip of mit.blockedIps) sshMonitor.markIpContained(ip);
+    }
+  }
+  await flushCorrelationEscalations();
+  if (isResettingLab || requestResetEpoch !== labResetEpoch) {
+    res.status(200).json({ success: true, ignored_during_reset: true });
+    return;
+  }
+
+  broadcastSshSecurity();
+  res.status(200).json({
+    success: true,
+    ingested_count: accepted,
+    rule_hits_count: hits.length,
+    ssh_security: sshMonitor.getSnapshot(),
+  });
+});
+
+app.get('/api/ssh/overview', async (_req: Request, res: Response) => {
+  const remote = await defense.fetchTargetSshStatus();
+  if (remote.reachable) {
+    sshMonitor.syncTargetSshStatus({
+      authorized_keys: remote.authorized_keys,
+      authorized_keys_backup_active: remote.authorized_keys_backup_active,
+      ssh_policy_active: remote.ssh_policy_active,
+      ssh_policy_mode: remote.ssh_policy_mode,
+      blocked: remote.blocked,
+      agent_reachable: true,
+    });
+  } else {
+    sshMonitor.setEnforcementStatus({ agentReachable: false });
+  }
+  res.status(200).json({
+    success: true,
+    agent_reachable: remote.reachable,
+    ssh_user: remote.ssh_user || null,
+    ssh_policy_mode: remote.ssh_policy_mode || null,
+    active_peer_pids: remote.active_peer_pids || [],
+    ssh_security: sshMonitor.getSnapshot(),
+  });
+});
+
+app.post('/api/ssh/contain', async (req: Request, res: Response) => {
+  const { ip, reason } = req.body || {};
+  const targetIp = typeof ip === 'string' && ip.trim() ? ip.trim() : config.nodes.attacker;
+  try {
+    const outcome = await defense.containSshSession(
+      targetIp,
+      typeof reason === 'string' && reason.trim() ? reason.trim() : undefined,
+    );
+    sshMonitor.markIpContained(targetIp);
+    sshMonitor.setEnforcementStatus({
+      agentReachable: outcome.agent_synced,
+      l2AgentSynced: outcome.agent_synced,
+      sshPolicyMode: outcome.ssh_policy_mode,
+      iptablesBanActive: outcome.blocked && outcome.agent_synced,
+    });
+    sshMonitor.recordKilledPids(outcome.killed_pids.length);
+    applyLayerSideEffects('l2', true);
+    broadcastDefense();
+    broadcastAutoMitigation();
+    broadcastSshSecurity();
+    res.status(200).json({
+      success: true,
+      message: `Đã cô lập phiên SSH từ ${targetIp} (iptables DROP :22 + L2 SSH policy + kill ${outcome.killed_pids.length} PID).`,
+      ...outcome,
+      ssh_security: sshMonitor.getSnapshot(),
+    });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Không thể cô lập phiên SSH.',
+    });
+  }
+});
+
+app.post('/api/ssh/keys/revoke', async (req: Request, res: Response) => {
+  const { fingerprint } = req.body || {};
+  if (typeof fingerprint !== 'string' || !fingerprint.startsWith('SHA256:')) {
+    res.status(400).json({ success: false, message: 'Fingerprint không hợp lệ (cần định dạng SHA256:...).' });
+    return;
+  }
+  try {
+    const outcome = await defense.revokeSshKey(fingerprint.trim());
+    sshMonitor.markFingerprintRevoked(fingerprint.trim(), outcome.revoked_count);
+    sshMonitor.recordKilledPids(outcome.killed_pids.length);
+    sshMonitor.syncTargetSshStatus({
+      authorized_keys: outcome.authorized_keys,
+      authorized_keys_backup_active: outcome.backup_active,
+      agent_reachable: true,
+    });
+    broadcastSshSecurity();
+    res.status(200).json({
+      success: true,
+      message: `Đã thu hồi ${outcome.revoked_count} Public Key (${fingerprint.slice(0, 22)}…) và ngắt ${outcome.killed_pids.length} phiên SSH đang mở (có backup tự khôi phục khi Reset Lab).`,
+      ...outcome,
+      ssh_security: sshMonitor.getSnapshot(),
+    });
+  } catch (error) {
+    res.status(502).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Không thể thu hồi Public Key trên Target Agent.',
+    });
+  }
+});
+
+app.post('/api/ssh/keys/add', async (req: Request, res: Response) => {
+  const { public_key } = req.body || {};
+  let validated: string;
+  try {
+    validated = validateAdminPublicKeyInput(public_key);
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Public Key không hợp lệ.',
+    });
+    return;
+  }
+  try {
+    const outcome = await defense.addSshPublicKey(validated);
+    sshMonitor.syncTargetSshStatus({
+      authorized_keys: outcome.authorized_keys,
+      authorized_keys_backup_active: outcome.backup_active,
+    });
+    broadcastSshSecurity();
+    res.status(200).json({
+      success: true,
+      message: outcome.duplicate
+        ? 'Public Key này đã tồn tại trong authorized_keys trên Target.'
+        : 'Đã nạp Public Key mới (do Admin tự tạo trên máy cá nhân) vào Target authorized_keys.',
+      ...outcome,
+      ssh_security: sshMonitor.getSnapshot(),
+    });
+  } catch (error) {
+    res.status(502).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Không thể nạp Public Key lên Target Agent.',
+    });
+  }
+});
+
+app.post('/api/ssh/backdoor-scan', async (_req: Request, res: Response) => {
+  try {
+    const outcome = await defense.scanTargetBackdoors();
+    sshMonitor.setBackdoorReport(outcome.report);
+    broadcastSshSecurity();
+    res.status(200).json({
+      success: true,
+      message:
+        outcome.report.status === 'CLEAN'
+          ? 'Quét 4 hạng mục Backdoor hoàn tất: Hệ thống SẠCH (không phát hiện cửa hậu mới).'
+          : `CẢNH BÁO: Phát hiện ${outcome.report.findings.length} dấu hiệu Backdoor/Persistence trên Target!`,
+      ...outcome,
+      ssh_security: sshMonitor.getSnapshot(),
+    });
+  } catch (error) {
+    res.status(502).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Không thể chạy Backdoor Scan trên Target Agent.',
+    });
+  }
+});
+
 function syncLanConfigToRuntimeState() {
   const cfg = lanConfigManager.getConfig();
   const targetChanged = defense.setTargetUrl(cfg.endpoints.target_app_url);
   defense.setTargetAgentUrl(cfg.endpoints.target_agent_url);
   defense.setAttackerUrl(cfg.endpoints.attacker_url);
   defense.setWhitelistIps(cfg.endpoints.whitelist_ips);
+  sshMonitor.setWhitelistIps(cfg.endpoints.whitelist_ips);
   broadcastAutoMitigation();
+  broadcastSshSecurity();
 
   if (!networkState.mitm_active) {
     networkState.arp_table = networkState.arp_table.map((entry) => {
@@ -1812,6 +2176,7 @@ io.on('connection', (socket) => {
     defense_layers: defense.getLayersState(),
     detection_snapshot: detectionEngine.getSnapshot(),
     auto_mitigation: defense.getAutoMitigationState(),
+    ssh_security: sshMonitor.getSnapshot(),
     incidents: correlationEngine.getIncidents(),
     correlation_summary: correlationEngine.getSummary(),
     capacity: telemetryBuffer.getCapacity(),
@@ -1870,4 +2235,5 @@ export {
   lanHeartbeat,
   detectionEngine,
   correlationEngine,
+  sshMonitor,
 };
