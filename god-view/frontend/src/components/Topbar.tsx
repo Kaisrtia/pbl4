@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   ChevronDown,
-  Database,
   Layers,
   Lock,
   RotateCcw,
@@ -14,9 +13,6 @@ interface TopbarProps {
   activeTab: WorkspaceTab;
   sshSuspiciousCount: number;
   sshSessionsCount: number;
-  connected: boolean;
-  bufferCount: number;
-  bufferCapacity: number;
   lanHeartbeat: LanHeartbeatSnapshot | null;
   onSelectTab: (tab: WorkspaceTab) => void;
   onProbeLan: () => Promise<boolean>;
@@ -28,9 +24,6 @@ export function Topbar({
   activeTab,
   sshSuspiciousCount,
   sshSessionsCount,
-  connected,
-  bufferCount,
-  bufferCapacity,
   lanHeartbeat,
   onSelectTab,
   onProbeLan,
@@ -217,18 +210,6 @@ export function Topbar({
               </div>
             </section>
           )}
-        </div>
-
-        <div className="gv-socket-pill" role="status" aria-live="polite">
-          <span className={`lan-led ${connected ? 'online' : 'offline'}`} aria-hidden="true" />
-          <span>{connected ? `CONNECTED :${window.location.port || '4000'}` : 'DISCONNECTED'}</span>
-        </div>
-
-        <div className="gv-metric-pill" title="Ring buffer usage">
-          <Database size={12} aria-hidden="true" />
-          <span>
-            {bufferCount} / {bufferCapacity}
-          </span>
         </div>
 
         <button

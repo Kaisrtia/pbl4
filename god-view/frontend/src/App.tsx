@@ -95,9 +95,6 @@ export function App() {
         activeTab={activeTab}
         sshSuspiciousCount={sshSuspiciousCount}
         sshSessionsCount={sshSessionsCount}
-        connected={store.connected}
-        bufferCount={store.logs.length}
-        bufferCapacity={store.maxLogs}
         lanHeartbeat={store.lanHeartbeat}
         onSelectTab={handleSelectTab}
         onProbeLan={store.probeLan}
