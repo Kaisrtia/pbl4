@@ -340,8 +340,7 @@ export function SshGuardWorkspace({
 
               <form className="ssh-add-key-form" onSubmit={handleAddKey}>
                 <label className="ssh-form-label" htmlFor="input-ssh-new-pubkey">
-                  Nạp Public Key mới (Admin tự tạo trên máy cá nhân —{' '}
-                  <strong>KHÔNG nhập Private Key</strong>):
+                  Nạp Public Key mới:
                 </label>
                 <div className="ssh-add-key-row">
                   <input
