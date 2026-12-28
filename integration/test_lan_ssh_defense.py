@@ -70,6 +70,29 @@ class AuthorizedKeysLifecycleTests(unittest.TestCase):
         self.assertFalse(self.mgr.backup_active)
         self.assertEqual(self.auth_path.read_text(encoding="utf-8"), self.original_text)
 
+    def test_out_of_band_backdoor_key_removed_on_reset_and_never_resurrected(self):
+        # 1. Attacker plants backdoor key directly over SSH (outside AuthorizedKeysManager)
+        self.auth_path.write_text(self.original_text + FAKE_BACKDOOR_KEY + "\n", encoding="utf-8")
+        self.assertEqual(len(self.mgr.list_keys()), 3)
+        self.assertTrue(self.mgr.backup_active)
+
+        # 2. RESET LAB (restore) removes out-of-band backdoor key completely
+        res = self.mgr.restore()
+        self.assertTrue(res["restored"])
+        self.assertEqual(self.auth_path.read_text(encoding="utf-8"), self.original_text)
+        self.assertEqual(len(self.mgr.list_keys()), 2)
+
+        # 3. Attacker plants backdoor again -> Admin clicks THU HỒI -> then Admin clicks RESET LAB
+        #    Backdoor key MUST NOT come back after RESET LAB!
+        self.auth_path.write_text(self.original_text + FAKE_BACKDOOR_KEY + "\n", encoding="utf-8")
+        bd_fp = parse_public_key_line(FAKE_BACKDOOR_KEY)["fingerprint"]
+        rev = self.mgr.revoke_by_fingerprint(bd_fp)
+        self.assertEqual(rev["revoked_count"], 1)
+        self.assertEqual(len(self.mgr.list_keys()), 2)
+        self.mgr.restore()
+        self.assertEqual(self.auth_path.read_text(encoding="utf-8"), self.original_text)
+        self.assertNotIn("evil@hacker", self.auth_path.read_text(encoding="utf-8"))
+
 
 class SshPolicyManagerTests(unittest.TestCase):
     def setUp(self):

@@ -237,6 +237,9 @@ def scan_ssh_child_commands(proc=Path("/proc"), seen_pids=None, session_ctx=None
         if not parent_is_sshd or self_is_sshd:
             continue
         seen.add(pid)
+        # Skip OS PAM MOTD helper noise on Ubuntu logins
+        if "update-motd.d" in info["cmd"] or "motd.dynamic" in info["cmd"]:
+            continue
         session = ctx.get(info["ppid"]) or ctx.get("__last__")
         if not session:
             continue

@@ -134,18 +134,21 @@ class Firewall:
             except ERRORS:
                 failed.append("arp")
         try:
-            self.limits.apply(False)
+            self.key_manager.restore()
         except ERRORS:
-            failed.append("l2")
+            failed.append("authorized_keys")
         try:
             self.ssh_policy.apply(False)
         except ERRORS:
             failed.append("ssh_policy")
         try:
-            self.key_manager.restore()
+            self.limits.apply(False)
+        except ERRORS:
+            failed.append("l2")
+        try:
             self.backdoor_scanner.refresh_baseline()
         except ERRORS:
-            failed.append("authorized_keys")
+            pass
         elapsed = time.monotonic() - start
         return {"success": not failed and elapsed < 3, "failed": failed,
                 "duration_ms": round(elapsed * 1000, 2), "scope": "target-tv2"}
@@ -208,7 +211,12 @@ class Firewall:
             return 200, {"success": True, **res}
         if method == "POST" and path == "/api/ssh/backdoor-scan":
             report = self.backdoor_scanner.scan()
-            return 200, {"success": True, "report": report}
+            return 200, {
+                "success": True,
+                "report": report,
+                "authorized_keys": self.key_manager.list_keys(),
+                "authorized_keys_backup_active": self.key_manager.backup_active,
+            }
         if method == "POST" and path in ("/api/defense/l1", "/api/defense/l2"):
             if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
                 return 400, {"success": False}

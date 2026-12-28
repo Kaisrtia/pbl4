@@ -117,7 +117,7 @@ def resolve_ssh_user(explicit_user=None):
 
 
 class AuthorizedKeysManager:
-    """Manage Target user's ~/.ssh/authorized_keys with guaranteed 100% backup & restore."""
+    """Manage Target user's ~/.ssh/authorized_keys with guaranteed startup snapshot & 100% restore."""
 
     def __init__(self, ssh_user=None, authorized_keys_path=None):
         if authorized_keys_path is not None:
@@ -131,18 +131,14 @@ class AuthorizedKeysManager:
             self.uid = pw.pw_uid
             self.gid = pw.pw_gid
             self.path = Path(pw.pw_dir) / ".ssh" / "authorized_keys"
-        self._backup_taken = False
         self._original_existed = False
         self._original_bytes = b""
         self._original_mode = 0o600
+        self._capture_startup_snapshot()
 
-    @property
-    def backup_active(self):
-        return self._backup_taken
-
-    def _ensure_backup(self):
-        if self._backup_taken:
-            return
+    def _capture_startup_snapshot(self):
+        """Capture clean baseline at agent startup so even out-of-band SSH edits
+        (like an attacker planting a backdoor key) are 100% reverted on RESET LAB / Ctrl+C."""
         if self.path.exists():
             st = self.path.stat()
             self._original_existed = True
@@ -154,7 +150,17 @@ class AuthorizedKeysManager:
             self._original_existed = False
             self._original_bytes = b""
             self._original_mode = 0o600
-        self._backup_taken = True
+
+    @property
+    def backup_active(self):
+        try:
+            if not self._original_existed:
+                return self.path.exists()
+            if not self.path.exists():
+                return True
+            return self.path.read_bytes() != self._original_bytes
+        except OSError:
+            return False
 
     def _write_atomic(self, content_bytes, mode=0o600):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -200,7 +206,7 @@ class AuthorizedKeysManager:
         if not isinstance(fingerprint, str) or not fingerprint.startswith("SHA256:"):
             raise ValueError("Fingerprint không hợp lệ (cần định dạng SHA256:...)")
         if not self.path.is_file():
-            return {"revoked_count": 0, "authorized_keys": [], "backup_active": self._backup_taken}
+            return {"revoked_count": 0, "authorized_keys": [], "backup_active": self.backup_active}
         lines = self.path.read_text(errors="replace").splitlines(keepends=True)
         kept = []
         revoked = 0
@@ -211,13 +217,12 @@ class AuthorizedKeysManager:
             else:
                 kept.append(line)
         if revoked > 0:
-            self._ensure_backup()
             self._write_atomic("".join(kept).encode("utf-8"), mode=self._original_mode or 0o600)
         return {
             "revoked_count": revoked,
             "fingerprint": fingerprint,
             "authorized_keys": self.list_keys(),
-            "backup_active": self._backup_taken,
+            "backup_active": self.backup_active,
         }
 
     def add_public_key(self, raw_public_key):
@@ -229,9 +234,8 @@ class AuthorizedKeysManager:
                 "duplicate": True,
                 "key": {k: parsed[k] for k in ("fingerprint", "key_type", "comment")},
                 "authorized_keys": existing,
-                "backup_active": self._backup_taken,
+                "backup_active": self.backup_active,
             }
-        self._ensure_backup()
         current = self.path.read_text(errors="replace") if self.path.is_file() else ""
         if current and not current.endswith("\n"):
             current += "\n"
@@ -242,17 +246,16 @@ class AuthorizedKeysManager:
             "duplicate": False,
             "key": {k: parsed[k] for k in ("fingerprint", "key_type", "comment")},
             "authorized_keys": self.list_keys(),
-            "backup_active": self._backup_taken,
+            "backup_active": self.backup_active,
         }
 
     def restore(self):
-        if not self._backup_taken:
-            return {"restored": False, "backup_active": False}
+        if not self.backup_active:
+            return {"restored": False, "backup_active": False, "authorized_keys": self.list_keys()}
         if self._original_existed:
             self._write_atomic(self._original_bytes, mode=self._original_mode or 0o600)
         else:
             self.path.unlink(missing_ok=True)
-        self._backup_taken = False
         return {"restored": True, "backup_active": False, "authorized_keys": self.list_keys()}
 
 
@@ -550,6 +553,7 @@ class BackdoorScanner:
                 "severity": "CRITICAL",
                 "summary": "Phát hiện SSH Public Key lạ được chèn thêm vào authorized_keys",
                 "detail": f"Fingerprint mới: {fp} ({self.key_manager.path})",
+                "fingerprint": fp,
             })
 
         # 2. Scheduled tasks (cron / systemd)
