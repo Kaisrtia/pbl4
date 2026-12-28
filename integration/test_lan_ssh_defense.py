@@ -211,12 +211,29 @@ class SshAuditParserTests(unittest.TestCase):
             p_sshd = proc / "8812"
             p_sshd.mkdir()
             (p_sshd / "status").write_text("Name:\tsshd-session\nPPid:\t1\n")
-            (p_sshd / "cmdline").write_bytes(b"sshd-session: lab@notty\0")
+            (p_sshd / "cmdline").write_bytes(b"sshd-session: lab [priv]\0")
+
+            # 2-hop fork: sshd [priv] (8812) -> sshd user session (8815) -> python3 -u - (8819)
+            p_sshd_child = proc / "8815"
+            p_sshd_child.mkdir()
+            (p_sshd_child / "status").write_text("Name:\tsshd-session\nPPid:\t8812\n")
+            (p_sshd_child / "cmdline").write_bytes(b"sshd-session: lab@notty\0")
 
             p_py = proc / "8819"
             p_py.mkdir()
-            (p_py / "status").write_text("Name:\tpython3\nPPid:\t8812\n")
+            (p_py / "status").write_text("Name:\tpython3\nPPid:\t8815\n")
             (p_py / "cmdline").write_bytes(b"python3\0-u\0-\0")
+
+            # Unrelated admin SSH session (PID 5000 not in ctx) must NOT bleed into attacker session
+            p_admin_sshd = proc / "5000"
+            p_admin_sshd.mkdir()
+            (p_admin_sshd / "status").write_text("Name:\tsshd-session\nPPid:\t1\n")
+            (p_admin_sshd / "cmdline").write_bytes(b"sshd-session: lab@pts/0\0")
+
+            p_admin_tool = proc / "5001"
+            p_admin_tool.mkdir()
+            (p_admin_tool / "status").write_text("Name:\therdr-core\nPPid:\t5000\n")
+            (p_admin_tool / "cmdline").write_bytes(b"/home/lab/.local/bin/herdr-core\0connect\0")
 
             cmds = scan_ssh_child_commands(proc=proc, seen_pids=set(), session_ctx=ctx)
             self.assertEqual(len(cmds), 1)

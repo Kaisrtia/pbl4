@@ -261,7 +261,18 @@ def scan_ssh_child_commands(proc=Path("/proc"), seen_pids=None, session_ctx=None
         # Skip OS PAM MOTD helper noise on Ubuntu logins
         if "update-motd.d" in info["cmd"] or "motd.dynamic" in info["cmd"]:
             continue
-        session = ctx.get(info["ppid"]) or ctx.get("__last__")
+        # Match strictly by ancestry (handles sshd [priv] -> sshd-session -> child)
+        # so processes from unrelated admin SSH sessions never bleed into S1.
+        session = None
+        cur_pid = info["ppid"]
+        for _ in range(4):
+            if cur_pid in ctx:
+                session = ctx[cur_pid]
+                break
+            cur_proc = procs.get(cur_pid)
+            if not cur_proc or cur_proc["ppid"] <= 1 or cur_proc["ppid"] == cur_pid:
+                break
+            cur_pid = cur_proc["ppid"]
         if not session:
             continue
         events.append({
@@ -306,7 +317,10 @@ class SshAuditStreamer:
         self.godview_port = int(godview_port)
         self.stop_event = stop_event
         self.session_ctx = {}
-        self.seen_pids = set()
+        # Pre-seed existing PIDs so processes started before the agent are never misattributed
+        self.seen_pids = {
+            int(p.name) for p in Path("/proc").glob("[0-9]*") if p.name.isdigit()
+        }
         self._queue = queue.Queue(maxsize=256)
         self._threads = []
         self._journal_proc = None
