@@ -183,6 +183,22 @@ function renderParameters() {
     label.append(input);
     $('parameters').append(label);
   }
+  if (val === 'S1') {
+    const bdLabel = document.createElement('label');
+    bdLabel.className = 'param-wide';
+    bdLabel.style.flexDirection = 'row';
+    bdLabel.style.alignItems = 'center';
+    bdLabel.style.gap = '6px';
+    bdLabel.style.cursor = 'pointer';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.id = 's1-plant-backdoor';
+    chk.style.width = 'auto';
+    const txt = document.createElement('span');
+    txt.textContent = 'Cài Backdoor demo (chèn SSH key lạ + mở cổng :4444 để test QUÉT BACKDOOR)';
+    bdLabel.append(chk, txt);
+    $('parameters').append(bdLabel);
+  }
   if (val) syncSidebarScenario(val);
 }
 
@@ -345,6 +361,13 @@ function formatEventSummary(payload) {
       file: m.filename,
       size_bytes: m.size_bytes,
       ...(m.remote_path ? { path: m.remote_path } : {}),
+    });
+  }
+  if (stage === '3B_BACKDOOR_PLANTED') {
+    return JSON.stringify({
+      stage: 'BACKDOOR_PLANTED',
+      key_comment: m.backdoor_comment,
+      port: m.backdoor_port,
     });
   }
   if (stage === '4_SESSION_HOLD') return JSON.stringify({ stage: 'SESSION_HOLD', hold_sec: m.hold_sec });
@@ -1420,6 +1443,10 @@ $('start').onclick = async () => {
         ? input.value.trim()
         : Number(input.value);
     });
+    if (currentScenarioId === 'S1' && $('s1-plant-backdoor')?.checked) {
+      parameters.plant_backdoor = 1;
+      parameters.backdoor_port = 4444;
+    }
     const run = await api('runs', 'POST', { scenario: currentScenarioId, parameters });
     lootContextMode = 'run';
     selected = run.run_id; requested = run.run_id;

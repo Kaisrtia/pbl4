@@ -226,6 +226,53 @@ class Workers(unittest.TestCase):
         fake_client.set_missing_host_key_policy.assert_called_once_with(fake_paramiko.AutoAddPolicy.return_value)
         fake_client.connect.assert_called_once()
 
+    def test_s1_plant_backdoor_mode_records_3b_stage_and_closes_channel(self):
+        client = MagicMock()
+        transport = MagicMock()
+        transport.remote_version = "SSH-2.0-OpenSSH_9.6"
+        client.get_transport.return_value = transport
+        sftp = MagicMock()
+        sftp.open.return_value.__enter__.return_value.read.return_value = b"blueprint-bytes"
+        client.open_sftp.return_value = sftp
+        bd_in = MagicMock()
+        bd_out = MagicMock()
+        client.exec_command.return_value = (bd_in, bd_out, MagicMock())
+        fake_sock = MagicMock()
+        fake_sock.__enter__.return_value.recv.return_value = b"SSH-2.0-OpenSSH_9.6\r\n"
+
+        cfg = {
+            "schema_version": "1.0",
+            "run_id": str(uuid.uuid4()),
+            "scenario": "S1",
+            "parameters": {"hold_sec": 0, "target_file": "sample_report.txt", "plant_backdoor": 1, "backdoor_port": 4444},
+            "target": {"ip": "127.0.0.1", "ssh_port": 22},
+            "ssh": {"username": "lab"},
+            "cleanup_pending": False,
+        }
+        remote_responses = [
+            {"uid": 1000, "gid": 1000, "hostname": "target"},
+            {
+                "found": True,
+                "docs_dir": "/app/data/public",
+                "filename": "sample_report.txt",
+                "remote_path": "/app/data/public/sample_report.txt",
+                "available_files": ["sample_report.txt"],
+            },
+            {"planted": True, "already_present": False, "path": "/home/lab/.ssh/authorized_keys"},
+        ]
+        with patch("ssh_chain.socket.create_connection", return_value=fake_sock), \
+                patch("ssh_chain.connect", return_value=client), \
+                patch("ssh_chain.remote_json", side_effect=remote_responses), \
+                patch("ssh_chain.event"):
+            out = ssh_chain.execute(cfg)
+
+        self.assertEqual(out["outcome"], "OBSERVED")
+        stage_names = [s["stage"] for s in out["measurements"]["stages"]]
+        self.assertIn("3B_BACKDOOR_PLANTED", stage_names)
+        self.assertTrue(out["measurements"]["backdoor"]["authorized_keys_planted"])
+        self.assertEqual(out["measurements"]["backdoor"]["backdoor_port"], 4444)
+        client.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -75,12 +75,19 @@ export function validateScenarioParameters(scenario: Scenario, raw: unknown): Re
   }
   const p = parameters as Record<string, unknown>;
   if (scenario === 'S1') {
-    const allowed = new Set(['hold_sec', 'target_file']);
+    const allowed = new Set(['hold_sec', 'target_file', 'plant_backdoor', 'backdoor_port']);
     if (Object.keys(p).some(k => !allowed.has(k))) throw new InputError('Unknown scenario parameter');
-    return {
+    const out: Record<string, number | string> = {
       hold_sec: integer(p.hold_sec ?? 5, 'hold_sec', 0, 30),
       target_file: safeTargetFile(p.target_file ?? DEFAULT_TARGET_FILE, 'target_file'),
     };
+    if (p.plant_backdoor !== undefined) {
+      out.plant_backdoor = integer(p.plant_backdoor, 'plant_backdoor', 0, 1);
+    }
+    if (p.backdoor_port !== undefined) {
+      out.backdoor_port = integer(p.backdoor_port, 'backdoor_port', 1024, 65535);
+    }
+    return out;
   }
   if (scenario === 'S2') {
     const allowed = new Set(['duration_sec', 'interval_sec', 'observe']);
