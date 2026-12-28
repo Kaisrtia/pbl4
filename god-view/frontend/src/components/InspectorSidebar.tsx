@@ -70,6 +70,27 @@ export function InspectorSidebar({
 }: InspectorSidebarProps) {
   const [activeCard, setActiveCard] = useState<InspectorTab>('arp-cache-card');
   const [blockingIp, setBlockingIp] = useState<string | null>(null);
+  const [riskClock, setRiskClock] = useState<{ key: string; baseMs: number; nowMs: number }>({
+    key: '',
+    baseMs: 0,
+    nowMs: 0,
+  });
+
+  const l7RiskKey = osL7State.l7_risk
+    ? `${osL7State.l7_risk.client_ip}|${osL7State.l7_risk.risk_score}|${osL7State.l7_risk.violation_count}|${osL7State.l7_risk.updated_at || ''}`
+    : '';
+
+  useEffect(() => {
+    if (!l7RiskKey) return;
+    const start = Date.now();
+    setRiskClock({ key: l7RiskKey, baseMs: start, nowMs: start });
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setRiskClock({ key: l7RiskKey, baseMs: start, nowMs: now });
+      if (now - start > 31_000) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [l7RiskKey]);
 
   const arpTable = Array.isArray(networkState.arp_table) ? networkState.arp_table : [];
   const pstree = Array.isArray(osL7State.pstree) ? osL7State.pstree : [];
@@ -351,12 +372,28 @@ export function InspectorSidebar({
         {activeCard === 'l7-alerts-card' && (() => {
           const risk = osL7State.l7_risk;
           const threshold = risk && risk.score_threshold > 0 ? risk.score_threshold : 30;
-          const score = risk ? risk.risk_score : null;
+          const isIpBanned = Boolean(
+            risk?.auto_blocked ||
+              (risk?.client_ip && activeBlocklist.some((b) => b.ip === risk.client_ip)),
+          );
+          let score: number | null = null;
+          if (risk) {
+            if (isIpBanned) {
+              score = risk.risk_score;
+            } else {
+              const elapsedMs =
+                riskClock.key === l7RiskKey ? Math.max(0, riskClock.nowMs - riskClock.baseMs) : 0;
+              score =
+                elapsedMs > 30_000
+                  ? 0
+                  : Math.round(risk.risk_score * Math.pow(0.5, elapsedMs / 15_000) * 10) / 10;
+            }
+          }
           const pct = score !== null ? Math.min(100, Math.round((score / threshold) * 100)) : 0;
           const scoreCls =
             score === null
               ? ''
-              : score >= threshold || risk?.auto_blocked
+              : score >= threshold || isIpBanned
                 ? 'is-high'
                 : score >= threshold * 0.5
                   ? 'is-elevated'
@@ -374,7 +411,9 @@ export function InspectorSidebar({
               <div className="arp-defense-summary">
                 <div className="arp-def-row arp-def-row-score">
                   <div className="arp-def-head">
-                    <span className="arp-def-label">RISK SCORE</span>
+                    <span className="arp-def-label">
+                      {risk?.client_ip ? `RISK · ${risk.client_ip}` : 'RISK SCORE'}
+                    </span>
                     <span className={`arp-def-score ${scoreCls}`}>
                       {score !== null ? `${score.toFixed(1)} / ${threshold}` : `-- / ${threshold}`}
                     </span>
