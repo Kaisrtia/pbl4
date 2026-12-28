@@ -148,7 +148,6 @@ export function App() {
           defense={store.defense}
           defenseError={store.defenseError}
           autoMitigation={store.autoMitigation}
-          metrics={store.metrics}
           onToggleLayer={store.toggleDefenseLayer}
           onEnableAll={store.enableAllShields}
           onUpdateAutoMit={store.updateAutoMitigation}

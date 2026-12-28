@@ -11,7 +11,6 @@ import {
 import type {
   AutoMitigationState,
   DefenseLayersState,
-  SocketMetrics,
 } from '../types/telemetry';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -21,7 +20,6 @@ interface ShieldSidebarProps {
   defense: DefenseLayersState;
   defenseError: string;
   autoMitigation: AutoMitigationState;
-  metrics: SocketMetrics;
   onToggleLayer: (layer: 'l1' | 'l2' | 'l3') => Promise<void>;
   onEnableAll: () => Promise<void>;
   onUpdateAutoMit: (patch: Partial<AutoMitigationState>) => Promise<{ ok: boolean; message?: string }>;
@@ -36,7 +34,6 @@ export function ShieldSidebar({
   defense,
   defenseError,
   autoMitigation,
-  metrics,
   onToggleLayer,
   onEnableAll,
   onUpdateAutoMit,
@@ -320,37 +317,6 @@ export function ShieldSidebar({
                   </div>
                 ))
               )}
-            </div>
-          </div>
-
-          {/* TCP Socket Telemetry */}
-          <div className="gv-section-box">
-            <div className="gv-section-title">
-              <span>TCP SOCKET TELEMETRY</span>
-            </div>
-            <div className="socket-meter-row">
-              <div className="socket-meter-head">
-                <span>ESTABLISHED</span>
-                <span>{metrics.established}</span>
-              </div>
-              <div className="meter-track">
-                <div
-                  className="meter-fill green"
-                  style={{ width: `${Math.min(100, (metrics.established / 80) * 100)}%` }}
-                />
-              </div>
-            </div>
-            <div className="socket-meter-row">
-              <div className="socket-meter-head">
-                <span>TIME_WAIT</span>
-                <span>{metrics.time_wait}</span>
-              </div>
-              <div className="meter-track">
-                <div
-                  className="meter-fill amber"
-                  style={{ width: `${Math.min(100, (metrics.time_wait / 120) * 100)}%` }}
-                />
-              </div>
             </div>
           </div>
         </div>
