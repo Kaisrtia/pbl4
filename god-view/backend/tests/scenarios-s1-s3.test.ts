@@ -202,6 +202,23 @@ test('God-View Hub handles S1 (SSH), S2 (ARP Spoof), S3 (App DDoS), rules, auto-
   assert.equal(bl.blocklist[0].ip, '192.168.10.66');
   assert.equal(l3Master, true);
 
+  // 5b. Legitimate ARP REPLY from an already-blocked IP must NOT false-positive as L1-ARP-001
+  const blockedIpArpRes = await fetch(`${base}/api/telemetry/packets`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      protocol: 'ARP',
+      osi_layer: 2,
+      arp_opcode: 'REPLY',
+      src_ip: '192.168.10.66',
+      src_mac: '52:54:00:50:00:20',
+      dst_ip: cfg.nodes.target,
+    }),
+  });
+  assert.equal(blockedIpArpRes.status, 200);
+  const blockedIpArpData = (await blockedIpArpRes.json()) as { rule_hits: Array<{ rule_id: string }> };
+  assert.equal(blockedIpArpData.rule_hits.length, 0);
+
   // 6. 1-Touch Lab Reset restores clean state across layers
   const resetRes = await fetch(`${base}/api/lab/reset`, { method: 'POST' });
   assert.equal(resetRes.status, 200);

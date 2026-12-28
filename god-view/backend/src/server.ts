@@ -1411,9 +1411,11 @@ app.post('/api/telemetry/packets', async (req: Request, res: Response) => {
   for (const item of rawList.slice(0, 100)) {
     try {
       const defenseState = defense.getEffectiveLayersState();
+      const isArpPacket = String(item?.protocol || '').toUpperCase() === 'ARP';
       const srcIpBlocked = typeof item?.src_ip === 'string' && defense.isIpBlocked(item.src_ip);
+      // iptables hoạt động ở tầng IP (L3), không drop gói ARP (L2) — không gắn verdict DROPPED cho ARP hợp lệ để tránh báo động giả L1-ARP-001
       let normalizedItem: Partial<CapturedPacketEvent> =
-        srcIpBlocked && item.verdict !== 'DROPPED'
+        !isArpPacket && srcIpBlocked && item.verdict !== 'DROPPED'
           ? { ...item, verdict: 'DROPPED', blocked_by_layer: item.blocked_by_layer || 'L1_NETWORK' }
           : item;
       const rawSrcMac = typeof normalizedItem?.src_mac === 'string' ? normalizedItem.src_mac.trim().toLowerCase() : '';

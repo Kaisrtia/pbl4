@@ -593,7 +593,7 @@ export class DetectionRulesEngine {
       const observedMac = packet.src_mac?.trim().toLowerCase();
       const macMismatch = Boolean(expectedMac && observedMac && observedMac !== expectedMac);
       const isAttackerSource = Boolean(knownNodes?.attacker && packet.src_ip === knownNodes.attacker);
-      const isExplicitSpoof = Boolean(packet.metadata?.spoofed) || packet.verdict !== 'OBSERVED';
+      const isExplicitSpoof = Boolean(packet.metadata?.spoofed) || packet.verdict === 'FLAGGED';
       if (isExplicitSpoof || (!isAttackerSource && macMismatch)) {
         matchedRule = this.rules.get('L1-ARP-001');
         const isVictimMacMismatch = macMismatch && !isAttackerSource;
