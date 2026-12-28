@@ -3,7 +3,6 @@ import type { SshSecuritySnapshot } from '../types/telemetry';
 
 interface SshGuardWorkspaceProps {
   sshSecurity: SshSecuritySnapshot;
-  defenseL2Active: boolean;
   attackerIp: string;
   onRefresh: () => Promise<{ ok: boolean; message: string }>;
   onContain: (ip?: string) => Promise<{ ok: boolean; message: string }>;
@@ -28,7 +27,6 @@ interface FeedbackState {
 
 export function SshGuardWorkspace({
   sshSecurity,
-  defenseL2Active,
   attackerIp,
   onRefresh,
   onContain,
@@ -43,8 +41,6 @@ export function SshGuardWorkspace({
 
   const sessions = Array.isArray(sshSecurity.sessions) ? sshSecurity.sessions : [];
   const keys = Array.isArray(sshSecurity.authorized_keys) ? sshSecurity.authorized_keys : [];
-  const suspiciousCount = sessions.filter((s) => s.suspicious).length;
-  const activeCount = sessions.filter((s) => s.active).length;
 
   useEffect(() => {
     if (sessions.length === 0) {
@@ -58,20 +54,6 @@ export function SshGuardWorkspace({
 
   const selectedSession =
     sessions.find((s) => s.session_id === selectedSessionId) || sessions[0] || null;
-
-  const ev = sshSecurity.evaluation || {};
-  let policyLabel = 'OFF';
-  let policyClass = 'is-warn';
-  let policySub = 'Chưa bật Khiên L2 SSH';
-  if (sshSecurity.l2_ssh_policy_active && ev.l2_agent_synced !== false) {
-    policyLabel = 'ENFORCED';
-    policyClass = 'is-ok';
-    policySub = ev.ssh_policy_mode ? `M1: ${ev.ssh_policy_mode}` : 'sshd_config.d (synced M1)';
-  } else if (defenseL2Active && ev.agent_reachable === false) {
-    policyLabel = 'UNSYNCED';
-    policyClass = 'is-danger';
-    policySub = 'M1 Agent :18080 OFFLINE!';
-  }
 
   const handleRefresh = async () => {
     setBusy(true);
@@ -127,30 +109,6 @@ export function SshGuardWorkspace({
 
   return (
     <div className="ssh-stage" aria-label="Trung tâm Giám sát & Phòng thủ Lộ SSH Key">
-      <section className="ssh-kpi-strip">
-        <div className="ssh-kpi-card">
-          <div className="ssh-kpi-label">SSH SESSIONS (SIEM)</div>
-          <div className="ssh-kpi-value">{sessions.length}</div>
-          <div className="ssh-kpi-sub">
-            Suspicious: {suspiciousCount} · Active: {activeCount}
-          </div>
-        </div>
-        <div className="ssh-kpi-card">
-          <div className="ssh-kpi-label">L2 SSH POLICY (M1)</div>
-          <div className={`ssh-kpi-value ${policyClass}`}>{policyLabel}</div>
-          <div className="ssh-kpi-sub">{policySub}</div>
-        </div>
-        <div className="ssh-kpi-card">
-          <div className="ssh-kpi-label">AUTHORIZED KEYS</div>
-          <div className="ssh-kpi-value">{keys.length}</div>
-          <div className="ssh-kpi-sub">
-            {sshSecurity.authorized_keys_backup_active
-              ? 'Backup: ACTIVE (Reset khôi phục)'
-              : 'Auto-Backup: Ready'}
-          </div>
-        </div>
-      </section>
-
       {feedback && (
         <div
           className={`ssh-guard-feedback ${

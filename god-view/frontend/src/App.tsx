@@ -248,7 +248,6 @@ export function App() {
           {activeTab === 'ssh' && (
             <SshGuardWorkspace
               sshSecurity={store.sshSecurity}
-              defenseL2Active={store.defense.l2_os}
               attackerIp={store.nodes.attacker}
               onRefresh={store.refreshSshOverview}
               onContain={store.containSsh}
