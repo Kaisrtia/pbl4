@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, X } from 'lucide-react';
 import type { TelemetryLog, WorkspaceTab } from './types/telemetry';
-import { computeDemoLayerAnalytics } from './lib/format';
 import { useGodViewStore } from './state/useGodViewStore';
 import { Topbar } from './components/Topbar';
 import { ShieldSidebar } from './components/ShieldSidebar';
 import { TopologyStage } from './components/TopologyStage';
 import { PacketFlowTable } from './components/PacketFlowTable';
-import { RulesWorkspace } from './components/RulesWorkspace';
 import { AnalyticsWorkspace } from './components/AnalyticsWorkspace';
 import { SshGuardWorkspace } from './components/SshGuardWorkspace';
 import { InspectorSidebar } from './components/InspectorSidebar';
@@ -19,7 +17,7 @@ const SPLIT_STORAGE_KEY = 'cyber_topology_split';
 
 function readInitialTab(): WorkspaceTab {
   const v = new URLSearchParams(window.location.search).get('view');
-  if (v === 'packets' || v === 'analytics' || v === 'ssh') return v;
+  if (v === 'analytics' || v === 'ssh') return v;
   return 'topology';
 }
 
@@ -60,10 +58,6 @@ export function App() {
     }
   }, [activeTab, store.refreshSshOverview]);
 
-  const rulesHitCount = useMemo(
-    () => computeDemoLayerAnalytics(store.ruleStats, store.ruleHits).totalAttacks,
-    [store.ruleStats, store.ruleHits],
-  );
   const sshSessionsCount = store.sshSecurity.sessions.length;
   const sshSuspiciousCount = useMemo(
     () => store.sshSecurity.sessions.filter((s) => s.suspicious).length,
@@ -99,7 +93,6 @@ export function App() {
     <div className="gv-root">
       <Topbar
         activeTab={activeTab}
-        rulesHitCount={rulesHitCount}
         sshSuspiciousCount={sshSuspiciousCount}
         sshSessionsCount={sshSessionsCount}
         connected={store.connected}
@@ -220,18 +213,6 @@ export function App() {
                 onClearLogs={store.clearLogsTable}
               />
             </div>
-          )}
-
-          {activeTab === 'packets' && (
-            <RulesWorkspace
-              packetStats={store.packetStats}
-              ruleStats={store.ruleStats}
-              ruleHits={store.ruleHits}
-              detectionRules={store.detectionRules}
-              onQuickBlockIp={async (ip) => {
-                await store.blockIp(ip, 'BOTH', 'Quick block from Rule Alerts');
-              }}
-            />
           )}
 
           {activeTab === 'analytics' && (

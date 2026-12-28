@@ -4,7 +4,6 @@ import {
   ChevronDown,
   Database,
   Layers,
-  ListFilter,
   Lock,
   RotateCcw,
   Shield,
@@ -13,7 +12,6 @@ import type { LanHeartbeatSnapshot, WorkspaceTab } from '../types/telemetry';
 
 interface TopbarProps {
   activeTab: WorkspaceTab;
-  rulesHitCount: number;
   sshSuspiciousCount: number;
   sshSessionsCount: number;
   connected: boolean;
@@ -28,7 +26,6 @@ interface TopbarProps {
 
 export function Topbar({
   activeTab,
-  rulesHitCount,
   sshSuspiciousCount,
   sshSessionsCount,
   connected,
@@ -91,17 +88,6 @@ export function Topbar({
         >
           <Layers size={13} aria-hidden="true" />
           <span>TOPOLOGY</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'packets'}
-          onClick={() => onSelectTab('packets')}
-          className={`gv-ws-tab ${activeTab === 'packets' ? 'is-active' : ''}`}
-        >
-          <ListFilter size={13} aria-hidden="true" />
-          <span>RULES</span>
-          <span className="gv-tab-pill">{rulesHitCount} HITS</span>
         </button>
         <button
           type="button"

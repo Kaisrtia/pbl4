@@ -6,7 +6,7 @@ export interface TrafficActionBucket {
   blocked: number;
 }
 
-export type WorkspaceTab = 'topology' | 'packets' | 'analytics' | 'ssh';
+export type WorkspaceTab = 'topology' | 'analytics' | 'ssh';
 export type InspectorTab = 'arp-cache-card' | 'pstree-card' | 'l7-alerts-card';
 export type TopoRenderMode = '3d' | '2d';
 
