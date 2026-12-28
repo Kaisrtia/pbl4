@@ -62,3 +62,19 @@ test('negation excludes noisy packets like telemetry', () => {
   assert.equal(matchesPacketSearch(telemetryReq, 'method:post -port:4000'), false);
   assert.equal(matchesPacketSearch(loginReq, 'method:post -port:4000'), true);
 });
+
+const fmtStart = source.indexOf('function formatPacketPayload(');
+const fmtEnd = source.indexOf('\nfunction isPacketModalOpen(', fmtStart);
+assert.ok(fmtStart >= 0 && fmtEnd > fmtStart);
+const formatPacketPayload = runInNewContext(`(${source.slice(fmtStart, fmtEnd)})`) as (
+  pkt: Record<string, unknown>,
+) => string;
+
+test('formatPacketPayload pretty-prints JSON HTTP bodies and keeps non-JSON raw', () => {
+  const formatted = formatPacketPayload(loginReq);
+  assert.ok(formatted.includes('POST /api/auth/login HTTP/1.1'));
+  assert.ok(formatted.includes('{\n  "username": "admin",\n  "password": "secret"\n}'));
+
+  const plain = { info: 'GET / HTTP/1.1', preview: 'HTTP/1.1 200 OK\r\n\r\n<html>ok</html>' };
+  assert.equal(formatPacketPayload(plain), plain.preview);
+});

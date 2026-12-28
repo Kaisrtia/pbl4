@@ -449,6 +449,61 @@ function collectS2Packets(run, events) {
   return { packets, total: packets.length, truncated: false, meta: baseline };
 }
 
+let modalPacketRunId = null;
+let modalPacketSeq = null;
+let modalPacketSig = '';
+
+function formatPacketPayload(pkt) {
+  if (!pkt?.preview) {
+    return pkt?.info || 'Gói tin không có raw payload (chỉ gồm header TCP/ICMP).';
+  }
+  const raw = String(pkt.preview);
+  const sepIdx = raw.indexOf('\r\n\r\n');
+  const sepLen = sepIdx >= 0 ? 4 : 2;
+  const splitAt = sepIdx >= 0 ? sepIdx : raw.indexOf('\n\n');
+  if (splitAt < 0) return raw;
+  const headers = raw.slice(0, splitAt);
+  const body = raw.slice(splitAt + sepLen).trim();
+  if (!body || (body[0] !== '{' && body[0] !== '[')) return raw;
+  try {
+    return `${headers}\n\n${JSON.stringify(JSON.parse(body), null, 2)}`;
+  } catch {
+    return raw;
+  }
+}
+
+function isPacketModalOpen() {
+  const modal = $('pkt-modal');
+  return Boolean(modal && !modal.classList.contains('hidden'));
+}
+
+function openPacketModal(runId, pkt, { resetScroll = true } = {}) {
+  const modal = $('pkt-modal');
+  const metaEl = $('pkt-modal-meta');
+  const bodyEl = $('pkt-modal-body');
+  const preEl = $('pkt-modal-pre');
+  if (!modal || !metaEl || !bodyEl || !preEl || !pkt) return;
+  const sig = `${runId}:${pkt.seq}:${pkt.length}:${pkt.preview || ''}`;
+  const samePkt = modalPacketRunId === runId && modalPacketSeq === pkt.seq;
+  modal.classList.remove('hidden');
+  if (samePkt && modalPacketSig === sig) return;
+  const prevScrollTop = bodyEl.scrollTop;
+  modalPacketRunId = runId;
+  modalPacketSeq = pkt.seq;
+  modalPacketSig = sig;
+  metaEl.textContent = `#${pkt.seq} · ${pkt.proto} · ${pkt.src} → ${pkt.dst} (${pkt.length}B${pkt.flags ? ` · flags=${pkt.flags}` : ''})`;
+  preEl.textContent = formatPacketPayload(pkt);
+  bodyEl.scrollTop = (!resetScroll && samePkt) ? prevScrollTop : 0;
+}
+
+function closePacketModal() {
+  const modal = $('pkt-modal');
+  if (modal) modal.classList.add('hidden');
+  modalPacketRunId = null;
+  modalPacketSeq = null;
+  modalPacketSig = '';
+}
+
 function createS2PacketRow(pkt, onSelect) {
   const tr = document.createElement('tr');
   tr.dataset.seq = String(pkt.seq);
@@ -588,15 +643,7 @@ function mountS2PacketLoot(container, run) {
   table.append(tbody);
   tableWrap.append(table);
 
-  const inspector = document.createElement('div');
-  inspector.className = 'pkt-inspector';
-  const inspectorHead = document.createElement('div');
-  inspectorHead.className = 'pkt-inspector-head';
-  const inspectorBody = document.createElement('pre');
-  inspectorBody.className = 'pkt-preview';
-  inspector.append(inspectorHead, inspectorBody);
-
-  card.append(head, metaGrid, searchBar, tableWrap, inspector);
+  card.append(head, metaGrid, searchBar, tableWrap);
   container.replaceChildren(card);
 
   const view = {
@@ -607,8 +654,6 @@ function mountS2PacketLoot(container, run) {
     query: '',
     rowsBySeq: new Map(),
     pktsBySeq: new Map(),
-    renderedInspectorSeq: null,
-    renderedInspectorSig: '',
     card,
     nameEl,
     ifaceValEl,
@@ -620,8 +665,6 @@ function mountS2PacketLoot(container, run) {
     tableWrap,
     tbody,
     emptyRow,
-    inspectorHead,
-    inspectorBody,
   };
 
   const getExportPackets = () => (view.query
@@ -660,20 +703,14 @@ function mountS2PacketLoot(container, run) {
     URL.revokeObjectURL(url);
   };
 
-  const applyFilter = (allowSelectionFallback) => {
+  const applyFilter = () => {
     let matchedCount = 0;
-    let firstVisibleSeq = null;
-    let selectedVisible = false;
     for (const pkt of view.packets) {
       const row = view.rowsBySeq.get(pkt.seq);
       if (!row) continue;
       const visible = matchesPacketSearch(pkt, view.query);
       row.tr.hidden = !visible;
-      if (visible) {
-        matchedCount++;
-        if (firstVisibleSeq == null) firstVisibleSeq = pkt.seq;
-        if (pkt.seq === selectedPacketSeq) selectedVisible = true;
-      }
+      if (visible) matchedCount++;
     }
     view.emptyRow.hidden = matchedCount > 0;
     view.searchClearBtn.hidden = !view.query;
@@ -682,13 +719,10 @@ function mountS2PacketLoot(container, run) {
       ? `${matchedCount}/${view.packets.length} gói HTTP khớp bộ lọc`
       : `${view.packets.length} gói HTTP đọc được qua Attacker`;
 
-    if (allowSelectionFallback && !selectedVisible) {
-      selectPacket(firstVisibleSeq, true);
-    } else if (selectedPacketSeq == null && firstVisibleSeq != null) {
-      selectPacket(firstVisibleSeq, true);
-    } else {
-      syncSelectedRowHighlight();
-      renderInspector(view.pktsBySeq.get(selectedPacketSeq) || null, false);
+    syncSelectedRowHighlight();
+    if (isPacketModalOpen() && modalPacketRunId === view.runId && modalPacketSeq != null) {
+      const activePkt = view.pktsBySeq.get(modalPacketSeq);
+      if (activePkt) openPacketModal(view.runId, activePkt, { resetScroll: false });
     }
   };
 
@@ -698,35 +732,11 @@ function mountS2PacketLoot(container, run) {
     }
   };
 
-  const renderInspector = (pkt, resetScroll) => {
-    if (!pkt) {
-      const emptySig = '__empty__';
-      if (view.renderedInspectorSig === emptySig) return;
-      view.renderedInspectorSeq = null;
-      view.renderedInspectorSig = emptySig;
-      view.inspectorHead.textContent = 'Không có gói tin được chọn';
-      view.inspectorBody.textContent = view.query
-        ? 'Không có gói HTTP nào khớp với từ khóa tìm kiếm.'
-        : 'Chọn một gói HTTP ở bảng phía trên để xem chi tiết.';
-      return;
-    }
-    const sig = `${pkt.seq}:${pkt.length}:${pkt.preview || ''}`;
-    if (view.renderedInspectorSig === sig) return;
-    const sameSeq = view.renderedInspectorSeq === pkt.seq;
-    const prevScrollTop = view.inspectorBody.scrollTop;
-    view.renderedInspectorSeq = pkt.seq;
-    view.renderedInspectorSig = sig;
-    view.inspectorHead.textContent = `#${pkt.seq} · ${pkt.proto} · ${pkt.src} → ${pkt.dst} (${pkt.length}B${pkt.flags ? ` · flags=${pkt.flags}` : ''})`;
-    view.inspectorBody.textContent = pkt.preview
-      ? pkt.preview
-      : (pkt.info || 'Gói tin không có raw payload (chỉ gồm header TCP/ICMP).');
-    view.inspectorBody.scrollTop = (!resetScroll && sameSeq) ? prevScrollTop : 0;
-  };
-
-  const selectPacket = (seq, resetScroll = true) => {
+  const selectPacket = (seq) => {
     selectedPacketSeq = seq;
     syncSelectedRowHighlight();
-    renderInspector(seq == null ? null : (view.pktsBySeq.get(seq) || null), resetScroll);
+    const pkt = seq == null ? null : (view.pktsBySeq.get(seq) || null);
+    if (pkt) openPacketModal(view.runId, pkt, { resetScroll: true });
   };
 
   view.applyFilter = applyFilter;
@@ -734,13 +744,13 @@ function mountS2PacketLoot(container, run) {
 
   searchInput.addEventListener('input', () => {
     view.query = searchInput.value.trim();
-    applyFilter(true);
+    applyFilter();
   });
 
   searchClearBtn.addEventListener('click', () => {
     searchInput.value = '';
     view.query = '';
-    applyFilter(true);
+    applyFilter();
     searchInput.focus();
   });
 
@@ -752,9 +762,7 @@ function renderS2PacketLoot(container, run, s2Data) {
   const isNewRun = selectedPacketRunId !== run.run_id;
   if (isNewRun) {
     selectedPacketRunId = run.run_id;
-    selectedPacketSeq = packets.find(p => p.preview)?.seq ?? packets[0]?.seq ?? null;
-  } else if (selectedPacketSeq == null && packets.length > 0) {
-    selectedPacketSeq = packets.find(p => p.preview)?.seq ?? packets[0]?.seq ?? null;
+    selectedPacketSeq = null;
   }
 
   if (!s2LootView || s2LootView.runId !== run.run_id || !container.contains(s2LootView.card)) {
@@ -775,7 +783,7 @@ function renderS2PacketLoot(container, run, s2Data) {
     view.pktsBySeq.set(pkt.seq, pkt);
     const existing = view.rowsBySeq.get(pkt.seq);
     if (!existing) {
-      const row = createS2PacketRow(pkt, seq => view.selectPacket(seq, true));
+      const row = createS2PacketRow(pkt, seq => view.selectPacket(seq));
       view.rowsBySeq.set(pkt.seq, row);
       view.tbody.insertBefore(row.tr, view.emptyRow);
     } else {
@@ -790,7 +798,7 @@ function renderS2PacketLoot(container, run, s2Data) {
     }
   }
 
-  view.applyFilter(false);
+  view.applyFilter();
 }
 
 function renderLoot(run, events = []) {
@@ -1175,6 +1183,7 @@ if ($('btn-clear-history')) {
       selectedPacketRunId = null;
       selectedPacketSeq = null;
       s2LootView = null;
+      closePacketModal();
       notice(res.cleared > 0
         ? `Đã xóa ${res.cleared} lịch sử chạy${res.active_kept ? ' (giữ phiên đang chạy)' : ''}.`
         : 'Không có lịch sử đã kết thúc để xóa.');
@@ -1188,6 +1197,11 @@ if ($('btn-clear-history')) {
 }
 
 if ($('notice')) $('notice').addEventListener('click', () => notice(''));
+if ($('pkt-modal-close')) $('pkt-modal-close').addEventListener('click', closePacketModal);
+if ($('pkt-modal-backdrop')) $('pkt-modal-backdrop').addEventListener('click', closePacketModal);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isPacketModalOpen()) closePacketModal();
+});
 
 /* ── HORIZONTAL PANE RESIZER ─────────────────────────────────────────────── */
 (function initPaneResizer() {

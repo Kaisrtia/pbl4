@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css?v=7">
+  <link rel="stylesheet" href="/style.css?v=8">
 </head>
 <body>
   <div class="caido-shell" id="caido-shell">
@@ -199,7 +199,24 @@
     </div>
   </div>
 
-  <script type="module" src="/app.js?v=7"></script>
+  <!-- Modal for inspecting full S2 HTTP packet payload -->
+  <div id="pkt-modal" class="pkt-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pkt-modal-title">
+    <div class="pkt-modal-backdrop" id="pkt-modal-backdrop"></div>
+    <div class="pkt-modal-content">
+      <div class="pkt-modal-header">
+        <div class="pkt-modal-title-wrap">
+          <h3 id="pkt-modal-title">HTTP PACKET INSPECTOR</h3>
+          <div id="pkt-modal-meta" class="pkt-modal-meta"></div>
+        </div>
+        <button type="button" id="pkt-modal-close" class="pkt-modal-close" title="Đóng (Esc)" aria-label="Đóng">✕</button>
+      </div>
+      <div class="pkt-modal-body" id="pkt-modal-body">
+        <pre id="pkt-modal-pre"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js?v=8"></script>
   <script src="/vendor/agentation-toolbar.js" defer></script>
 </body>
 </html>
