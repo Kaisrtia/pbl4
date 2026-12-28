@@ -1,6 +1,6 @@
 # Vận hành phần mạng và hệ điều hành TV2 trên ba máy
 
-> Máy 2 chạy giao diện mô phỏng S1–S6. Máy 1 chạy một bộ agent TV2. Máy 3 điều khiển qua God-View và dùng `--lan` khi chỉ cần đặt lại phần TV2. PR #37 đã gỡ các dịch vụ trùng của #34.
+> Máy 2 chạy Attacker Controller thật (`attacker/dist/index.js`). Máy 1 chạy một bộ agent TV2. Máy 3 điều khiển qua God-View và dùng `--lan` khi chỉ cần đặt lại phần TV2. PR #37 đã gỡ các dịch vụ trùng của #34.
 
 Dùng LAN lab riêng có ba IPv4 cùng subnet. Ví dụ dưới đây dùng Máy 1 `192.168.88.10`, Máy 2 `192.168.88.20`, Máy 3 `192.168.88.30`. Thay cả ba địa chỉ theo LAN được cấp. Chạy lệnh từ thư mục gốc dự án. Không dùng mạng công cộng. API TV1 hiện không ký lệnh. Agent chỉ nhận kết nối từ IP Máy 3, giới hạn IP có thể chặn ở Máy 2 và kiểm tra whitelist trước khi chặn. Giới hạn IP không xác thực được danh tính người điều khiển God-View.
 
@@ -28,13 +28,13 @@ Script tạo ba network namespace tạm, dùng SQLite tạm, gọi endpoint sứ
    .\scripts\start-monitor-win.ps1 -TargetIp 192.168.88.10 -AttackerIp 192.168.88.20 -MonitorIp 192.168.88.30
    ```
 
-2. **Máy 2** dùng bản đã build từ thư mục attacker. Giao diện mô phỏng chiếm cổng 19090, nên dừng controller cũ nếu nó đang dùng cổng đó.
+2. **Máy 2** dùng bản đã build từ thư mục attacker (`attacker/dist/index.js`) ở chế độ chạy thật (`execution_mode: real`). Cấu hình `attacker/.env` từ `attacker/.env.lan.example` với `HACKER_API_PORT=19090` và `ATTACKER_API_TOKEN` (>= 16 ký tự):
 
    ```bash
-   DEMO_IP=192.168.88.20 GODVIEW_IP=192.168.88.30 node attacker/dist/demo.js
+   node attacker/dist/index.js
    ```
 
-   Mở `http://192.168.88.20:19090` trên Máy 2. Bấm **Bắt đầu**, chọn **Tốc độ**, **Tạm dừng** rồi tiếp tục. Mỗi cảnh kéo dài 6 giây ở 1×. Có thể đóng tab và mở lại. Máy 3 có thể mở cùng URL để xem và bấm **Bắt đầu** hoặc tiếp tục. Chỉ Máy 2 được tạm dừng, đổi tốc độ và đặt lại từ giao diện demo. Lệnh reset từ God-View vẫn dừng được vòng lặp. Vòng này chỉ minh họa S1–S6, không gọi worker hoặc tạo sự kiện SIEM. Vì thế Attack Event Stream có thể là UNKNOWN.
+   Mở `http://192.168.88.20:19090` trên Máy 2. Lệnh reset từ God-View sẽ gọi `POST /api/runs/stop-all` để dừng mọi lượt chạy đang hoạt động.
 
 3. **Máy 1** build ElectroShop theo hướng dẫn TV3. Với Linux có systemd user session, chạy Target đã build bằng lệnh dưới đây. Launcher dùng cổng Monitor 4000 và giới hạn riêng cho tiến trình ứng dụng.
 

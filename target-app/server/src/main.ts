@@ -9,7 +9,17 @@ import { envConfig, getLanIpv4Addresses } from './config/env.config';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.set('trust proxy', true);
-  app.useStaticAssets(path.resolve(process.cwd(), process.env.TARGET_CLIENT_DIR || '../client'));
+  const configuredClientDir = path.resolve(
+    process.cwd(),
+    process.env.TARGET_CLIENT_DIR || '../client/dist',
+  );
+  const clientDistCandidate = path.join(configuredClientDir, 'dist');
+  const staticClientDir = fs.existsSync(
+    path.join(clientDistCandidate, 'index.html'),
+  )
+    ? clientDistCandidate
+    : configuredClientDir;
+  app.useStaticAssets(staticClientDir);
 
   // 1. Cấu hình CORS cho mạng LAN 3 máy thật (reflect origin khi CORS_ORIGIN='*' để tương thích credentials: true)
   const rawCors = envConfig.corsOrigin.trim();

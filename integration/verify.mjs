@@ -58,7 +58,7 @@ try {
   assert.equal((await shop('/cart')).data.total_items, 1);
   assert.equal((await shop('/cart', undefined, 200, sessionB)).data.total_items, 0);
   await shop('/cart/checkout', { shippingAddress: 'Integration verification (synthetic)' }, 401);
-  jwt = (await shop('/auth/login', { username: 'admin', password: 'adminPassword2026!' })).access_token;
+  jwt = (await shop('/auth/login', { username: 'admin', password: 'admin' })).access_token;
   assert.ok(jwt);
   assert.equal((await shop('/auth/profile')).user.username, 'admin');
   const order = (await shop('/cart/checkout', { shippingAddress: 'Integration verification (synthetic)' }, 201)).order;

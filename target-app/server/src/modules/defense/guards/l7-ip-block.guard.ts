@@ -12,8 +12,8 @@ import {
 import { envConfig } from '../../../config/env.config';
 import { IpBlocklistService } from '../ip-blocklist.service';
 
-export function resolveAttackTagFromRuleId(ruleId: string): string {
-  return ruleId === 'L7-DOS-001' ? 'HEAVY_DOS' : 'HEAVY_DOS';
+export function resolveAttackTagFromRuleId(_ruleId?: string): string {
+  return 'HEAVY_DOS';
 }
 
 const CONTROL_PLANE_PREFIXES = [
@@ -80,7 +80,6 @@ export class L7IpBlockGuard implements CanActivate {
       payload_summary: {
         query: req?.query || {},
         user_agent: req?.headers?.['user-agent'],
-        rule_id: resolvedRuleId,
         detected_patterns: [`l7_ip_ban_${updated.mode.toLowerCase()}`],
         offending_payload: `IP ${clientIp} blocked (${updated.reason})`,
       },
@@ -89,13 +88,8 @@ export class L7IpBlockGuard implements CanActivate {
       defense_action: 'blocked',
       rule_id: resolvedRuleId,
       metadata: {
-        layer: 'L7_APPLICATION',
         l7_ip_ban: true,
         l7_auto_blocked: updated.mode === 'AUTO',
-        block_mode: updated.mode,
-        hits_blocked: updated.hits_blocked,
-        reason: updated.reason,
-        expires_at: updated.expires_at,
         l7_block_entry: updated,
       },
     });

@@ -191,7 +191,7 @@ function resetOffline(dbPath) {
 
     // Seed lại Users
     const insertUser = db.prepare('INSERT INTO users (username, password, role, full_name, email) VALUES (?, ?, ?, ?, ?)');
-    insertUser.run('admin', 'adminPassword2026!', 'admin', 'System Administrator', 'admin@devsec.pbl4');
+    insertUser.run('admin', 'admin', 'admin', 'System Administrator', 'admin@devsec.pbl4');
     insertUser.run('alice', 'aliceSecretPassword', 'user', 'Alice Johnson', 'alice@devsec.pbl4');
     insertUser.run('victim', 'victimPassword123', 'user', 'Lab Victim User', 'victim@devsec.pbl4');
     insertUser.run('guest', 'guestPassword', 'guest', 'Guest Observer', 'guest@devsec.pbl4');

@@ -63,19 +63,19 @@ def reset_lan(target, peer):
     deadline = start + 3
     result = {}
     for name, host, port, action, check in (
-        ("demo", peer, 19090, "/api/runs/stop-all", "/demo"),
+        ("attacker", peer, 19090, "/api/runs/stop-all", "/health"),
         ("defense", target, 18080, "/api/reset", "/health"),
     ):
         try:
             before = lan_request(host, port, "/health", deadline, "GET")
-            if (name == "demo" and before.get("execution_mode") != "simulated"
+            if (name == "attacker" and (before.get("service") != "attacker" or before.get("execution_mode") != "real")
                     or name == "defense" and before.get("scope") != "target-tv2"):
                 raise ValueError("Unexpected service, skipping reset")
             status = lan_request(host, port, action, deadline)
             state = lan_request(host, port, check, deadline, "GET")
-            if name == "demo":
-                clean = (state.get("execution_mode") == "simulated" and state.get("running") is False
-                         and state.get("progress") == 0 and state.get("round") == 1)
+            if name == "attacker":
+                clean = (state.get("service") == "attacker" and state.get("execution_mode") == "real"
+                         and state.get("status") == "ok")
             else:
                 clean = (status.get("scope") == "target-tv2" and state.get("success") is True
                          and all(state.get(k) is False for k in ("blocked", "syn_filter", "managed_arp", "managed_l2")))

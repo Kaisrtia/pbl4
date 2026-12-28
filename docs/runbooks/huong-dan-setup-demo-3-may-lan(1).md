@@ -172,7 +172,7 @@ npm --prefix god-view/backend ci
 
 ## 4. Bước 2: Cấu Hình SSH & `attacker/.env` Trên Máy 2 (Cho S1, S2, S3 Thật)
 
-> **Lưu ý quan trọng:** Phải chạy **Attacker Controller thật** (`attacker/dist/index.js`) với file `attacker/.env` — **KHÔNG** dùng `demo.js` (chỉ là UI phát lại mô phỏng).
+> **Lưu ý quan trọng:** Khởi chạy **Attacker Controller thật** (`attacker/dist/index.js`) với file `attacker/.env` đã cấu hình IP/SSH/ARP.
 
 ### 4.1. Thiết lập khóa SSH & `known_hosts` từ Máy 2 sang Máy 1
 Chạy các lệnh sau trên **Máy 2** (thay `<USER_M1>` bằng tên user sở hữu repo trên Máy 1 — ví dụ `trung`, `kaisrtia` — để S1 đọc được mọi file trong repo mà không bị vướng quyền `/home/<user>`):

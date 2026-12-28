@@ -54,7 +54,7 @@ describe('Target System E2E: ElectroShop Storefront & S3 App-layer DDoS Defense'
 
     const res = await request(app.getHttpServer())
       .post('/api/auth/login')
-      .send({ username: 'admin', password: 'adminPassword2026!' })
+      .send({ username: 'admin', password: 'admin' })
       .expect(200);
 
     expect(res.body.status).toBe('success');

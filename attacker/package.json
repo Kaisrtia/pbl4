@@ -8,8 +8,9 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:web": "npm --prefix web run build",
+    "build:all": "npm run build && npm run build:web",
     "dev": "tsx src/index.ts",
-    "demo:lan": "tsx src/demo.ts",
     "start": "node dist/index.js",
     "cli": "tsx src/cli.ts",
     "test": "tsx --test tests/*.test.ts",

@@ -25,6 +25,7 @@ test('only S1, S2, S3 are accepted by attacker-event v1 schema and legacy scenar
       payload: { type: 'ready', run_id, scenario },
     };
     assert.equal(validate(event), true);
+    assert.equal(validate({ ...event, execution_mode: 'simulated' }), false);
     assert.equal(validate({ ...event, payload: { type: 'ready', scenario } }), false);
     for (const removed of ['S4', 'S5', 'S6', 'L7_SQLI', 'L7_DOS']) {
       assert.equal(validate({ ...event, scenario: removed }), false);

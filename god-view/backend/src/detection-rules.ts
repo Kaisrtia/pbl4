@@ -649,10 +649,21 @@ export class DetectionRulesEngine {
     return { packet, rule_hit: ruleHit };
   }
 
+  private resolveTargetHttpPort(overridePort?: number): number {
+    if (typeof overridePort === 'number' && Number.isInteger(overridePort) && overridePort > 0 && overridePort <= 65535) {
+      return overridePort;
+    }
+    const envPort = parseInt(process.env.TARGET_PORT || process.env.SERVER_PORT || '', 10);
+    if (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535) {
+      return envPort;
+    }
+    return 18000;
+  }
+
   evaluateL7Telemetry(
     log: TelemetryLog,
     defenseState: ThreeLayerDefenseState,
-    nodes: { target: string; attacker: string },
+    nodes: { target: string; attacker: string; targetPort?: number },
   ): PacketIngestResult {
     const timestamp =
       typeof log.timestamp === 'number'
@@ -688,18 +699,17 @@ export class DetectionRulesEngine {
       }
     }
 
-    if (!ruleId && tag !== 'NORMAL') {
-      const tagToRule: Record<string, string> = {
-        HEAVY_DOS: 'L7-DOS-001',
-        ARP_SPOOF: 'L1-ARP-001',
-        SSH_CHAIN: 'L1-SSH-001',
-      };
-      ruleId = tagToRule[tag] || null;
+    if (!ruleId && tag === 'HEAVY_DOS') {
+      ruleId = 'L7-DOS-001';
     }
 
     const matchedRule = ruleId ? this.rules.get(ruleId) : undefined;
     const verdict: PacketVerdict =
       matchedRule && matchedRule.enabled ? (isBlocked ? 'DROPPED' : 'FLAGGED') : 'OBSERVED';
+
+    // Estimated HTTP telemetry summary payload length (not raw L2/TCP wire bytes)
+    const summaryBytes = Math.max(Buffer.byteLength(payloadText, 'utf8'), 64);
+    const dstPort = this.resolveTargetHttpPort(nodes.targetPort);
 
     const packet: CapturedPacketEvent = {
       schema_version: '2.0',
@@ -712,8 +722,8 @@ export class DetectionRulesEngine {
       src_ip: log.client_ip || nodes.attacker,
       src_port: null,
       dst_ip: log.server_ip || nodes.target,
-      dst_port: 18000,
-      length_bytes: Math.max(payloadText.length, 64),
+      dst_port: dstPort,
+      length_bytes: summaryBytes,
       http_method: log.method,
       http_path: log.endpoint,
       payload_preview: (ruleMatch?.offending_payload || payloadText).slice(0, 180),
@@ -724,6 +734,7 @@ export class DetectionRulesEngine {
         protocol: 'HTTP',
         src_ip: log.client_ip || nodes.attacker,
         dst_ip: log.server_ip || nodes.target,
+        dst_port: dstPort,
         http_path: log.endpoint,
       }),
       metadata: {
@@ -731,6 +742,7 @@ export class DetectionRulesEngine {
         response_time_ms: log.response_time,
         defense_action: log.defense_action,
         matched_patterns: ruleMatch?.matched_patterns,
+        summary_bytes: summaryBytes,
       },
     };
 
@@ -921,7 +933,7 @@ export class DetectionRulesEngine {
     > = {
       S1: { protocol: 'SSH', osi_layer: 7, dst_port: 22, rule_id: 'L1-SSH-001', defense_layer: 'L2_OS' },
       S2: { protocol: 'ARP', osi_layer: 2, dst_port: null, arp_opcode: 'REPLY', rule_id: 'L1-ARP-001', defense_layer: 'L1_NETWORK' },
-      S3: { protocol: 'HTTP', osi_layer: 7, dst_port: 18000, rule_id: 'L7-DOS-001', defense_layer: 'L3_APP' },
+      S3: { protocol: 'HTTP', osi_layer: 7, dst_port: this.resolveTargetHttpPort(), rule_id: 'L7-DOS-001', defense_layer: 'L3_APP' },
     };
 
     const meta = scenarioMeta[event.scenario];

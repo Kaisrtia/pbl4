@@ -17,7 +17,7 @@
     },
     "/api/defense/status": {
       "get": {
-        "description": "Trả về trạng thái của Master Shield và các cờ con: anti_sqli, rate_limit, input_sanitization.",
+        "description": "Trả về trạng thái của Master Shield L3, rate_limit và auto_block.",
         "operationId": "DefenseController_getStatus",
         "parameters": [],
         "responses": {
@@ -49,7 +49,7 @@
     },
     "/api/defense/toggle": {
       "post": {
-        "description": "Gửi body rỗng `{}` để đảo toàn bộ Master L3 (bật/tắt cả 3 khiên con), hoặc gửi `{ \"flag\": \"anti_sqli\" }` để đảo riêng 1 khiên con.",
+        "description": "Gửi body rỗng `{}` để đảo Master L3 (rate_limit), hoặc gửi `{ \"flag\": \"rate_limit\" | \"auto_block\" }` để đảo riêng 1 cờ.",
         "operationId": "DefenseController_toggle",
         "parameters": [],
         "requestBody": {
@@ -62,9 +62,7 @@
                   "flag": {
                     "type": "string",
                     "enum": [
-                      "anti_sqli",
                       "rate_limit",
-                      "input_sanitization",
                       "auto_block"
                     ],
                     "description": "Cờ con muốn toggle riêng (bỏ trống để toggle Master L3)"
@@ -1032,7 +1030,7 @@
           },
           "password": {
             "type": "string",
-            "example": "adminPassword2026!",
+            "example": "admin",
             "description": "Mật khẩu tài khoản (Tùy ý nếu khai thác SQLi bypass)"
           }
         },

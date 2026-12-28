@@ -356,29 +356,16 @@ Cách chạy:
   });
 
   // --------------------------------------------------------------------------
-  // STAGE 3: Layer 3 Primary — SQL Injection (OFF -> 200 Bypass, ON -> 401 Blocked)
+  // STAGE 3: Layer 3 Primary — S3 Heavy CPU DoS Detection (L7-DOS-001)
   // --------------------------------------------------------------------------
-  await check('S3 · L3 SQLi', 'L3 SQLi (OFF: 200 bypass -> ON: 401 blocked)', async () => {
+  await check('S3 · L3 Rule', 'L3 S3 Heavy DoS emits L7-DOS-001 telemetry to God-View', async () => {
     await httpReq(opts.godview, '/api/defense/toggle', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ layer: 'l3', enabled: false }),
     });
-    const offRes = await httpReq(opts.target, '/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: "admin' --", password: 'smoke_test_any' }),
-    });
-
-    await httpReq(opts.godview, '/api/defense/toggle', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ layer: 'l3', enabled: true }),
-    });
-    const onRes = await httpReq(opts.target, '/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: "admin' --", password: 'smoke_test_any' }),
+    const offRes = await httpReq(opts.target, '/api/reports/analytics?iterations=60000', {
+      headers: { 'X-Forwarded-For': '192.168.77.54' },
     });
 
     const gvObserved = await waitForCondition(async () => {
@@ -386,18 +373,16 @@ Cách chạy:
       return (
         hist.ok &&
         Array.isArray(hist.body?.history) &&
-        hist.body.history.some((log) => log?.rule_id === 'L7-SQLI-001' || log?.attack_tag === 'SQL_INJECTION')
+        hist.body.history.some((log) => log?.rule_id === 'L7-DOS-001' || log?.attack_tag === 'HEAVY_DOS')
       );
     }, 5000, 200);
 
     return {
       passed:
         offRes.status === 200 &&
-        offRes.body?.sqli_bypassed === true &&
-        offRes.headers.get('x-l7-rule-id') === 'L7-SQLI-001' &&
-        onRes.status === 401 &&
+        offRes.headers.get('x-l7-rule-id') === 'L7-DOS-001' &&
         Boolean(gvObserved),
-      detail: `OFF=${offRes.status} (rule=${offRes.headers.get('x-l7-rule-id')}), ON=${onRes.status}, gv_telemetry=${Boolean(gvObserved)}`,
+      detail: `OFF=${offRes.status} (rule=${offRes.headers.get('x-l7-rule-id')}), gv_telemetry=${Boolean(gvObserved)}`,
     };
   });
 

@@ -69,7 +69,11 @@ export class DynamicRateLimitGuard implements CanActivate {
     return { scope: 'default', cost: 1, ruleId: 'L7-BRUTE-001' };
   }
 
-  private pruneIdleBuckets(nowMs: number): void {
+  private pruneIdleBuckets(
+    nowMs: number,
+    capacity: number,
+    refillRatePerMs: number,
+  ): void {
     if (this.buckets.size < MAX_TRACKED_BUCKETS) return;
     const idleCutoffMs = Math.max(this.windowMs * 4, 30_000);
     for (const [key, state] of this.buckets.entries()) {
@@ -77,7 +81,22 @@ export class DynamicRateLimitGuard implements CanActivate {
         this.buckets.delete(key);
       }
     }
-    // Chặn phình RAM khi bị flood > MAX_TRACKED_BUCKETS IP xoay vòng trong cửa sổ ngắn (EC-06)
+    // Ưu tiên đuổi bucket gần đầy token (IP giả 1-hit / client nhẹ) để không thả nhầm attacker đang cạn token
+    if (this.buckets.size >= MAX_TRACKED_BUCKETS) {
+      const nearlyFullThreshold = Math.max(0, capacity - 1);
+      for (const [key, state] of this.buckets.entries()) {
+        if (this.buckets.size < MAX_TRACKED_BUCKETS) break;
+        const elapsedMs = Math.max(0, nowMs - state.lastRefillMs);
+        const effectiveTokens = Math.min(
+          capacity,
+          state.tokens + elapsedMs * refillRatePerMs,
+        );
+        if (effectiveTokens >= nearlyFullThreshold) {
+          this.buckets.delete(key);
+        }
+      }
+    }
+    // Fallback LRU: nếu toàn bộ bucket đều đang cạn token thì đuổi key lâu nhất chưa được chạm
     while (this.buckets.size >= MAX_TRACKED_BUCKETS) {
       const oldestKey = this.buckets.keys().next().value;
       if (oldestKey === undefined) break;
@@ -98,12 +117,12 @@ export class DynamicRateLimitGuard implements CanActivate {
     nowMs = Date.now(),
     ruleId = 'L7-BRUTE-001',
   ): RateLimitDecision {
-    this.pruneIdleBuckets(nowMs);
-
     const capacity = Math.max(1, this.maxRequests);
     const refillRatePerMs = capacity / Math.max(1, this.windowMs);
     const safeCost = Math.min(Math.max(1, cost), capacity);
     const key = `${clientIp}:${scope}`;
+
+    this.pruneIdleBuckets(nowMs, capacity, refillRatePerMs);
 
     let bucket = this.buckets.get(key);
     if (!bucket) {
@@ -118,6 +137,9 @@ export class DynamicRateLimitGuard implements CanActivate {
         );
         bucket.lastRefillMs = nowMs;
       }
+      // Đẩy key vừa dùng xuống cuối Map -> đầu Map luôn là key lâu nhất chưa dùng (LRU)
+      this.buckets.delete(key);
+      this.buckets.set(key, bucket);
     }
 
     if (bucket.tokens < safeCost) {

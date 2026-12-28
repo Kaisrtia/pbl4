@@ -173,7 +173,7 @@ export GODVIEW_TELEMETRY_URL="${GODVIEW_TELEMETRY_URL}"
 export TELEMETRY_INCLUDE_CLIENT_BOT="${INCLUDE_CLIENT_BOT}"
 export DATABASE_PATH="${DATABASE_PATH:-./data/devsec.sqlite}"
 export PUBLIC_FILES_DIR="${PUBLIC_FILES_DIR:-./data/public}"
-export TARGET_CLIENT_DIR="${TARGET_CLIENT_DIR:-../client}"
+export TARGET_CLIENT_DIR="${TARGET_CLIENT_DIR:-../client/dist}"
 
 cd "${SERVER_DIR}"
 if [[ "${DEV_MODE}" == "true" ]]; then

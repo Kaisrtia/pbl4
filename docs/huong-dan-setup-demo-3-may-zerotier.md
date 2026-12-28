@@ -247,15 +247,11 @@ git pull origin develop
 
 ### 6.2. Khởi chạy Máy 2 — Attacker (`:19090`)
 
-- **Terminal 1 — Mở Attacker Demo UI (`S1, S2, S3, S5`, đồng bộ Reset 1-chạm từ Máy 3):**
-  - **Linux / macOS:**
-    ```bash
-    DEMO_IP=<IP_M2> GODVIEW_IP=<IP_M3> node attacker/dist/demo.js
-    ```
-  - **Windows (PowerShell):**
-    ```powershell
-    $env:DEMO_IP="<IP_M2>"; $env:GODVIEW_IP="<IP_M3>"; node attacker/dist/demo.js
-    ```
+- **Terminal 1 — Mở Attacker Controller thật (`S1, S2, S3`, đồng bộ Reset 1-chạm từ Máy 3):**
+  Cấu hình file `attacker/.env` từ `attacker/.env.lan.example` (đặt `HACKER_API_PORT=19090`, `HACKER_IP=<IP_M2>`, `SERVER_IP=<IP_M1>`, `GODVIEW_IP=<IP_M3>`), rồi chạy:
+  ```bash
+  node attacker/dist/index.js
+  ```
   - Mở trình duyệt trên Máy 2 tại: **`http://<IP_M2>:19090`**.
 
 - **Terminal 2 — Mở sẵn tại thư mục gốc dự án** để chạy các đòn tấn công L7 thật (`node scripts/attack-l7.mjs ...`) khi demo.

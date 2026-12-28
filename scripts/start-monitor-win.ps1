@@ -17,7 +17,19 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+$FrontendDir = Join-Path $RepoRoot "god-view\frontend"
 $BackendDir = Join-Path $RepoRoot "god-view\backend"
+
+if (Test-Path (Join-Path $FrontendDir "package.json")) {
+  if (-not (Test-Path (Join-Path $FrontendDir "node_modules"))) {
+    Write-Host "[INFO] Cai dat dependencies cho god-view/frontend..." -ForegroundColor Cyan
+    npm --prefix $FrontendDir ci --ignore-scripts
+  }
+  if (-not (Test-Path (Join-Path $FrontendDir "dist\index.html"))) {
+    Write-Host "[INFO] Build giao dien God-View (Vite dist)..." -ForegroundColor Cyan
+    npm --prefix $FrontendDir run build
+  }
+}
 
 if (-not $MonitorIp) {
   $detected = Get-NetIPAddress -AddressFamily IPv4 |

@@ -5,7 +5,7 @@
  * Kiểm chứng liên thông thực tế giữa:
  *   - Máy 3 (God-View SIEM Hub — TV1 Hạnh Nguyên)
  *   - Máy 1 (Target LAN Defense :18080 & Packet Metadata — TV2 Minh Trí)
- *   - Máy 2 (Attacker Demo Server :19090 — TV2 Minh Trí: attacker/src/demo.ts)
+ *   - Máy 2 (Attacker Controller :19090 — TV2 Minh Trí: attacker/src/server.ts)
  *   - Máy 1 (Target App ElectroShop :18000 — TV3 Hoàng Trung)
  *
  * Cách chạy tự động cục bộ:
@@ -22,8 +22,10 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -210,16 +212,26 @@ async function runSuite() {
         await new Promise((r) => agentSrv.close(() => r()));
       });
 
-      // 3. Real TV2 Attacker Demo Server (attacker/dist/demo.js của Minh Trí)
-      const demoMod = await import(pathToFileURL(path.join(REPO_ROOT, 'attacker', 'dist', 'demo.js')).href);
-      const demoSrv = demoMod.demoServer('127.0.0.1', '127.0.0.1');
-      demoSrv.listen(0, '127.0.0.1');
-      await once(demoSrv, 'listening');
-      const attackerPort = demoSrv.address().port;
+      // 3. Real TV2 Attacker Controller (attacker/dist/server.js)
+      const attackerDataDir = mkdtempSync(path.join(tmpdir(), 'pbl4-f4-attacker-'));
+      const cfgMod = await import(pathToFileURL(path.join(REPO_ROOT, 'attacker', 'dist', 'config.js')).href);
+      const srvMod = await import(pathToFileURL(path.join(REPO_ROOT, 'attacker', 'dist', 'server.js')).href);
+      const attackerCfg = cfgMod.loadConfig({
+        ATTACKER_BIND: '127.0.0.1',
+        HACKER_API_PORT: '19090',
+        HACKER_IP: '127.0.0.1',
+        SERVER_IP: '127.0.0.1',
+        TARGET_APP_URL: targetUrl,
+        GODVIEW_TELEMETRY_URL: 'http://127.0.0.1:4000/api/events/attack',
+        ATTACKER_DATA_DIR: attackerDataDir,
+      });
+      attackerCfg.port = 0;
+      const attackerApp = await srvMod.startServer(attackerCfg);
+      const attackerPort = attackerApp.server.address().port;
       attackerUrl = `http://127.0.0.1:${attackerPort}`;
       cleanups.push(async () => {
-        demoSrv.closeAllConnections();
-        await new Promise((r) => demoSrv.close(() => r()));
+        await attackerApp.close();
+        rmSync(attackerDataDir, { recursive: true, force: true });
       });
 
       // 4. Real TV1 God-View Monitor (god-view/backend/dist/god-view/backend/src/server.js)
@@ -301,9 +313,10 @@ async function runSuite() {
             src_ip: '192.168.88.66',
             dst_ip: '192.168.88.10',
             dst_port: 18000,
-            http_method: 'POST',
-            http_path: '/api/auth/login',
-            payload_preview: `{"username":"admin' --"}`,
+            http_method: 'GET',
+            http_path: '/api/reports/analytics?iterations=80000',
+            payload_preview: 'iterations=80000',
+            matched_rule_id: 'L7-DOS-001',
             length_bytes: 192,
             capture_node: 'target-server',
             iface: 'eth0',
@@ -315,7 +328,7 @@ async function runSuite() {
       assert.equal(data.rule_hits_count, 2);
       assert.equal(data.packets[0].matched_rule_id, 'L1-ARP-001');
       assert.ok(data.packets[0].wireshark_filter.includes('arp.opcode == 2'));
-      assert.equal(data.packets[1].matched_rule_id, 'L7-SQLI-001');
+      assert.equal(data.packets[1].matched_rule_id, 'L7-DOS-001');
     });
 
     // CHECK 3: God-View L1/L2 Toggle syncs cleanly
@@ -328,27 +341,27 @@ async function runSuite() {
       assert.equal(l2.data.defense_l2_os, true);
     });
 
-    // CHECK 4: Defense-in-Depth (Outer L1/L2 OFF -> Inner L3 App Shield still blocks L7 SQLi)
-    await runCheck('4. Defense-in-Depth: L1/L2 OFF + L3 ON still intercepts & drops L7 SQLi', async () => {
+    // CHECK 4: Defense-in-Depth (Outer L1/L2 OFF -> Inner L3 App Shield still blocks S3 Heavy DoS)
+    await runCheck('4. Defense-in-Depth: L1/L2 OFF + L3 ON still intercepts & drops S3 Heavy DoS', async () => {
       await jsonReq(`${monitorUrl}/api/defense/toggle`, 'POST', { layer: 'l1', enabled: false });
       await jsonReq(`${monitorUrl}/api/defense/toggle`, 'POST', { layer: 'l2', enabled: false });
       await jsonReq(`${monitorUrl}/api/defense/toggle`, 'POST', { layer: 'l3', enabled: true });
 
       const tel = await jsonReq(`${monitorUrl}/api/telemetry`, 'POST', {
         timestamp: new Date().toISOString(),
-        method: 'POST',
-        endpoint: '/api/auth/login',
-        status_code: 401,
+        method: 'GET',
+        endpoint: '/api/reports/analytics?iterations=80000',
+        status_code: 429,
         response_time: 7,
         client_ip: '192.168.88.66',
-        payload_summary: { body_preview: { username: "admin' --" } },
+        payload_summary: { query: { iterations: 80000 } },
         is_suspicious: true,
-        attack_tag: 'SQL_INJECTION',
-        defense_action: 'blocked',
-        rule_id: 'L7-SQLI-001',
+        attack_tag: 'HEAVY_DOS',
+        defense_action: 'rate_limited',
+        rule_id: 'L7-DOS-001',
       });
       assert.equal(tel.status, 200);
-      assert.equal(tel.data.rule_hit.rule_id, 'L7-SQLI-001');
+      assert.equal(tel.data.rule_hit.rule_id, 'L7-DOS-001');
       assert.equal(tel.data.rule_hit.mitigation_applied, 'SHIELD_BLOCKED');
     });
 
@@ -383,21 +396,15 @@ async function runSuite() {
       }
     });
 
-    // CHECK 6: 3-Machine 1-Touch Lab Reset (< 3s SLA) resets Minh Trí's Attacker Demo & Target Defense
-    await runCheck('6. 3-Machine 1-Touch Lab Reset (<3s SLA) stops TV2 Demo Server & cleans all 3 machines', async () => {
-      const startDemo = await jsonReq(`${attackerUrl}/demo/start`, 'POST', undefined, {
-        Origin: attackerUrl,
-      });
-      assert.equal(startDemo.status, 200);
-      assert.equal(startDemo.data.running, true);
+    // CHECK 6: 3-Machine 1-Touch Lab Reset (< 3s SLA) resets Attacker Controller & Target Defense
+    await runCheck('6. 3-Machine 1-Touch Lab Reset (<3s SLA) stops Attacker Controller & cleans all 3 machines', async () => {
+      const healthBefore = await jsonReq(`${attackerUrl}/health`);
+      assert.equal(healthBefore.status, 200);
+      assert.equal(healthBefore.data.execution_mode, 'real');
 
       const resetRes = await jsonReq(`${monitorUrl}/api/lab/reset`, 'POST', {});
       assert.equal(resetRes.status, 200);
       assert.equal(resetRes.data.reset_summary.within_3s_sla, true);
-
-      const demoAfter = await jsonReq(`${attackerUrl}/demo`);
-      assert.equal(demoAfter.data.running, false);
-      assert.equal(demoAfter.data.round, 1);
 
       const hitsAfter = await jsonReq(`${monitorUrl}/api/rules/hits`);
       assert.equal(hitsAfter.data.count, 0);

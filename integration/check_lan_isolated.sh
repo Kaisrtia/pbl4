@@ -13,7 +13,7 @@ python="${PYTHON:-python3}"
 "$python" -c 'import pcapy'
 test -f "$dir/god-view/backend/dist/god-view/backend/src/server.js"
 test -f target-app/server/dist/main.js
-test -f attacker/dist/demo.js
+test -f attacker/dist/index.js
 work=$(mktemp -d)
 function cleanup_lab {
   local outcome=$?
@@ -65,7 +65,9 @@ env HOST="$m" MONITOR_IP="$m" PORT=4000 TARGET_IP="$t" ATTACKER_IP="$a" CLIENT_I
   PUBLIC_FILES_DIR="$work/public" GODVIEW_TELEMETRY_URL="$monitor/api/telemetry" JWT_SECRET="$(openssl rand -hex 32)" \
   bash -ec 'cd target-app/server; exec node dist/main.js' >"$work/target.log" 2>&1 &
 target_pid=$!
-"${peer[@]}" env DEMO_IP="$a" GODVIEW_IP="$m" node attacker/dist/demo.js >"$work/demo.log" 2>&1 &
+"${peer[@]}" env ATTACKER_BIND="$a" HACKER_API_PORT=19090 HACKER_IP="$a" SERVER_IP="$t" SERVER_PORT=18000 \
+  GODVIEW_IP="$m" GODVIEW_BACKEND_PORT=4000 ATTACKER_DATA_DIR="$work/attacker-data" \
+  ATTACKER_API_TOKEN="lan-isolated-test-token-12345" node attacker/dist/index.js >"$work/attacker.log" 2>&1 &
 wait_ready "$monitor/api/lan/config"
 wait_ready "http://$t:18000/api/system/health"
 wait_ready "http://$a:19090/health"
@@ -133,20 +135,16 @@ if visit; then echo "Missing drop";exit 1;fi
 change unblock
 visit
 change block
-# Monitor may start the simulated sequence, but cannot change speed or pause.
-[[ $(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$a:19090/demo/start") == 403 ]]
-[[ $(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://$a:19090" -X POST "http://$a:19090/demo/pause") == 403 ]]
-getjson -H "Origin: http://$a:19090" -X POST "http://$a:19090/demo/start" >/dev/null
-getjson http://$a:19090/demo | "$python" -c 'import sys,json; assert json.load(sys.stdin)["running"]'
+# Monitor may trigger stop-all via /api/lab/reset without holding the attacker API token.
+getjson "http://$a:19090/health" | "$python" -c 'import sys,json; d=json.load(sys.stdin); assert d["service"]=="attacker" and d["execution_mode"]=="real"'
 "${target[@]}" ip neigh show "$m" |grep PERMANENT
 post "$monitor/api/lab/reset" '{}' | "$python" -c '
 import sys, json
 summary = json.load(sys.stdin)["reset_summary"]
 print("God-View reset (ms)", summary["elapsed_ms"])
 assert summary["elapsed_ms"] < 3000 and summary["target_app_reset"]'
-getjson http://$a:19090/demo | "$python" -c 'import sys,json; assert not json.load(sys.stdin)["running"]'
 [[ "$(read_limits)" == "$baseline" ]]
-echo "PASS Monitor demo/start + reset · restored nofile $baseline"
+echo "PASS Monitor reset · restored nofile $baseline"
 "${target[@]}" iptables -S INPUT >"$work/rules"
 "${target[@]}" iptables -C INPUT -p tcp --dport 65530 -j DROP
 if grep -q pbl4 "$work/rules"; then exit 1; fi

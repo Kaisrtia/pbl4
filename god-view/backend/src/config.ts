@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 import { LanConfigManager } from './lan-config';
@@ -37,8 +38,12 @@ export const config = {
   // Kích thước tối đa của bộ đệm Ring Buffer trong RAM
   maxBufferSize: 300,
 
-  // Đường dẫn tới thư mục frontend tĩnh
-  clientDir: process.env.GODVIEW_FRONTEND_DIR || path.resolve(process.cwd(), '../frontend'),
+  // Đường dẫn tới thư mục frontend tĩnh (ưu tiên bản build Vite dist/)
+  clientDir: (() => {
+    const base = process.env.GODVIEW_FRONTEND_DIR || path.resolve(process.cwd(), '../frontend/dist');
+    const distChild = path.join(base, 'dist');
+    return fs.existsSync(path.join(distChild, 'index.html')) ? distChild : base;
+  })(),
   attackSchema:
     process.env.ATTACK_EVENT_SCHEMA ||
     path.resolve(process.cwd(), '../../shared/schemas/attacker-event.schema.json'),

@@ -9,7 +9,7 @@ export class LoginDto {
   username!: string;
 
   @ApiProperty({
-    example: 'adminPassword2026!',
+    example: 'admin',
     description: 'Mật khẩu tài khoản (Tùy ý nếu khai thác SQLi bypass)',
   })
   password!: string;

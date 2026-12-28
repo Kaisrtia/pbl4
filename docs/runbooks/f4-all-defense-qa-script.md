@@ -12,7 +12,7 @@
    Phụ trách: Hoàng Trung       Phụ trách: Hạnh Nguyên               Phụ trách: Minh Trí
    ───────────────────────      ─────────────────────────────        ───────────────────────
    • ElectroShop (:18000)       • God-View SIEM (:4000)              • Attacker Demo UI (:19090)
-   • SQLite WAL + L3 Shield     • Thanh LAN Heartbeat 3 máy          • Demo Loop S1–S6 (demo.ts)
+   • SQLite WAL + L3 Shield     • Thanh LAN Heartbeat 3 máy          • Attacker Controller (index.ts)
    • lan_agent.py (/proc)       • Topology + Kill Chain 5 bước       • Continuous L7 Runner
    • lan_defense.py (:18080)    • Live Packet Inspector + Rules      • Exfil Receiver (:9001)
    • lan_packets.py (pcap)      • Auto-Mitigation & IP Blocklist
