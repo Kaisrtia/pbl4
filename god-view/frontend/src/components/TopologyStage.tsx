@@ -397,10 +397,6 @@ export function TopologyStage({
           </button>
         </div>
 
-        <div className="topo-3d-hint" id="topo-3d-hint" aria-hidden="true">
-          Drag to orbit · Scroll to zoom · Right-drag to pan
-        </div>
-
         <div id="topology-3d-host" className="topology-3d-host" />
         <div id="topology-3d-overlay" className="topology-3d-overlay" aria-hidden="true" />
 
