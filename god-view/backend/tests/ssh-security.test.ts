@@ -9,9 +9,10 @@ test('God-View SSH Guard: Fingerprint context detection, forensic command log, c
     Buffer.concat([Buffer.from('\x00\x00\x00\x0bssh-ed25519'), Buffer.alloc(36, 0x41)]).toString('base64') +
     ' admin@new-laptop';
 
-  let authorizedKeys = [
+  const initialAuthorizedKeys = [
     { fingerprint: 'SHA256:LeakedKeyFp1234567890', key_type: 'ssh-ed25519', comment: 'lab@m2', index: 0 },
   ];
+  let authorizedKeys = initialAuthorizedKeys.map((k) => ({ ...k }));
   let backupActive = false;
   let sshPolicyActive = false;
   let containCalled = 0;
@@ -111,7 +112,8 @@ test('God-View SSH Guard: Fingerprint context detection, forensic command log, c
     if (req.url === '/api/reset') {
       sshPolicyActive = false;
       backupActive = false;
-      res.end(JSON.stringify({ success: true }));
+      authorizedKeys = initialAuthorizedKeys.map((k) => ({ ...k }));
+      res.end(JSON.stringify({ success: true, authorized_keys: authorizedKeys, authorized_keys_backup_active: false }));
       return;
     }
     res.writeHead(404);
@@ -283,18 +285,21 @@ test('God-View SSH Guard: Fingerprint context detection, forensic command log, c
   assert.ok(bdBody.ssh_security.evaluation.killed_sessions_count >= 2);
   assert.equal(bdBody.ssh_security.evaluation.revoked_keys_count, 1);
 
-  // 6. 1-Touch Lab Reset restores clean SSH Guard state
+  // 6. 1-Touch Lab Reset restores clean SSH Guard state AND syncs restored authorized_keys
   const resetRes = await fetch(`${base}/api/lab/reset`, { method: 'POST' });
   assert.equal(resetRes.status, 200);
   const overview = (await (await fetch(`${base}/api/ssh/overview`)).json()) as {
     ssh_security: {
       sessions: unknown[];
+      authorized_keys: Array<{ fingerprint: string }>;
       l2_ssh_policy_active: boolean;
       last_backdoor_scan: unknown;
       evaluation: { blocked_packets_port22: number; killed_sessions_count: number; revoked_keys_count: number };
     };
   };
   assert.equal(overview.ssh_security.sessions.length, 0);
+  assert.equal(overview.ssh_security.authorized_keys.length, 1);
+  assert.equal(overview.ssh_security.authorized_keys[0].fingerprint, 'SHA256:LeakedKeyFp1234567890');
   assert.equal(overview.ssh_security.l2_ssh_policy_active, false);
   assert.equal(overview.ssh_security.last_backdoor_scan, null);
   assert.equal(overview.ssh_security.evaluation.blocked_packets_port22, 0);

@@ -64,6 +64,7 @@ export interface ThreeMachineResetResult {
   target_details: Record<string, unknown> | null;
   target_blocklist_cleared: boolean;
   target_agent_reset: boolean;
+  target_authorized_keys?: AuthorizedKeySummary[];
   attacker_reset: boolean;
   attacker_runs_stopped?: boolean;
 }
@@ -1032,6 +1033,7 @@ export class TargetDefense {
     let targetDetails: Record<string, unknown> | null = null;
     let targetBlocklistCleared = false;
     let targetAgentReset = false;
+    let targetAuthorizedKeys: AuthorizedKeySummary[] | undefined;
     let attackerReset = false;
     let attackerRunsStopped = false;
 
@@ -1103,10 +1105,16 @@ export class TargetDefense {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ source: 'god-view-1-touch-reset' }),
-          signal: AbortSignal.timeout(2500),
+          signal: AbortSignal.timeout(3000),
         })
-          .then((res) => {
-            if (res.ok) targetAgentReset = true;
+          .then(async (res) => {
+            if (res.ok) {
+              targetAgentReset = true;
+              const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+              if (data && Array.isArray(data.authorized_keys)) {
+                targetAuthorizedKeys = data.authorized_keys as AuthorizedKeySummary[];
+              }
+            }
           })
           .catch(() => undefined)
       : Promise.resolve();
@@ -1153,6 +1161,7 @@ export class TargetDefense {
       target_details: targetDetails,
       target_blocklist_cleared: targetBlocklistCleared,
       target_agent_reset: targetAgentReset,
+      target_authorized_keys: targetAuthorizedKeys,
       attacker_reset: attackerReset,
       attacker_runs_stopped: attackerRunsStopped,
     };

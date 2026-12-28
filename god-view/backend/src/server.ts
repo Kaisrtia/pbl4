@@ -831,6 +831,29 @@ async function performFullLabReset(): Promise<LabResetSummary> {
       isResettingLab = false;
     }
 
+    if (Array.isArray(targetResetResult.target_authorized_keys)) {
+      sshMonitor.syncTargetSshStatus({
+        authorized_keys: targetResetResult.target_authorized_keys,
+        authorized_keys_backup_active: false,
+        ssh_policy_active: false,
+        ssh_policy_mode: null,
+        blocked: false,
+        agent_reachable: true,
+      });
+    } else {
+      const remoteSsh = await defense.fetchTargetSshStatus();
+      if (remoteSsh.reachable) {
+        sshMonitor.syncTargetSshStatus({
+          authorized_keys: remoteSsh.authorized_keys,
+          authorized_keys_backup_active: remoteSsh.authorized_keys_backup_active,
+          ssh_policy_active: remoteSsh.ssh_policy_active,
+          ssh_policy_mode: remoteSsh.ssh_policy_mode,
+          blocked: remoteSsh.blocked,
+          agent_reachable: true,
+        });
+      }
+    }
+
     const elapsedMs = Math.max(1, Math.round(performance.now() - startTime));
     const now = new Date().toISOString();
 
