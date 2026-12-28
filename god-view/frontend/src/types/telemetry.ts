@@ -7,7 +7,7 @@ export interface TrafficActionBucket {
 }
 
 export type WorkspaceTab = 'topology' | 'packets' | 'analytics' | 'ssh';
-export type InspectorTab = 'arp-cache-card' | 'mitm-sniffer-card' | 'pstree-card' | 'l7-alerts-card';
+export type InspectorTab = 'arp-cache-card' | 'pstree-card' | 'l7-alerts-card';
 export type TopoRenderMode = '3d' | '2d';
 
 export interface NodesMap {

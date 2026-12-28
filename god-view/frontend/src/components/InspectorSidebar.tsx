@@ -9,7 +9,6 @@ import type {
   OsL7State,
   ProcessNode,
 } from '../types/telemetry';
-import { formatTimeOnly } from '../lib/format';
 
 interface InspectorSidebarProps {
   collapsed: boolean;
@@ -73,18 +72,12 @@ export function InspectorSidebar({
   const [blockingIp, setBlockingIp] = useState<string | null>(null);
 
   const arpTable = Array.isArray(networkState.arp_table) ? networkState.arp_table : [];
-  const mitmPackets = Array.isArray(networkState.sniffed_packets)
-    ? networkState.sniffed_packets
-    : Array.isArray(networkState.mitm_packets)
-      ? networkState.mitm_packets
-      : [];
   const pstree = Array.isArray(osL7State.pstree) ? osL7State.pstree : [];
   const l7Alerts = Array.isArray(osL7State.l7_alerts) ? osL7State.l7_alerts : [];
 
   const hasArpSpoof = networkState.mitm_active || arpTable.some((e) => e.spoofed);
   const arpFsm = String(networkState.arp_defense?.fsm_state || '').toUpperCase();
   const hasArpAlert = hasArpSpoof || arpFsm === 'CONFLICT' || arpFsm === 'SUSPICIOUS';
-  const hasMitmPkts = mitmPackets.length > 0;
   const hasSsh = Boolean(osL7State.reverse_shell?.active);
   const ddosCount =
     osL7State.l7_counters?.heavy_dos_count ??
@@ -95,7 +88,6 @@ export function InspectorSidebar({
   // Tự động chuyển tab Inspector khi có nhận diện tấn công mới (không cản người dùng bấm tay)
   const prevSignalsRef = useRef({
     arpAlert: hasArpAlert,
-    mitmLen: mitmPackets.length,
     sshActive: hasSsh,
     sshSessions: sshSessionsCount,
     ddosCount,
@@ -104,9 +96,7 @@ export function InspectorSidebar({
 
   useEffect(() => {
     const prev = prevSignalsRef.current;
-    if (mitmPackets.length > prev.mitmLen) {
-      setActiveCard('mitm-sniffer-card');
-    } else if (hasArpAlert && !prev.arpAlert) {
+    if (hasArpAlert && !prev.arpAlert) {
       setActiveCard('arp-cache-card');
     } else if ((hasSsh && !prev.sshActive) || sshSessionsCount > prev.sshSessions) {
       setActiveCard('pstree-card');
@@ -115,13 +105,12 @@ export function InspectorSidebar({
     }
     prevSignalsRef.current = {
       arpAlert: hasArpAlert,
-      mitmLen: mitmPackets.length,
       sshActive: hasSsh,
       sshSessions: sshSessionsCount,
       ddosCount,
       l7Len: l7Alerts.length,
     };
-  }, [hasArpAlert, mitmPackets.length, hasSsh, sshSessionsCount, ddosCount, l7Alerts.length]);
+  }, [hasArpAlert, hasSsh, sshSessionsCount, ddosCount, l7Alerts.length]);
 
   const arpDefense = networkState.arp_defense;
   const arpSummary = (() => {
@@ -233,11 +222,10 @@ export function InspectorSidebar({
       </div>
 
       <div className="gv-side-body">
-        <div className="insp-quickbar" role="tablist" aria-label="4 bộ giám sát S1/S2/S3">
+        <div className="insp-quickbar" role="tablist" aria-label="3 bộ giám sát S1/S2/S3">
           {(
             [
               { id: 'arp-cache-card' as const, label: 'ARP', dot: hasArpSpoof ? 'alert' : '' },
-              { id: 'mitm-sniffer-card' as const, label: 'MITM', dot: hasMitmPkts ? 'warn' : '' },
               { id: 'pstree-card' as const, label: 'SSH', dot: hasSsh ? 'alert' : '' },
               { id: 'l7-alerts-card' as const, label: 'DDoS', dot: hasDdos ? 'warn' : '' },
             ] as const
@@ -332,48 +320,7 @@ export function InspectorSidebar({
           </div>
         )}
 
-        {/* 2. MITM Sniffer */}
-        {activeCard === 'mitm-sniffer-card' && (
-          <div className="gv-section-box">
-            <div className="gv-section-title">
-              <span>MITM SNIFFER · L1 S2</span>
-              <span className={`gv-badge ${hasMitmPkts ? 'warn' : ''}`}>
-                {mitmPackets.length}
-              </span>
-            </div>
-            <div className="sniffer-list">
-              {mitmPackets.length === 0 ? (
-                <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                  Standby · Waiting for S2 ARP MitM
-                </div>
-              ) : (
-                mitmPackets
-                  .slice(-25)
-                  .reverse()
-                  .map((pkt, idx) => (
-                    <div key={pkt.id || idx} className="insp-item-card is-danger">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                        <strong className="mono">{pkt.method || 'HTTP'} {pkt.endpoint || ''}</strong>
-                        <span className="mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
-                          {formatTimeOnly(pkt.timestamp)}
-                        </span>
-                      </div>
-                      <div className="mono" style={{ fontSize: 10, marginTop: 2 }}>
-                        {pkt.src_ip} → {pkt.dst_ip}
-                      </div>
-                      {(pkt.credentials_preview || pkt.summary) && (
-                        <div className="mono" style={{ fontSize: 10, color: 'var(--danger-text)', marginTop: 3 }}>
-                          {pkt.credentials_preview || pkt.summary}
-                        </div>
-                      )}
-                    </div>
-                  ))
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* 3. OS Process Tree */}
+        {/* 2. OS Process Tree */}
         {activeCard === 'pstree-card' && (
           <div className="gv-section-box">
             <div className="gv-section-title">
