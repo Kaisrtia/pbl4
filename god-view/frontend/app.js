@@ -293,7 +293,8 @@ function initSocket() {
     led.className = 'pulse-led disconnected';
     statusText.textContent = 'DISCONNECTED';
     updateDefenseUI(null);
-    document.getElementById('rtt-value').textContent = '-- ms';
+    const rttEl = document.getElementById('rtt-value');
+    if (rttEl) rttEl.textContent = '-- ms';
   });
 
   // Nhận trạng thái ban đầu và lịch sử khi vừa tải trang
@@ -513,7 +514,8 @@ function initSocket() {
   state.socket.on('pong_rtt', (data) => {
     const rtt = Date.now() - data.client_time;
     state.rttLatency = rtt;
-    document.getElementById('rtt-value').textContent = `${rtt} ms`;
+    const rttEl = document.getElementById('rtt-value');
+    if (rttEl) rttEl.textContent = `${rtt} ms`;
   });
 }
 
@@ -3102,6 +3104,77 @@ function initProtocolExplorerShellControls() {
     });
   }
 
+  // Vertical split resizer between Network Topology and Packet Flow
+  const topoStack = document.getElementById('ws-pane-topology');
+  const splitHandle = document.getElementById('topology-split-handle');
+  if (topoStack && splitHandle) {
+    const STORAGE_KEY = 'cyber_topology_split';
+    const DEFAULT_SPLIT = 60;
+    const MIN_TOP_PX = 96;
+    const MIN_BOTTOM_PX = 80;
+
+    const applySplit = (pct, persist = false) => {
+      const clamped = Math.max(10, Math.min(90, Math.round(pct * 10) / 10));
+      topoStack.style.setProperty('--topo-split', String(clamped));
+      splitHandle.setAttribute('aria-valuenow', String(Math.round(clamped)));
+      if (persist) {
+        try { localStorage.setItem(STORAGE_KEY, String(clamped)); } catch (_e) {}
+      }
+      resizeCanvas();
+    };
+
+    try {
+      const saved = Number(localStorage.getItem(STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 10 && saved <= 90) {
+        applySplit(saved, false);
+      }
+    } catch (_e) {}
+
+    const updateFromClientY = (clientY) => {
+      const rect = topoStack.getBoundingClientRect();
+      const handleH = splitHandle.offsetHeight || 10;
+      const usableH = rect.height - handleH;
+      if (usableH <= 0) return;
+      const maxTop = Math.max(MIN_TOP_PX, usableH - MIN_BOTTOM_PX);
+      const topPx = Math.max(MIN_TOP_PX, Math.min(maxTop, clientY - rect.top - handleH / 2));
+      applySplit((topPx / usableH) * 100, false);
+    };
+
+    let dragging = false;
+    const stopDrag = (ev) => {
+      if (!dragging) return;
+      dragging = false;
+      topoStack.classList.remove('is-resizing');
+      if (ev && splitHandle.hasPointerCapture(ev.pointerId)) {
+        splitHandle.releasePointerCapture(ev.pointerId);
+      }
+      const current = Number(topoStack.style.getPropertyValue('--topo-split')) || DEFAULT_SPLIT;
+      try { localStorage.setItem(STORAGE_KEY, String(current)); } catch (_e) {}
+      resizeCanvas();
+    };
+
+    splitHandle.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      dragging = true;
+      topoStack.classList.add('is-resizing');
+      splitHandle.setPointerCapture(ev.pointerId);
+      updateFromClientY(ev.clientY);
+    });
+    splitHandle.addEventListener('pointermove', (ev) => {
+      if (dragging) updateFromClientY(ev.clientY);
+    });
+    splitHandle.addEventListener('pointerup', stopDrag);
+    splitHandle.addEventListener('pointercancel', stopDrag);
+    splitHandle.addEventListener('dblclick', () => applySplit(DEFAULT_SPLIT, true));
+    splitHandle.addEventListener('keydown', (ev) => {
+      const current = Number(topoStack.style.getPropertyValue('--topo-split')) || DEFAULT_SPLIT;
+      if (ev.key === 'ArrowUp') { ev.preventDefault(); applySplit(current - 5, true); }
+      else if (ev.key === 'ArrowDown') { ev.preventDefault(); applySplit(current + 5, true); }
+      else if (ev.key === 'Home') { ev.preventDefault(); applySplit(DEFAULT_SPLIT, true); }
+    });
+  }
+
   // 1. Left Explorer Filter Pills (ALL | ATTACKS | INSPECT)
   document.querySelectorAll('.pe-filter-pill[data-explorer-filter]').forEach((pill) => {
     pill.addEventListener('click', () => {
@@ -4604,10 +4677,10 @@ function drawAnalyticsTimelineChart() {
 
   const w = c.width;
   const h = c.height;
-  const padL = 28;
-  const padR = 10;
-  const padT = 12;
-  const padB = 18;
+  const padL = 48;
+  const padR = 12;
+  const padT = 14;
+  const padB = 20;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
@@ -4618,11 +4691,24 @@ function drawAnalyticsTimelineChart() {
   const series = state.analytics.timeline;
   const maxY = Math.max(5, ...series.map((pt) => Math.max(pt.attack, pt.blocked)));
 
-  // Grid ngang
+  // Nhãn trục dọc (đơn vị: số rule hits/sự kiện mỗi giây)
+  g.save();
+  g.translate(11, padT + plotH / 2);
+  g.rotate(-Math.PI / 2);
+  g.font = '700 8.5px "JetBrains Mono", monospace';
+  g.fillStyle = '#64748B';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('HITS / S', 0, 0);
+  g.restore();
+
+  // Grid ngang & mốc giá trị trục Y
   g.strokeStyle = '#E3E9F3';
   g.lineWidth = 1;
   g.font = '600 9px "JetBrains Mono", monospace';
   g.fillStyle = '#7D96C6';
+  g.textAlign = 'right';
+  g.textBaseline = 'middle';
   for (let i = 0; i <= 2; i++) {
     const gy = padT + (plotH * i) / 2;
     g.beginPath();
@@ -4630,8 +4716,15 @@ function drawAnalyticsTimelineChart() {
     g.lineTo(w - padR, gy);
     g.stroke();
     const labelVal = Math.round(maxY * (1 - i / 2));
-    g.fillText(String(labelVal), 4, gy + 3);
+    g.fillText(String(labelVal), padL - 6, gy);
   }
+
+  // Đường trục Y
+  g.strokeStyle = '#CBD5E1';
+  g.beginPath();
+  g.moveTo(padL, padT);
+  g.lineTo(padL, padT + plotH);
+  g.stroke();
 
   const drawSeries = (key, stroke, fill) => {
     const stepX = plotW / Math.max(1, series.length - 1);
@@ -4659,9 +4752,14 @@ function drawAnalyticsTimelineChart() {
 
   // Nhãn trục X
   g.fillStyle = '#7D96C6';
-  g.fillText('-30s', padL, h - 4);
-  g.fillText('-15s', padL + plotW / 2 - 10, h - 4);
-  g.fillText('NOW', w - padR - 22, h - 4);
+  g.textBaseline = 'alphabetic';
+  g.textAlign = 'left';
+  g.fillText('-30s', padL, h - 5);
+  g.textAlign = 'center';
+  g.fillText('-15s', padL + plotW / 2, h - 5);
+  g.textAlign = 'right';
+  g.fillText('NOW', w - padR, h - 5);
+  g.textAlign = 'left';
 }
 
 function buildExportTimestamp() {

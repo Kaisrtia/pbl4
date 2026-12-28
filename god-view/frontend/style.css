@@ -859,48 +859,6 @@ body[data-active-workspace="edgecases"] .pe-packets-stage {
   color: #FFFFFF;
 }
 
-.pe-osi-strip {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 4;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border: 1px solid #C9D6EC;
-  border-radius: 3px;
-  background: rgba(254, 254, 255, 0.92);
-  font-family: var(--font-mono);
-  pointer-events: none;
-}
-
-.pe-osi-title {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  color: var(--pe-ink-label);
-  margin-right: 3px;
-}
-
-.pe-osi-chip {
-  width: 20px;
-  height: 20px;
-  display: grid;
-  place-items: center;
-  border: 1px solid #C8D6EC;
-  border-radius: 2px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--pe-ink-muted);
-}
-
-.pe-osi-chip.is-active {
-  background: var(--cobalt-deep);
-  border-color: var(--cobalt-deep);
-  color: #FFFFFF;
-}
-
 #topology-canvas {
   width: 100%;
   height: 100%;
@@ -1862,6 +1820,7 @@ body[data-active-workspace="edgecases"] .pe-packets-stage {
 
 .table-container {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   background: var(--pe-panel);
 }
@@ -4815,18 +4774,15 @@ pre {
   pointer-events: none;
 }
 
-.pe-view-switch,
-.pe-osi-strip {
+.pe-view-switch {
   top: 10px;
+  left: 10px;
   z-index: 4;
   border: 1px solid var(--bp-border);
   border-radius: var(--bp-radius-sm);
   background: rgba(255, 255, 255, 0.94);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
-
-.pe-view-switch { left: 10px; }
-.pe-osi-strip { right: 10px; }
 
 .pe-view-pill {
   font-family: var(--font-sans);
@@ -4839,25 +4795,6 @@ pre {
 
 .pe-view-pill.is-active {
   background: var(--bp-cobalt-deep);
-  color: #FFFFFF;
-}
-
-.pe-osi-title {
-  font-family: var(--font-sans);
-  font-size: 9.5px;
-  font-weight: 700;
-  color: var(--bp-text-secondary);
-}
-
-.pe-osi-chip {
-  font-family: var(--font-mono);
-  border-color: var(--bp-border);
-  color: var(--bp-text-muted);
-}
-
-.pe-osi-chip.is-active {
-  background: var(--bp-cobalt-deep);
-  border-color: var(--bp-cobalt-deep);
   color: #FFFFFF;
 }
 
@@ -5938,9 +5875,7 @@ body.cyber-theme {
 }
 
 /* Anti-Jitter Fixed min-width Live Counters */
-#rtt-value { display: inline-block; min-width: 34px; text-align: right; }
 #buffer-count-badge { display: inline-block; min-width: 50px; text-align: right; }
-#fps-throttle-badge { display: inline-block; min-width: 96px; text-align: right; }
 #table-record-count { min-width: 64px; justify-content: center; }
 
 /* 2. 3-COLUMN 100vh APP SHELL (260px | 1fr | 280px) */
@@ -6353,17 +6288,59 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
   overflow-y: auto;
 }
 
-/* Center Topology Vertical Split: ~60% Canvas + 30px Correlation + ~38% Packet Flow */
+/* Center Topology Vertical Split: Resizable Canvas + Packet Flow */
 .pe-topology-stack {
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   overflow: hidden;
+  --topo-split: 60;
 }
 
 .pe-topology-stack .topology-card {
-  flex: 1 1 60%;
+  flex: var(--topo-split, 60) 1 0px;
   height: auto;
-  min-height: 0;
+  min-height: 96px;
+}
+
+.pe-split-handle {
+  flex: 0 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  position: relative;
+  z-index: 6;
+}
+
+.pe-split-grip {
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bp-border);
+  transition: background-color 0.14s ease, width 0.14s ease;
+}
+
+.pe-split-handle:hover .pe-split-grip,
+.pe-split-handle:focus-visible .pe-split-grip,
+.pe-topology-stack.is-resizing .pe-split-grip {
+  width: 64px;
+  background: var(--bp-cobalt);
+}
+
+.pe-split-handle:focus-visible {
+  outline: none;
+}
+
+.pe-topology-stack.is-resizing {
+  user-select: none;
+  cursor: row-resize;
+}
+
+.pe-topology-stack.is-resizing .topology-card,
+.pe-topology-stack.is-resizing .packet-stream-card {
+  pointer-events: none;
 }
 
 /* Balanced Node Clearance inside ~60% Canvas Height */
@@ -6392,11 +6369,11 @@ body[data-active-workspace="analytics"] #analytics-dashboard-section {
   padding: 6px 10px;
 }
 
-/* Compact Packet Flow (~40% Center Height, Internal Scroll + Mini Attacker Drawer) */
+/* Compact Packet Flow (Resizable Center Height, Internal Scroll + Mini Attacker Drawer) */
 .pe-topology-stack .packet-stream-card {
-  flex: 0 0 40%;
+  flex: calc(100 - var(--topo-split, 60)) 1 0px;
   height: auto;
-  min-height: 185px;
+  min-height: 80px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
