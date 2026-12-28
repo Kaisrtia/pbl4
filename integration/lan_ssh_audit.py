@@ -36,6 +36,9 @@ RE_DISCONNECTED = re.compile(
     r"sshd(?:-\w+)?\[(?P<pid>\d+)\]:\s+(?:Disconnected from user|Connection closed by user)\s+"
     r"(?P<user>\S+)\s+(?P<ip>\d+\.\d+\.\d+\.\d+)\s+port\s+(?P<port>\d+)"
 )
+RE_PAM_SESSION_CLOSED = re.compile(
+    r"sshd(?:-\w+)?\[(?P<pid>\d+)\]:\s+pam_unix\(sshd:session\):\s+session closed for user\s+(?P<user>\S+)"
+)
 RE_SFTP_OPEN = re.compile(
     r"(?:internal-sftp|sftp-server)\[(?P<pid>\d+)\]:\s+open\s+\"(?P<path>[^\"]+)\"\s+flags\s+(?P<flags>\S+)"
 )
@@ -192,6 +195,24 @@ def parse_sshd_log_line(line, *, now_iso=None, session_ctx=None):
             "session_id": info["session_id"] if info else f"sshd-{pid}-{m.group('ip')}",
             "raw_line": line.strip()[:300],
         }
+
+    m = RE_PAM_SESSION_CLOSED.search(line)
+    if m:
+        pid = int(m.group("pid"))
+        info = ctx.pop(pid, None)
+        if info:
+            return {
+                "schema_version": "2.0",
+                "event_id": str(uuid.uuid4()),
+                "timestamp": ts,
+                "event_type": "SESSION_CLOSED",
+                "src_ip": info["src_ip"],
+                "user": m.group("user"),
+                "fingerprint": info.get("fingerprint"),
+                "pid": pid,
+                "session_id": info["session_id"],
+                "raw_line": line.strip()[:300],
+            }
 
     return None
 
