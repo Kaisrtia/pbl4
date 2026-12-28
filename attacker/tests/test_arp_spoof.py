@@ -252,3 +252,30 @@ class ArpTests(unittest.TestCase):
         self.assertEqual(len(packets), 62)
         self.assertEqual(total_after, 62)
         self.assertTrue(verified)
+
+    def test_packet_observer_keeps_large_and_multisegment_http_payloads(self):
+        s = self.scapy
+        obs = arp.PacketObserver(
+            s, 'eth0', '192.168.1.10', '192.168.1.30', '02:00:00:00:00:10', '02:00:00:00:00:20'
+        )
+        part1 = b'POST /api/telemetry/packets HTTP/1.1\r\nHost: 192.168.1.30:4000\r\nContent-Type: application/json\r\n\r\n{"a":"' + (b'x' * 500)
+        part2 = (b'y' * 500) + b'","tail":"end_marker"}'
+        seg1 = (
+            s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.10', dst='192.168.1.30')
+            / s.TCP(sport=48340, dport=4000, flags='PA')
+            / s.Raw(load=part1)
+        )
+        seg2 = (
+            s.Ether(src='02:00:00:00:00:10', dst='02:00:00:00:00:20')
+            / s.IP(src='192.168.1.10', dst='192.168.1.30')
+            / s.TCP(sport=48340, dport=4000, flags='PA')
+            / s.Raw(load=part2)
+        )
+        obs.handle(seg1)
+        obs.handle(seg2)
+        batch, total = obs.drain_new()
+        self.assertEqual(total, 1)
+        self.assertEqual(len(batch), 1)
+        self.assertIn('"tail":"end_marker"}', batch[0]['preview'])
+        self.assertFalse(batch[0]['preview'].endswith('…'))

@@ -52,6 +52,9 @@ export class Telemetry {
   }
 
   events(runId?: string) { return this.history.filter(e => !runId || e.run_id === runId); }
+  clearHistory(keepRunId?: string) {
+    this.history = keepRunId ? this.history.filter(e => e.run_id === keepRunId) : [];
+  }
   status() { return { pending: this.pending.size, delivery_error: this.lastError, dropped_from_outbox: this.dropped }; }
 
   async flush() {

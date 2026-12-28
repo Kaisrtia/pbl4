@@ -124,6 +124,7 @@ export async function startServer(config: Config, options: ServerOptions = {}) {
       }
       if (url.pathname === '/api/v1/events' && req.method === 'GET') { send(200, telemetry.events(url.searchParams.get('run_id') || undefined)); return; }
       if (url.pathname === '/api/v1/runs' && req.method === 'GET') { send(200, runs.list()); return; }
+      if (url.pathname === '/api/v1/runs' && req.method === 'DELETE') { send(200, runs.clearHistory()); return; }
       if (url.pathname === '/api/v1/runs' && req.method === 'POST') { send(202, runs.start(await jsonBody(req))); return; }
       const match = url.pathname.match(/^\/api\/v1\/runs\/([0-9a-f-]{36})(\/stop)?$/);
       if (match && ((req.method === 'GET' && !match[2]) || (req.method === 'POST' && match[2]))) {

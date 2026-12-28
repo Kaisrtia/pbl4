@@ -17,7 +17,7 @@ from common import (main, event, result, check_stop, wait_stop, Cancelled,
 
 SYSCTL = Path('/proc/sys/net/ipv4')
 PRIVATE = tuple(map(ipaddress.IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
-MAX_PAYLOAD_PREVIEW = 400
+MAX_PAYLOAD_PREVIEW = 16384
 EVENT_PACKET_BATCH_SIZE = 50
 HTTP_PREFIXES = (b'GET ', b'POST ', b'PUT ', b'DELETE ', b'PATCH ', b'HEAD ', b'OPTIONS ', b'HTTP/')
 
@@ -171,7 +171,7 @@ class Forwarding:
 def _sanitize_preview(raw_bytes):
     if not raw_bytes:
         return ''
-    sample = raw_bytes[:MAX_PAYLOAD_PREVIEW]
+    sample = raw_bytes[:512]
     printable = sum(1 for b in sample if 32 <= b <= 126 or b in (9, 10, 13))
     if len(sample) > 0 and (printable / len(sample)) < 0.65:
         hex_preview = ' '.join(f'{b:02x}' for b in raw_bytes[:32])
@@ -218,8 +218,7 @@ def _summarize_http_packet(scapy, pkt, seq, target, peer, own_mac):
         'info': first_line[:160],
         'preview': _sanitize_preview(raw),
     }
-    needs_body = raw.endswith(b'\r\n\r\n')
-    flow_key = (src_ip, sport, dst_ip, dport) if needs_body else None
+    flow_key = (src_ip, sport, dst_ip, dport) if len(entry['preview']) < MAX_PAYLOAD_PREVIEW else None
     return entry, flow_key
 
 
@@ -260,13 +259,18 @@ class PacketObserver:
         with self._lock:
             if src_ip == self.target and (not eth_src or eth_src == self.target_mac):
                 self.forwarded_from_target += 1
-            if not pkt.haslayer(self.scapy.TCP) or not pkt.haslayer(self.scapy.Raw):
+            if not pkt.haslayer(self.scapy.TCP):
                 return
             tcp = pkt[self.scapy.TCP]
+            flow_key = (src_ip, int(tcp.sport), dst_ip, int(tcp.dport))
+            flags = str(tcp.flags)
+            if not pkt.haslayer(self.scapy.Raw):
+                if 'F' in flags or 'R' in flags:
+                    self._pending_body.pop(flow_key, None)
+                return
             raw = bytes(pkt[self.scapy.Raw].load)
             if not raw:
                 return
-            flow_key = (src_ip, int(tcp.sport), dst_ip, int(tcp.dport))
             if raw.startswith(HTTP_PREFIXES):
                 next_seq = self.total + 1
                 entry, pending_flow = _summarize_http_packet(
@@ -275,20 +279,23 @@ class PacketObserver:
                 if entry is not None:
                     self.total = next_seq
                     self.packets.append(entry)
-                    if pending_flow is not None:
+                    if pending_flow is not None and 'F' not in flags and 'R' not in flags:
                         self._pending_body[pending_flow] = entry
                     else:
                         self._pending_body.pop(flow_key, None)
             elif flow_key in self._pending_body:
-                entry = self._pending_body.pop(flow_key)
+                entry = self._pending_body[flow_key]
                 body_preview = _sanitize_preview(raw)
                 if body_preview:
                     combined = f"{entry['preview']}{body_preview}"
                     if len(combined) > MAX_PAYLOAD_PREVIEW:
                         combined = combined[:MAX_PAYLOAD_PREVIEW] + '…'
+                        self._pending_body.pop(flow_key, None)
                     entry['preview'] = combined
                     entry['length'] += len(pkt)
                     self._dirty_seqs.add(entry['seq'])
+                if 'F' in flags or 'R' in flags:
+                    self._pending_body.pop(flow_key, None)
 
     def _loop(self):
         sock = self._sock

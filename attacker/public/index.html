@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>PBL4 · Attacker Lab</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%2314161A' stroke='%23D99B26' stroke-width='1.5'/%3E%3Cpath d='M16 6l8.5 4.9v9.8L16 25.6l-8.5-4.9v-9.8L16 6z' fill='none' stroke='%23D99B26' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M16 25.6V15.8M24.5 10.9L16 15.8l-8.5-4.9' fill='none' stroke='%23EF4444' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%23FFFFFF' stroke='%23B45309' stroke-width='1.5'/%3E%3Cpath d='M16 6l8.5 4.9v9.8L16 25.6l-8.5-4.9v-9.8L16 6z' fill='none' stroke='%23B45309' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M16 25.6V15.8M24.5 10.9L16 15.8l-8.5-4.9' fill='none' stroke='%23DC2626' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css?v=4">
+  <link rel="stylesheet" href="/style.css?v=7">
 </head>
 <body>
   <div class="caido-shell" id="caido-shell">
@@ -49,14 +49,6 @@
             <svg class="sb-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
             <span class="sb-item-text"><span class="sb-code">S3</span>App DDoS</span>
             <span class="sb-layer-tag">L3</span>
-          </button>
-        </div>
-
-        <div>
-          <div class="sb-group-label">MONITOR</div>
-          <button type="button" class="sb-item" id="nav-console" title="Show Live Event Console">
-            <svg class="sb-icon" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m6 9 3 3-3 3"/><path d="M12 15h6"/></svg>
-            <span class="sb-item-text">Live Log</span>
           </button>
         </div>
       </nav>
@@ -104,51 +96,9 @@
         <p id="notice" role="status" aria-live="polite" title="Click to dismiss"></p>
       </div>
 
-      <!-- WORKSPACE: TOP HISTORY | RESIZER | BOTTOM 50/50 SPLIT -->
+      <!-- WORKSPACE: TOP 50/50 SPLIT (PARAMS | CONSOLE) | RESIZER | BOTTOM HISTORY -->
       <main class="caido-workspace" id="caido-workspace">
-        <!-- TOP PANE: RUN HISTORY TABLE -->
-        <section class="pane-history" aria-label="Run History Table">
-          <div class="pane-bar">
-            <div class="pane-tabs" role="tablist">
-              <button type="button" class="pane-tab is-active" title="Run History"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><span>History</span></button>
-            </div>
-            <div class="pane-meta">
-              <span id="run-count-label">0 runs</span>
-            </div>
-          </div>
-
-          <div class="history-scroll">
-            <table class="dense-table" id="runs-table">
-              <thead>
-                <tr>
-                  <th style="width:84px">ID</th>
-                  <th style="width:88px">TIME</th>
-                  <th style="width:140px">SCENARIO</th>
-                  <th style="width:130px">TARGET</th>
-                  <th style="width:76px">DURATION</th>
-                  <th style="width:46px" title="Status">ST</th>
-                  <th>RESULT</th>
-                </tr>
-              </thead>
-              <tbody id="runs">
-                <tr><td colspan="7" class="muted">Connect with API token to load run history.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <!-- HORIZONTAL RESIZER -->
-        <div
-          class="pane-resizer"
-          id="pane-resizer"
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label="Resize History and Bottom panels"
-          tabindex="0"
-          title="Kéo lên/xuống để chỉnh độ cao · Double-click để reset (42%)"
-        ></div>
-
-        <!-- BOTTOM PANE: 50% / 50% SPLIT VIEW -->
+        <!-- TOP PANE: 50% / 50% SPLIT VIEW -->
         <section class="pane-split" id="pane-split">
           <!-- LEFT 50%: SCENARIO PARAMETERS -->
           <div class="split-left">
@@ -177,12 +127,11 @@
           <!-- RESIZABLE VERTICAL DIVIDER (Left <-> Right) -->
           <div class="split-resizer" id="split-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Params and Console panes" tabindex="0" title="Kéo trái/phải để chỉnh độ rộng · Double-click để reset (50%)"></div>
 
-          <!-- RIGHT 50%: LIVE EVENT CONSOLE / SENT / RES / LOOT -->
+          <!-- RIGHT 50%: LIVE EVENT CONSOLE / RES / LOOT -->
           <div class="split-right">
             <div class="pane-bar">
               <div class="pane-tabs" role="tablist">
                 <button type="button" class="pane-tab is-active" data-console-tab="events" title="Live Event Console"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg><span>Log</span></button>
-                <button type="button" class="pane-tab" data-console-tab="sent" title="Request JSON Sent"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg><span>Sent</span></button>
                 <button type="button" class="pane-tab" data-console-tab="response" title="Response JSON"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg><span>Res</span></button>
                 <button type="button" class="pane-tab" data-console-tab="loot" title="Loot · S1 Captured File &amp; S2 HTTP Packets"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg><span>Loot</span><span id="loot-badge" class="tab-count-badge" hidden>1</span></button>
               </div>
@@ -196,7 +145,6 @@
 
             <div class="console-body" id="console-scroll">
               <pre id="events" class="console-view is-active" data-console-pane="events">Standby · Waiting for run events.</pre>
-              <pre id="sent" class="console-view" data-console-pane="sent">No run selected yet.</pre>
               <pre id="result" class="console-view" data-console-pane="response">No run selected yet.</pre>
               <div id="loot-pane" class="console-view captured-file-pane" data-console-pane="loot">
                 <div class="cf-empty">Chưa có dữ liệu thu được (file S1 hoặc gói tin ARP S2) cho lần chạy này.</div>
@@ -204,11 +152,54 @@
             </div>
           </div>
         </section>
+
+        <!-- HORIZONTAL RESIZER -->
+        <div
+          class="pane-resizer"
+          id="pane-resizer"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize Top and History panels"
+          tabindex="0"
+          title="Kéo lên/xuống để chỉnh độ cao · Double-click để reset (58%)"
+        ></div>
+
+        <!-- BOTTOM PANE: RUN HISTORY TABLE -->
+        <section class="pane-history" aria-label="Run History Table">
+          <div class="pane-bar">
+            <div class="pane-tabs" role="tablist">
+              <button type="button" class="pane-tab is-active" title="Run History"><svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><span>History</span></button>
+            </div>
+            <div class="pane-meta">
+              <span id="run-count-label">0 runs</span>
+              <button type="button" class="btn btn-xs btn-with-icon" id="btn-clear-history" disabled title="Xóa lịch sử các lần chạy đã kết thúc" aria-label="Xóa lịch sử chạy"><svg class="caido-svg" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg><span>Clear</span></button>
+            </div>
+          </div>
+
+          <div class="history-scroll">
+            <table class="dense-table" id="runs-table">
+              <thead>
+                <tr>
+                  <th style="width:84px">ID</th>
+                  <th style="width:88px">TIME</th>
+                  <th style="width:140px">SCENARIO</th>
+                  <th style="width:130px">TARGET</th>
+                  <th style="width:76px">DURATION</th>
+                  <th style="width:46px" title="Status">ST</th>
+                  <th>RESULT</th>
+                </tr>
+              </thead>
+              <tbody id="runs">
+                <tr><td colspan="7" class="muted">Connect with API token to load run history.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </main>
     </div>
   </div>
 
-  <script type="module" src="/app.js?v=4"></script>
+  <script type="module" src="/app.js?v=7"></script>
   <script src="/vendor/agentation-toolbar.js" defer></script>
 </body>
 </html>

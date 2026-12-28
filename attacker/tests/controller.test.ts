@@ -295,3 +295,43 @@ test('strict Bearer prefix required and POST /api/runs/stop-all supports God-Vie
     await until(() => run.state === 'STOPPED');
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('DELETE /api/v1/runs clears finished run history while preserving an active run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pbl4-clear-history-'));
+  const config = loadConfig({
+    ATTACKER_DATA_DIR: dir,
+    ATTACKER_API_TOKEN: 'test-only-token-12345',
+    GODVIEW_TELEMETRY_URL: 'http://127.0.0.1:1/api/events/attack',
+  });
+  config.port = 0;
+  let mode: 'fragmented' | 'stop' = 'fragmented';
+  const app = await startServer(config, {
+    launch: () => ({ command: process.execPath, args: [resolve('tests/fixtures/worker.mjs'), mode] }),
+  });
+  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  const headers = { Authorization: 'Bearer test-only-token-12345' };
+  try {
+    const doneRun = app.runs.start({ scenario: 'S2' });
+    await until(() => doneRun.state === 'COMPLETED');
+
+    mode = 'stop';
+    const activeRun = app.runs.start({ scenario: 'S2' });
+    await until(() => activeRun.state === 'RUNNING');
+
+    const res = await fetch(base + '/api/v1/runs', { method: 'DELETE', headers });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body, { cleared: 1, active_kept: true });
+    assert.deepEqual(app.runs.list().map(r => r.run_id), [activeRun.run_id]);
+    assert.equal(readdirSync(dir).some(f => f.startsWith(doneRun.run_id)), false);
+
+    app.runs.stop(activeRun.run_id);
+    await until(() => activeRun.state === 'STOPPED');
+
+    const res2 = await fetch(base + '/api/v1/runs', { method: 'DELETE', headers });
+    assert.equal(res2.status, 200);
+    assert.deepEqual(await res2.json(), { cleared: 1, active_kept: false });
+    assert.deepEqual(app.runs.list(), []);
+    assert.deepEqual(app.telemetry.events(), []);
+  } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
+});

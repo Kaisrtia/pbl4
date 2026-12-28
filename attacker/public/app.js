@@ -241,15 +241,44 @@ function classifyLogLine(payload) {
   return ['is-sent', 'SENT'];
 }
 
-function renderEvents(events) {
+function renderEvents(events, runId = '') {
   const el = $('events');
   if (!el) return;
-  el.replaceChildren();
-  if (!Array.isArray(events) || events.length === 0) {
-    el.textContent = 'No events recorded for this run yet.';
+  const list = Array.isArray(events) ? events : [];
+  const offset = Math.min(list.length, clearedEventsOffsetByRun.get(runId) || 0);
+  const visible = offset > 0 ? list.slice(offset) : list;
+  const last = visible.length > 0 ? visible[visible.length - 1] : null;
+  const key = `${runId}:${offset}:${visible.length}:${last?.timestamp || ''}:${last?.id ?? ''}`;
+  lastSeenEventCount = list.length;
+  lastRenderedEventsRunId = runId;
+  if (key === lastRenderedEventsKey) return;
+
+  const isSameRunAppend =
+    runId === lastRenderedEventsAppliedRunId &&
+    offset === lastRenderedEventsOffset &&
+    lastRenderedVisibleCount > 0 &&
+    visible.length > lastRenderedVisibleCount &&
+    el.childElementCount === lastRenderedVisibleCount;
+
+  lastRenderedEventsKey = key;
+  lastRenderedEventsAppliedRunId = runId;
+  lastRenderedEventsOffset = offset;
+
+  if (visible.length === 0) {
+    lastRenderedVisibleCount = 0;
+    el.replaceChildren();
+    el.textContent = offset > 0
+      ? 'Console cleared. Waiting for new events…'
+      : 'No events recorded for this run yet.';
     return;
   }
-  for (const e of events) {
+
+  const startIdx = isSameRunAppend ? lastRenderedVisibleCount : 0;
+  if (!isSameRunAppend) el.replaceChildren();
+
+  const frag = document.createDocumentFragment();
+  for (let i = startIdx; i < visible.length; i++) {
+    const e = visible[i];
     const line = document.createElement('span');
     const [cls, tag] = classifyLogLine(e.payload);
     line.className = `log-line ${cls}`;
@@ -267,17 +296,121 @@ function renderEvents(events) {
     body.textContent = JSON.stringify(e.payload);
 
     line.append(ts, badge, body);
-    el.append(line);
+    frag.append(line);
   }
-  if (logAutoScroll) {
-    const wrap = $('console-scroll');
-    if (wrap) wrap.scrollTop = wrap.scrollHeight;
+  el.append(frag);
+  lastRenderedVisibleCount = visible.length;
+
+  if (logAutoScroll && el.classList.contains('is-active')) {
+    scrollLogToBottom();
   }
+}
+
+let lastRenderedEventsKey = '';
+let lastRenderedEventsRunId = '';
+let lastRenderedEventsAppliedRunId = '';
+let lastRenderedEventsOffset = 0;
+let lastRenderedVisibleCount = 0;
+let lastSeenEventCount = 0;
+const clearedEventsOffsetByRun = new Map();
+let programmaticConsoleScroll = false;
+
+function scrollLogToBottom() {
+  const wrap = $('console-scroll');
+  if (!wrap) return;
+  programmaticConsoleScroll = true;
+  wrap.scrollTop = wrap.scrollHeight;
+  requestAnimationFrame(() => { programmaticConsoleScroll = false; });
+}
+
+function setLogAutoScroll(enabled) {
+  logAutoScroll = Boolean(enabled);
+  const btn = $('btn-log-autoscroll');
+  if (!btn) return;
+  btn.classList.toggle('btn-active', logAutoScroll);
+  btn.innerHTML = uiIcon(logAutoScroll ? 'arrow-down-to-line' : 'pause', 12);
+  btn.title = logAutoScroll ? 'Auto-scroll ON (click to pause)' : 'Auto-scroll PAUSED (click to resume)';
 }
 
 let lastRenderedLootKey = '';
 let selectedPacketRunId = null;
 let selectedPacketSeq = null;
+let s2LootView = null;
+
+function tokenizePacketQuery(rawQuery) {
+  const query = String(rawQuery || '').trim();
+  if (!query) return [];
+  const tokens = [];
+  const re = /([-!]?)(?:([a-zA-Z]+):)?(?:"([^"]*)"|'([^']*)'|(\S+))/g;
+  let match;
+  while ((match = re.exec(query)) !== null) {
+    const value = (match[3] ?? match[4] ?? match[5] ?? '').trim().toLowerCase();
+    if (!value) continue;
+    tokens.push({
+      negate: Boolean(match[1]),
+      key: (match[2] || '').toLowerCase(),
+      value,
+    });
+  }
+  return tokens;
+}
+
+function matchesPacketSearch(pkt, rawQuery) {
+  const tokens = tokenizePacketQuery(rawQuery);
+  if (tokens.length === 0) return true;
+
+  const info = String(pkt?.info || '');
+  const infoLower = info.toLowerCase();
+  const previewLower = String(pkt?.preview || '').toLowerCase();
+  const srcLower = String(pkt?.src || '').toLowerCase();
+  const dstLower = String(pkt?.dst || '').toLowerCase();
+  const dirLower = String(pkt?.direction || '').toLowerCase();
+  const protoLower = String(pkt?.proto || '').toLowerCase();
+  const seqStr = String(pkt?.seq ?? '');
+  const infoParts = infoLower.split(/\s+/);
+  const isResponse = infoLower.startsWith('http/');
+  const method = isResponse ? '' : (infoParts[0] || '');
+  const status = isResponse ? (infoParts[1] || '') : '';
+  const reqPath = isResponse ? '' : (infoParts[1] || '');
+  const srcPort = srcLower.includes(':') ? srcLower.slice(srcLower.lastIndexOf(':') + 1) : '';
+  const dstPort = dstLower.includes(':') ? dstLower.slice(dstLower.lastIndexOf(':') + 1) : '';
+  const haystack = `#${seqStr} ${protoLower} ${dirLower} ${srcLower} ${dstLower} ${infoLower} ${previewLower}`;
+
+  for (const { negate, key, value } of tokens) {
+    let hit = false;
+    if (!key) {
+      hit = haystack.includes(value);
+    } else if (key === 'method' || key === 'm') {
+      hit = method === value || method.startsWith(value);
+    } else if (key === 'status' || key === 'code') {
+      hit = status.startsWith(value);
+    } else if (key === 'dir' || key === 'direction') {
+      if (['req', 'request', 'client', 'in', 'c2s'].includes(value)) {
+        hit = dirLower.startsWith('client->') || (!dirLower && !isResponse);
+      } else if (['res', 'resp', 'response', 'server', 'target', 'out', 's2c'].includes(value)) {
+        hit = dirLower.startsWith('target->') || (!dirLower && isResponse);
+      } else {
+        hit = dirLower.includes(value);
+      }
+    } else if (key === 'src') {
+      hit = srcLower.includes(value);
+    } else if (key === 'dst') {
+      hit = dstLower.includes(value);
+    } else if (key === 'port') {
+      hit = srcPort === value || dstPort === value;
+    } else if (key === 'path' || key === 'url') {
+      hit = (reqPath || infoLower).includes(value);
+    } else if (key === 'body' || key === 'payload') {
+      hit = previewLower.includes(value);
+    } else if (key === 'seq') {
+      hit = seqStr === value.replace(/^#/, '');
+    } else {
+      hit = haystack.includes(`${key}:${value}`);
+    }
+    if (negate ? hit : !hit) return false;
+  }
+  return true;
+}
 
 function collectS2Packets(run, events) {
   const bySeq = new Map();
@@ -316,15 +449,49 @@ function collectS2Packets(run, events) {
   return { packets, total: packets.length, truncated: false, meta: baseline };
 }
 
-function renderS2PacketLoot(container, run, s2Data) {
-  const { packets, total, truncated, meta } = s2Data;
-  if (selectedPacketRunId !== run.run_id) {
-    selectedPacketRunId = run.run_id;
-    selectedPacketSeq = packets.find(p => p.preview)?.seq ?? packets[0]?.seq ?? null;
-  } else if (selectedPacketSeq == null && packets.length > 0) {
-    selectedPacketSeq = packets.find(p => p.preview)?.seq ?? packets[0]?.seq ?? null;
-  }
+function createS2PacketRow(pkt, onSelect) {
+  const tr = document.createElement('tr');
+  tr.dataset.seq = String(pkt.seq);
 
+  const protoKey = String(pkt.proto || 'IP').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const tdSeq = document.createElement('td');
+  tdSeq.textContent = String(pkt.seq);
+
+  const tdTime = document.createElement('td');
+  tdTime.textContent = formatTime(pkt.ts);
+
+  const tdProto = document.createElement('td');
+  const pill = document.createElement('span');
+  pill.className = `pkt-proto is-${protoKey}`;
+  pill.textContent = String(pkt.proto || 'IP');
+  tdProto.append(pill);
+
+  const tdEndpoints = document.createElement('td');
+  tdEndpoints.textContent = `${pkt.src} → ${pkt.dst}`;
+  tdEndpoints.title = tdEndpoints.textContent;
+
+  const tdLen = document.createElement('td');
+  tdLen.textContent = `${pkt.length}B`;
+
+  const tdInfo = document.createElement('td');
+  tdInfo.className = 'pkt-info-cell';
+  const infoSpan = document.createElement('span');
+  infoSpan.textContent = String(pkt.info || '');
+  infoSpan.title = String(pkt.info || '');
+  tdInfo.append(infoSpan);
+
+  const dataChip = document.createElement('span');
+  dataChip.className = 'pkt-data-chip';
+  dataChip.textContent = 'DATA';
+  dataChip.hidden = !pkt.preview;
+  tdInfo.append(dataChip);
+
+  tr.append(tdSeq, tdTime, tdProto, tdEndpoints, tdLen, tdInfo);
+  tr.onclick = () => onSelect(pkt.seq);
+  return { tr, tdLen, infoSpan, dataChip };
+}
+
+function mountS2PacketLoot(container, run) {
   const card = document.createElement('div');
   card.className = 'cf-card';
 
@@ -340,8 +507,6 @@ function renderS2PacketLoot(container, run, s2Data) {
 
   const nameEl = document.createElement('span');
   nameEl.className = 'cf-filename';
-  nameEl.textContent = `${total} gói HTTP đọc được qua Attacker`;
-
   titleWrap.append(tag, nameEl);
 
   const actions = document.createElement('div');
@@ -351,55 +516,18 @@ function renderS2PacketLoot(container, run, s2Data) {
   copyBtn.type = 'button';
   copyBtn.className = 'btn btn-xs';
   copyBtn.textContent = 'Copy JSON';
-  copyBtn.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(packets, null, 2));
-      copyBtn.textContent = 'Copied';
-      setTimeout(() => { copyBtn.textContent = 'Copy JSON'; }, 1200);
-    } catch {
-      notice('Không thể copy vào clipboard.');
-    }
-  };
 
   const dlBtn = document.createElement('button');
   dlBtn.type = 'button';
   dlBtn.className = 'btn btn-xs btn-amber';
   dlBtn.textContent = 'Download';
-  dlBtn.onclick = () => {
-    const blob = new Blob([JSON.stringify({
-      run_id: run.run_id,
-      scenario: run.scenario,
-      interface: meta.interface || null,
-      target_ip: meta.target_ip || null,
-      client_ip: meta.client_ip || null,
-      total_captured: total,
-      packets,
-    }, null, 2)], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `s2-packets-${run.run_id.slice(0, 8)}.json`;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
 
   actions.append(copyBtn, dlBtn);
   head.append(titleWrap, actions);
 
   const metaGrid = document.createElement('div');
   metaGrid.className = 'cf-meta-grid';
-  const pairText = meta.target_ip && meta.client_ip ? `${meta.target_ip} ↔ ${meta.client_ip}` : '—';
-  const fwdStatus = meta.forwarding_path_verified
-    ? 'VERIFIED · Đã thấy gói tin đi qua Attacker'
-    : (run.state === 'RUNNING' ? 'OBSERVING · Đang lắng nghe...' : 'OBSERVED');
-  const rows = [
-    ['INTERFACE', String(meta.interface || '—')],
-    ['ENDPOINTS', pairText],
-    ['FORWARDING', fwdStatus],
-  ];
-  for (const [label, value] of rows) {
+  const makeMetaRow = (label) => {
     const row = document.createElement('div');
     row.className = 'cf-meta-row';
     const k = document.createElement('span');
@@ -407,91 +535,262 @@ function renderS2PacketLoot(container, run, s2Data) {
     k.textContent = label;
     const v = document.createElement('span');
     v.className = 'cf-meta-val';
-    v.textContent = value;
+    v.textContent = '—';
     row.append(k, v);
     metaGrid.append(row);
-  }
+    return v;
+  };
+  const ifaceValEl = makeMetaRow('INTERFACE');
+  const pairValEl = makeMetaRow('ENDPOINTS');
+  const fwdValEl = makeMetaRow('FORWARDING');
+
+  const searchBar = document.createElement('div');
+  searchBar.className = 'pkt-search-bar';
+  searchBar.title = 'Smart search: nhập từ khóa tự do hoặc kết hợp method:post, status:200, dir:req|res, src:, dst:, port:, path:, body:, -từ_loại_trừ';
+
+  const searchIcon = document.createElement('span');
+  searchIcon.className = 'pkt-search-icon';
+  searchIcon.setAttribute('aria-hidden', 'true');
+  searchIcon.innerHTML = '<svg class="caido-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+
+  const searchInput = document.createElement('input');
+  searchInput.type = 'search';
+  searchInput.className = 'pkt-search-input';
+  searchInput.placeholder = 'Smart search: login, dir:req, method:post, status:200, -telemetry…';
+  searchInput.spellcheck = false;
+  searchInput.autocomplete = 'off';
+  searchInput.setAttribute('aria-label', 'Smart search HTTP packets');
+
+  const searchCountEl = document.createElement('span');
+  searchCountEl.className = 'pkt-search-count';
+
+  const searchClearBtn = document.createElement('button');
+  searchClearBtn.type = 'button';
+  searchClearBtn.className = 'pkt-search-clear';
+  searchClearBtn.textContent = '×';
+  searchClearBtn.title = 'Xóa bộ lọc';
+  searchClearBtn.hidden = true;
+
+  searchBar.append(searchIcon, searchInput, searchCountEl, searchClearBtn);
 
   const tableWrap = document.createElement('div');
   tableWrap.className = 'pkt-table-wrap';
 
   const table = document.createElement('table');
   table.className = 'pkt-table';
-  table.innerHTML = '<thead><tr><th style="width:36px">#</th><th style="width:66px">TIME</th><th style="width:52px">PROTO</th><th style="width:210px">SRC → DST</th><th style="width:50px">LEN</th><th>INFO</th></tr></thead>';
+  table.innerHTML = '<thead><tr><th style="width:36px">#</th><th style="width:66px">TIME</th><th style="width:52px">PROTO</th><th style="width:210px">SRC → DST</th><th style="width:54px">LEN</th><th>INFO</th></tr></thead>';
   const tbody = document.createElement('tbody');
-
-  const inspector = document.createElement('div');
-  inspector.className = 'pkt-inspector';
-
-  const renderInspector = (pkt) => {
-    inspector.replaceChildren();
-    if (!pkt) return;
-    const hdr = document.createElement('div');
-    hdr.className = 'pkt-inspector-head';
-    hdr.textContent = `#${pkt.seq} · ${pkt.proto} · ${pkt.src} → ${pkt.dst} (${pkt.length}B${pkt.flags ? ` · flags=${pkt.flags}` : ''})`;
-    const body = document.createElement('pre');
-    body.className = 'pkt-preview';
-    body.textContent = pkt.preview
-      ? pkt.preview
-      : (pkt.info || 'Gói tin không có raw payload (chỉ gồm header TCP/ICMP).');
-    inspector.append(hdr, body);
-  };
-
-  for (const pkt of packets) {
-    const tr = document.createElement('tr');
-    if (pkt.seq === selectedPacketSeq) tr.classList.add('is-selected');
-
-    const protoKey = String(pkt.proto || 'IP').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const tdSeq = document.createElement('td');
-    tdSeq.textContent = String(pkt.seq);
-
-    const tdTime = document.createElement('td');
-    tdTime.textContent = formatTime(pkt.ts);
-
-    const tdProto = document.createElement('td');
-    const pill = document.createElement('span');
-    pill.className = `pkt-proto is-${protoKey}`;
-    pill.textContent = String(pkt.proto || 'IP');
-    tdProto.append(pill);
-
-    const tdEndpoints = document.createElement('td');
-    tdEndpoints.textContent = `${pkt.src} → ${pkt.dst}`;
-    tdEndpoints.title = tdEndpoints.textContent;
-
-    const tdLen = document.createElement('td');
-    tdLen.textContent = `${pkt.length}B`;
-
-    const tdInfo = document.createElement('td');
-    tdInfo.className = 'pkt-info-cell';
-    const infoSpan = document.createElement('span');
-    infoSpan.textContent = String(pkt.info || '');
-    infoSpan.title = String(pkt.info || '');
-    tdInfo.append(infoSpan);
-    if (pkt.preview) {
-      const dataChip = document.createElement('span');
-      dataChip.className = 'pkt-data-chip';
-      dataChip.textContent = 'DATA';
-      tdInfo.append(dataChip);
-    }
-
-    tr.append(tdSeq, tdTime, tdProto, tdEndpoints, tdLen, tdInfo);
-    tr.onclick = () => {
-      selectedPacketSeq = pkt.seq;
-      tbody.querySelectorAll('tr').forEach(r => r.classList.remove('is-selected'));
-      tr.classList.add('is-selected');
-      renderInspector(pkt);
-    };
-    tbody.append(tr);
-  }
-
+  const emptyRow = document.createElement('tr');
+  emptyRow.className = 'pkt-empty-row';
+  emptyRow.hidden = true;
+  emptyRow.innerHTML = '<td colspan="6">Không có gói HTTP nào khớp bộ lọc.</td>';
+  tbody.append(emptyRow);
   table.append(tbody);
   tableWrap.append(table);
 
-  const activePkt = packets.find(p => p.seq === selectedPacketSeq) || packets[0];
-  renderInspector(activePkt);
+  const inspector = document.createElement('div');
+  inspector.className = 'pkt-inspector';
+  const inspectorHead = document.createElement('div');
+  inspectorHead.className = 'pkt-inspector-head';
+  const inspectorBody = document.createElement('pre');
+  inspectorBody.className = 'pkt-preview';
+  inspector.append(inspectorHead, inspectorBody);
 
-  card.append(head, metaGrid, tableWrap, inspector);
-  container.append(card);
+  card.append(head, metaGrid, searchBar, tableWrap, inspector);
+  container.replaceChildren(card);
+
+  const view = {
+    runId: run.run_id,
+    run,
+    meta: {},
+    packets: [],
+    query: '',
+    rowsBySeq: new Map(),
+    pktsBySeq: new Map(),
+    renderedInspectorSeq: null,
+    renderedInspectorSig: '',
+    card,
+    nameEl,
+    ifaceValEl,
+    pairValEl,
+    fwdValEl,
+    searchInput,
+    searchCountEl,
+    searchClearBtn,
+    tableWrap,
+    tbody,
+    emptyRow,
+    inspectorHead,
+    inspectorBody,
+  };
+
+  const getExportPackets = () => (view.query
+    ? view.packets.filter(pkt => matchesPacketSearch(pkt, view.query))
+    : view.packets);
+
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(getExportPackets(), null, 2));
+      copyBtn.textContent = 'Copied';
+      setTimeout(() => { copyBtn.textContent = 'Copy JSON'; }, 1200);
+    } catch {
+      notice('Không thể copy vào clipboard.');
+    }
+  };
+
+  dlBtn.onclick = () => {
+    const exported = getExportPackets();
+    const blob = new Blob([JSON.stringify({
+      run_id: view.run.run_id,
+      scenario: view.run.scenario,
+      interface: view.meta.interface || null,
+      target_ip: view.meta.target_ip || null,
+      client_ip: view.meta.client_ip || null,
+      filter: view.query || null,
+      total_captured: exported.length,
+      packets: exported,
+    }, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `s2-packets-${view.run.run_id.slice(0, 8)}.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const applyFilter = (allowSelectionFallback) => {
+    let matchedCount = 0;
+    let firstVisibleSeq = null;
+    let selectedVisible = false;
+    for (const pkt of view.packets) {
+      const row = view.rowsBySeq.get(pkt.seq);
+      if (!row) continue;
+      const visible = matchesPacketSearch(pkt, view.query);
+      row.tr.hidden = !visible;
+      if (visible) {
+        matchedCount++;
+        if (firstVisibleSeq == null) firstVisibleSeq = pkt.seq;
+        if (pkt.seq === selectedPacketSeq) selectedVisible = true;
+      }
+    }
+    view.emptyRow.hidden = matchedCount > 0;
+    view.searchClearBtn.hidden = !view.query;
+    view.searchCountEl.textContent = view.query ? `${matchedCount}/${view.packets.length}` : '';
+    view.nameEl.textContent = view.query
+      ? `${matchedCount}/${view.packets.length} gói HTTP khớp bộ lọc`
+      : `${view.packets.length} gói HTTP đọc được qua Attacker`;
+
+    if (allowSelectionFallback && !selectedVisible) {
+      selectPacket(firstVisibleSeq, true);
+    } else if (selectedPacketSeq == null && firstVisibleSeq != null) {
+      selectPacket(firstVisibleSeq, true);
+    } else {
+      syncSelectedRowHighlight();
+      renderInspector(view.pktsBySeq.get(selectedPacketSeq) || null, false);
+    }
+  };
+
+  const syncSelectedRowHighlight = () => {
+    for (const [seq, row] of view.rowsBySeq) {
+      row.tr.classList.toggle('is-selected', seq === selectedPacketSeq);
+    }
+  };
+
+  const renderInspector = (pkt, resetScroll) => {
+    if (!pkt) {
+      const emptySig = '__empty__';
+      if (view.renderedInspectorSig === emptySig) return;
+      view.renderedInspectorSeq = null;
+      view.renderedInspectorSig = emptySig;
+      view.inspectorHead.textContent = 'Không có gói tin được chọn';
+      view.inspectorBody.textContent = view.query
+        ? 'Không có gói HTTP nào khớp với từ khóa tìm kiếm.'
+        : 'Chọn một gói HTTP ở bảng phía trên để xem chi tiết.';
+      return;
+    }
+    const sig = `${pkt.seq}:${pkt.length}:${pkt.preview || ''}`;
+    if (view.renderedInspectorSig === sig) return;
+    const sameSeq = view.renderedInspectorSeq === pkt.seq;
+    const prevScrollTop = view.inspectorBody.scrollTop;
+    view.renderedInspectorSeq = pkt.seq;
+    view.renderedInspectorSig = sig;
+    view.inspectorHead.textContent = `#${pkt.seq} · ${pkt.proto} · ${pkt.src} → ${pkt.dst} (${pkt.length}B${pkt.flags ? ` · flags=${pkt.flags}` : ''})`;
+    view.inspectorBody.textContent = pkt.preview
+      ? pkt.preview
+      : (pkt.info || 'Gói tin không có raw payload (chỉ gồm header TCP/ICMP).');
+    view.inspectorBody.scrollTop = (!resetScroll && sameSeq) ? prevScrollTop : 0;
+  };
+
+  const selectPacket = (seq, resetScroll = true) => {
+    selectedPacketSeq = seq;
+    syncSelectedRowHighlight();
+    renderInspector(seq == null ? null : (view.pktsBySeq.get(seq) || null), resetScroll);
+  };
+
+  view.applyFilter = applyFilter;
+  view.selectPacket = selectPacket;
+
+  searchInput.addEventListener('input', () => {
+    view.query = searchInput.value.trim();
+    applyFilter(true);
+  });
+
+  searchClearBtn.addEventListener('click', () => {
+    searchInput.value = '';
+    view.query = '';
+    applyFilter(true);
+    searchInput.focus();
+  });
+
+  return view;
+}
+
+function renderS2PacketLoot(container, run, s2Data) {
+  const { packets, meta } = s2Data;
+  const isNewRun = selectedPacketRunId !== run.run_id;
+  if (isNewRun) {
+    selectedPacketRunId = run.run_id;
+    selectedPacketSeq = packets.find(p => p.preview)?.seq ?? packets[0]?.seq ?? null;
+  } else if (selectedPacketSeq == null && packets.length > 0) {
+    selectedPacketSeq = packets.find(p => p.preview)?.seq ?? packets[0]?.seq ?? null;
+  }
+
+  if (!s2LootView || s2LootView.runId !== run.run_id || !container.contains(s2LootView.card)) {
+    s2LootView = mountS2PacketLoot(container, run);
+  }
+
+  const view = s2LootView;
+  view.run = run;
+  view.meta = meta;
+  view.packets = packets;
+  view.ifaceValEl.textContent = String(meta.interface || '—');
+  view.pairValEl.textContent = meta.target_ip && meta.client_ip ? `${meta.target_ip} ↔ ${meta.client_ip}` : '—';
+  view.fwdValEl.textContent = meta.forwarding_path_verified
+    ? 'VERIFIED · Đã thấy gói tin đi qua Attacker'
+    : (run.state === 'RUNNING' ? 'OBSERVING · Đang lắng nghe...' : 'OBSERVED');
+
+  for (const pkt of packets) {
+    view.pktsBySeq.set(pkt.seq, pkt);
+    const existing = view.rowsBySeq.get(pkt.seq);
+    if (!existing) {
+      const row = createS2PacketRow(pkt, seq => view.selectPacket(seq, true));
+      view.rowsBySeq.set(pkt.seq, row);
+      view.tbody.insertBefore(row.tr, view.emptyRow);
+    } else {
+      const lenText = `${pkt.length}B`;
+      if (existing.tdLen.textContent !== lenText) existing.tdLen.textContent = lenText;
+      const infoText = String(pkt.info || '');
+      if (existing.infoSpan.textContent !== infoText) {
+        existing.infoSpan.textContent = infoText;
+        existing.infoSpan.title = infoText;
+      }
+      existing.dataChip.hidden = !pkt.preview;
+    }
+  }
+
+  view.applyFilter(false);
 }
 
 function renderLoot(run, events = []) {
@@ -527,12 +826,13 @@ function renderLoot(run, events = []) {
   if (renderKey === lastRenderedLootKey) return;
   lastRenderedLootKey = renderKey;
 
-  container.replaceChildren();
-
   if (hasPackets) {
     renderS2PacketLoot(container, run, s2Data);
     return;
   }
+
+  s2LootView = null;
+  container.replaceChildren();
 
   if (!hasFile) {
     const empty = document.createElement('div');
@@ -685,7 +985,11 @@ async function refresh() {
 
   const countLabel = $('run-count-label');
   if (countLabel) countLabel.textContent = `${runs.length} run${runs.length === 1 ? '' : 's'}`;
+  const clearHistoryBtn = $('btn-clear-history');
+  const clearableCount = runs.filter(r => !['STARTING', 'RUNNING', 'STOPPING'].includes(r.state)).length;
+  if (clearHistoryBtn) clearHistoryBtn.disabled = !connected || busy || clearableCount === 0;
 
+  if (selected && !runs.some(r => r.run_id === selected)) selected = null;
   selected ||= runs[0]?.run_id;
   const tbody = $('runs');
   tbody.replaceChildren();
@@ -716,6 +1020,8 @@ async function refresh() {
       });
       tr.onclick = () => {
         lootContextMode = 'run';
+        clearedEventsOffsetByRun.delete(run.run_id);
+        lastRenderedEventsKey = '';
         selected = run.run_id;
         void update();
       };
@@ -739,21 +1045,16 @@ async function refresh() {
     $('run-id').title = run.run_id;
     $('state').textContent = run.state;
     applyBadgeClass($('state'), run.state);
-    $('sent').textContent = JSON.stringify({
-      scenario: run.scenario,
-      parameters: run.parameters || {},
-      execution_mode: run.execution_mode,
-      started_at: run.started_at,
-    }, null, 2);
-    $('result').textContent = JSON.stringify({
+    const resultText = JSON.stringify({
       state: run.state,
       error: run.error,
       cleanup_pending: run.cleanup_pending,
       ended_at: run.ended_at,
       result: run.result || null,
     }, null, 2);
+    if ($('result').textContent !== resultText) $('result').textContent = resultText;
     const events = await api('events?run_id=' + encodeURIComponent(run.run_id));
-    renderEvents(events);
+    renderEvents(events, run.run_id);
     renderLoot(run, events);
     const hasS1Loot = Boolean(run.result?.measurements?.captured_file);
     const hasS2Loot = run.scenario === 'S2' && collectS2Packets(run, events).packets.length > 0;
@@ -761,6 +1062,12 @@ async function refresh() {
       switchTab('data-console-tab', 'data-console-pane', 'loot');
     }
   } else {
+    $('run-id').textContent = '—';
+    $('run-id').title = 'Selected Run ID';
+    $('state').textContent = '—';
+    applyBadgeClass($('state'), '');
+    if ($('result').textContent !== 'No run selected yet.') $('result').textContent = 'No run selected yet.';
+    renderEvents([], '');
     renderLoot(null, []);
   }
   buttons();
@@ -787,9 +1094,11 @@ document.querySelectorAll('[data-console-tab]').forEach(btn => {
     const wrap = $('console-scroll');
     if (!wrap) return;
     if (target === 'events' && logAutoScroll) {
-      wrap.scrollTop = wrap.scrollHeight;
+      scrollLogToBottom();
     } else {
+      programmaticConsoleScroll = true;
       wrap.scrollTop = 0;
+      requestAnimationFrame(() => { programmaticConsoleScroll = false; });
     }
   });
 });
@@ -802,7 +1111,6 @@ document.querySelectorAll('[data-nav-scenario]').forEach(btn => {
 });
 
 if ($('nav-preflight')) $('nav-preflight').addEventListener('click', () => $('token').focus());
-if ($('nav-console')) $('nav-console').addEventListener('click', () => switchTab('data-console-tab', 'data-console-pane', 'events'));
 
 if ($('btn-collapse-sidebar')) {
   $('btn-collapse-sidebar').addEventListener('click', () => {
@@ -812,19 +1120,70 @@ if ($('btn-collapse-sidebar')) {
   });
 }
 
+if ($('console-scroll')) {
+  $('console-scroll').addEventListener('scroll', () => {
+    if (programmaticConsoleScroll) return;
+    const eventsEl = $('events');
+    if (!eventsEl || !eventsEl.classList.contains('is-active')) return;
+    const wrap = $('console-scroll');
+    const atBottom = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight <= 24;
+    if (!atBottom && logAutoScroll) {
+      setLogAutoScroll(false);
+    } else if (atBottom && !logAutoScroll) {
+      setLogAutoScroll(true);
+    }
+  }, { passive: true });
+}
+
 if ($('btn-log-autoscroll')) {
   $('btn-log-autoscroll').addEventListener('click', () => {
-    logAutoScroll = !logAutoScroll;
-    const btn = $('btn-log-autoscroll');
-    btn.classList.toggle('btn-active', logAutoScroll);
-    btn.innerHTML = uiIcon(logAutoScroll ? 'arrow-down-to-line' : 'pause', 12);
-    btn.title = logAutoScroll ? 'Auto-scroll ON (click to pause)' : 'Auto-scroll PAUSED (click to resume)';
+    setLogAutoScroll(!logAutoScroll);
+    if (logAutoScroll && $('events')?.classList.contains('is-active')) {
+      scrollLogToBottom();
+    }
   });
 }
 
 if ($('btn-log-clear')) {
   $('btn-log-clear').addEventListener('click', () => {
-    $('events').textContent = 'Console cleared. Waiting for next update…';
+    if (lastRenderedEventsRunId) {
+      clearedEventsOffsetByRun.set(lastRenderedEventsRunId, lastSeenEventCount);
+    }
+    lastRenderedEventsKey = `${lastRenderedEventsRunId}:${lastSeenEventCount}:0::`;
+    lastRenderedEventsAppliedRunId = lastRenderedEventsRunId;
+    lastRenderedEventsOffset = lastSeenEventCount;
+    lastRenderedVisibleCount = 0;
+    $('events').replaceChildren();
+    $('events').textContent = 'Console cleared. Waiting for new events…';
+  });
+}
+
+if ($('btn-clear-history')) {
+  $('btn-clear-history').addEventListener('click', async () => {
+    busy = true; buttons();
+    try {
+      const res = await api('runs', 'DELETE');
+      selected = null;
+      clearedEventsOffsetByRun.clear();
+      lastRenderedEventsKey = '';
+      lastRenderedEventsRunId = '';
+      lastRenderedEventsAppliedRunId = '';
+      lastRenderedEventsOffset = 0;
+      lastRenderedVisibleCount = 0;
+      lastSeenEventCount = 0;
+      lastRenderedLootKey = '';
+      selectedPacketRunId = null;
+      selectedPacketSeq = null;
+      s2LootView = null;
+      notice(res.cleared > 0
+        ? `Đã xóa ${res.cleared} lịch sử chạy${res.active_kept ? ' (giữ phiên đang chạy)' : ''}.`
+        : 'Không có lịch sử đã kết thúc để xóa.');
+      await update();
+    } catch (error) {
+      notice(error);
+    } finally {
+      busy = false; buttons();
+    }
   });
 }
 
@@ -836,15 +1195,15 @@ if ($('notice')) $('notice').addEventListener('click', () => notice(''));
   const resizer = $('pane-resizer');
   if (!workspace || !resizer) return;
 
-  const STORAGE_KEY = 'attacker_history_height_pct';
-  const DEFAULT_PCT = 42;
-  const MIN_TOP_PX = 110;
-  const MIN_BOTTOM_PX = 140;
+  const STORAGE_KEY = 'attacker_top_height_pct';
+  const DEFAULT_PCT = 58;
+  const MIN_TOP_PX = 180;
+  const MIN_BOTTOM_PX = 110;
   const RESIZER_PX = 5;
 
   function applyPct(pct, save = false) {
-    const clamped = Math.max(12, Math.min(82, Number(pct) || DEFAULT_PCT));
-    workspace.style.setProperty('--history-h', `${clamped.toFixed(2)}%`);
+    const clamped = Math.max(20, Math.min(82, Number(pct) || DEFAULT_PCT));
+    workspace.style.setProperty('--top-pane-h', `${clamped.toFixed(2)}%`);
     if (save) { try { localStorage.setItem(STORAGE_KEY, clamped.toFixed(2)); } catch {} }
   }
 
@@ -909,7 +1268,6 @@ $('connect').onclick = async () => {
 
 $('preflight').onclick = async () => {
   try {
-    $('sent').textContent = JSON.stringify({ method: 'GET', path: '/api/preflight' }, null, 2);
     const data = await api('preflight');
     notice(JSON.stringify(data));
     $('result').textContent = JSON.stringify(data, null, 2);
@@ -926,7 +1284,6 @@ $('start').onclick = async () => {
         ? input.value.trim()
         : Number(input.value);
     });
-    $('sent').textContent = JSON.stringify({ method: 'POST', path: '/api/runs', body: { scenario: currentScenarioId, parameters } }, null, 2);
     const run = await api('runs', 'POST', { scenario: currentScenarioId, parameters });
     lootContextMode = 'run';
     selected = run.run_id; requested = run.run_id;

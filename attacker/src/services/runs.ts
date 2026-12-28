@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { readdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import type { Config } from '../config.js';
 import { hostScenarios, isL7Scenario, validateStart } from '../attacks/catalog.js';
 import type { HostScenario, L7Scenario, Run, WorkerResult } from '../types.js';
@@ -90,6 +90,20 @@ export class Runs {
   }
   get(id: string) {
     return this.records.get(id);
+  }
+
+  clearHistory() {
+    const activeId = this.active?.run.run_id ?? null;
+    let cleared = 0;
+    for (const id of [...this.records.keys()]) {
+      if (id === activeId) continue;
+      this.records.delete(id);
+      rmSync(join(this.config.dataDir, `${id}.run.json`), { force: true });
+      rmSync(join(this.config.dataDir, `${id}.jsonl`), { force: true });
+      cleared++;
+    }
+    this.telemetry.clearHistory(activeId ?? undefined);
+    return { cleared, active_kept: Boolean(activeId) };
   }
 
   start(body: unknown) {
@@ -281,7 +295,7 @@ export class Runs {
     child.stdout!.on('data', (chunk: string) => {
       if (protocolError) return;
       buffer += chunk;
-      if (Buffer.byteLength(buffer) > 4 * 1024 * 1024) { fail('Worker output exceeded limit'); return; }
+      if (Buffer.byteLength(buffer) > 16 * 1024 * 1024) { fail('Worker output exceeded limit'); return; }
       let position: number;
       while ((position = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, position);
