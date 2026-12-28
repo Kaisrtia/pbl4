@@ -359,44 +359,6 @@ export function TopologyStage({
           </button>
         </div>
 
-        {/* WareTrack-inspired floating 3D camera control stack */}
-        <div className="topo-3d-toolbar" id="topo-3d-toolbar" role="toolbar" aria-label="Điều khiển camera 3D">
-          <button type="button" className="topo-3d-tool-btn" id="btn-3d-zoom-in" title="Phóng to (+)" aria-label="Zoom In">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <line x1="8" y1="3.5" x2="8" y2="12.5" />
-              <line x1="3.5" y1="8" x2="12.5" y2="8" />
-            </svg>
-          </button>
-          <button type="button" className="topo-3d-tool-btn" id="btn-3d-zoom-out" title="Thu nhỏ (-)" aria-label="Zoom Out">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <line x1="3.5" y1="8" x2="12.5" y2="8" />
-            </svg>
-          </button>
-          <div className="topo-3d-tool-sep" />
-          <button type="button" className="topo-3d-tool-btn topo-3d-tool-text is-active" id="btn-3d-preset-iso" title="Góc nhìn Isometric chuẩn">
-            ISO
-          </button>
-          <button type="button" className="topo-3d-tool-btn topo-3d-tool-text" id="btn-3d-preset-top" title="Góc nhìn từ trên xuống">
-            TOP
-          </button>
-          <button type="button" className="topo-3d-tool-btn topo-3d-tool-text" id="btn-3d-preset-target" title="Cận cảnh Target Server & 3 lớp khiên">
-            TGT
-          </button>
-          <div className="topo-3d-tool-sep" />
-          <button type="button" className="topo-3d-tool-btn" id="btn-3d-orbit" title="Bật/tắt tự động xoay quanh sân khấu" aria-label="Auto Orbit">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M13.2 8A5.2 5.2 0 1 1 11.4 4.1" />
-              <polyline points="11.6 1.8 11.8 4.4 9.2 4.6" />
-            </svg>
-          </button>
-          <button type="button" className="topo-3d-tool-btn" id="btn-3d-reset" title="Đặt lại góc nhìn mặc định (Home)" aria-label="Reset Camera">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M2.5 7.5 8 2.8l5.5 4.7" />
-              <path d="M4.2 6.8V13h7.6V6.8" />
-            </svg>
-          </button>
-        </div>
-
         <div id="topology-3d-host" className="topology-3d-host" />
         <div id="topology-3d-overlay" className="topology-3d-overlay" aria-hidden="true" />
 
