@@ -402,10 +402,7 @@ export function InspectorSidebar({
           return (
             <div className="gv-section-box">
               <div className="gv-section-title">
-                <span>L7 DDoS ALERTS · L3 S3</span>
-                <span className={`gv-badge ${hasDdos ? 'warn' : 'ok'}`}>
-                  {ddosCount}
-                </span>
+                <span>L7 DDoS ALERTS</span>
               </div>
 
               <div className="arp-defense-summary">
